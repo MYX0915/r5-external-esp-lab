@@ -653,6 +653,8 @@ static VOID GlowColorRow(PEPROCESS proc, U64 globalVa, ULONG row, float r, float
 static BOOLEAN PrefixIs(const UCHAR* p, const UCHAR* end, const char* tag);
 static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
+static VOID RowSet(PEPROCESS proc, U64 globalVa, ULONG row, ULONG fieldOff, const UCHAR* hex, ULONG hexLen);
+static VOID RowGet(PEPROCESS proc, U64 globalVa, ULONG row, ULONG fieldOff, ULONG len);
 static VOID ModBaseCmp(PEPROCESS proc);
 static VOID LocDump(PEPROCESS proc, U64 modBase);
 static VOID HpTest(PEPROCESS proc, U64 ent);
@@ -1191,6 +1193,23 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 g_teamIndex = idx; g_teamBits = bits;
                                 KF("[mdump] glowteam index=%lu bits=0x%X\n", idx, bits);
                             } else K("[mdump] glowteam: usage glowteam <index> <bits>  (0 0 = 不限队伍)\n");
+                        }
+
+                        else if (PrefixIs(p, le, "rowset")) {
+                            const UCHAR* qr = p + 6;
+                            ULONG row = 0, foff = 0;
+                            if (ParseUOpt(&qr, le, &row) && ParseUOpt(&qr, le, &foff)) {
+                                while (qr < le && *qr == ' ') qr++;
+                                RowSet(proc, modBaseForNpc + RVA_HIGHLIGHT_GLOBAL, row, foff, qr, (ULONG)(le - qr));
+                            } else K("[mdump] rowset: usage rowset <row> <fieldoff> <hexbytes>\n");
+                        }
+                        else if (PrefixIs(p, le, "rowget")) {
+                            const UCHAR* qr = p + 6;
+                            ULONG row = 0, foff = 0, len = 4;
+                            if (ParseUOpt(&qr, le, &row) && ParseUOpt(&qr, le, &foff)) {
+                                ParseUOpt(&qr, le, &len);
+                                RowGet(proc, modBaseForNpc + RVA_HIGHLIGHT_GLOBAL, row, foff, len);
+                            } else K("[mdump] rowget: usage rowget <row> <fieldoff> [len]\n");
                         }
                         else if (PrefixIs(p, le, "glowparam")) {
                             const UCHAR* qp = p + 9;
@@ -2556,6 +2575,67 @@ static VOID ModBaseCmp(PEPROCESS proc)
     WriteFileAt(L"\\??\\C:\\ProgramData\\sc_modbase.txt", txt, (ULONG)(w - txt) + 1);
     K("[mdump] modbase written\n");
     ExFreePoolWithTag(txt, 'mbcp');
+}
+
+
+/* 样式行单字段读写：只碰指定区间，其余字节原样保留
+ * rowset <row> <fieldoff> <hexbytes>
+ * rowget <row> <fieldoff> <len>
+ */
+static VOID RowSet(PEPROCESS proc, U64 globalVa, ULONG row, ULONG fieldOff, const UCHAR* hex, ULONG hexLen)
+{
+    U64 tbl = 0;
+    UCHAR buf[8];
+    ULONG i, n = hexLen / 2;
+
+    if (n == 0 || n > 8) { K("[mdump] rowset: 字节数 1~8\n"); return; }
+    if (fieldOff >= 0x34) { K("[mdump] rowset: 偏移需 < 0x34\n"); return; }
+    if (!NT_SUCCESS(MemRead(proc, globalVa, &tbl, 8)) || !tbl) { K("[mdump] rowset: table null\n"); return; }
+
+    for (i = 0; i < n; i++) {
+        UCHAR hi = hex[i*2], lo = hex[i*2+1];
+        UCHAR hv = (hi >= '0' && hi <= '9') ? (hi - '0') : ((hi | 0x20) - 'a' + 10);
+        UCHAR lv = (lo >= '0' && lo <= '9') ? (lo - '0') : ((lo | 0x20) - 'a' + 10);
+        buf[i] = (UCHAR)((hv << 4) | lv);
+    }
+    {
+        NTSTATUS st = MemWrite(proc, tbl + (U64)row * 0x34ULL + fieldOff, buf, n);
+        KF("[mdump] rowset row=%lu off=0x%X n=%lu status=0x%08X\n", row, fieldOff, n, (unsigned)st);
+    }
+}
+
+static VOID RowGet(PEPROCESS proc, U64 globalVa, ULONG row, ULONG fieldOff, ULONG len)
+{
+    U64 tbl = 0;
+    UCHAR buf[16];
+    ULONG i;
+    CHAR* txt;
+    CHAR* w;
+
+    if (len == 0 || len > 16) len = 4;
+    if (fieldOff >= 0x34) { K("[mdump] rowget: 偏移需 < 0x34\n"); return; }
+    if (!NT_SUCCESS(MemRead(proc, globalVa, &tbl, 8)) || !tbl) { K("[mdump] rowget: table null\n"); return; }
+    RtlZeroMemory(buf, sizeof(buf));
+    {
+        NTSTATUS st = MemRead(proc, tbl + (U64)row * 0x34ULL + fieldOff, buf, len);
+        txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x1000, 'rgtd');
+        if (!txt) return;
+        RtlZeroMemory(txt, 0x1000); w = txt;
+        w = AppendFmt(w, txt + 0x1000, "rowget row=%lu off=0x%X len=%lu status=0x%08X\n",
+                      row, fieldOff, len, (unsigned)st);
+        w = AppendFmt(w, txt + 0x1000, "  bytes:");
+        for (i = 0; i < len; i++) w = AppendFmt(w, txt + 0x1000, " %02X", buf[i]);
+        w = AppendFmt(w, txt + 0x1000, "\n");
+        if (len >= 4) {
+            ULONG u; float f;
+            RtlCopyMemory(&u, buf, 4);
+            RtlCopyMemory(&f, buf, 4);
+            w = AppendFmt(w, txt + 0x1000, "  as u32 = %lu (0x%X)   as f32 = %.6f\n", u, u, f);
+        }
+        WriteFileAt(L"\\??\\C:\\ProgramData\\sc_rowget.txt", txt, (ULONG)(w - txt) + 1);
+        ExFreePoolWithTag(txt, 'rgtd');
+        K("[mdump] rowget written\n");
+    }
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
