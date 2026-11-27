@@ -414,6 +414,15 @@ static ULONG g_autoGlow  = 1;    /* ???? */
 #define GLOW_VIS_ALWAYS              2u
 #define GLOW_DEFAULT_FLAGS  (GLOW_FLAG_TEAM_AGNOSTIC | GLOW_FLAG_DISABLE_DEATH_FADE)
 #define GLOW_DEFAULT_VIS    GLOW_VIS_ALWAYS
+/* 样式行各字段是否写入（分开关，便于逐项验证语义）
+ * param1 : +0x10/+0x14/+0x18 —— 很可能是效果参数而非颜色，默认不写
+ * flags  : +0x2C —— 清 REQUIRE 与 LOS 相关位，依据较充分，默认写
+ * vis    : +0x30 —— 名称存疑（DrawFunc vs VisibilityType），默认写但需实测 */
+static ULONG g_writeParam1 = 0;
+static float g_param1[3] = { 0.0f, 0.0f, 0.0f };
+static ULONG g_writeFlags = 1;
+static ULONG g_writeVis   = 1;
+
 static ULONG g_autoFlags = GLOW_DEFAULT_FLAGS;
 /* 实体侧 selector 偏移：不同 build 可能不同，运行时用 glowsel 切换
  * 依据 UC 帖子：渲染器读 selector；只写 contexts[0] 不写 selector 永远不渲染 */
@@ -1182,6 +1191,27 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 g_teamIndex = idx; g_teamBits = bits;
                                 KF("[mdump] glowteam index=%lu bits=0x%X\n", idx, bits);
                             } else K("[mdump] glowteam: usage glowteam <index> <bits>  (0 0 = 不限队伍)\n");
+                        }
+                        else if (PrefixIs(p, le, "glowparam")) {
+                            const UCHAR* qp = p + 9;
+                            float p0 = ParseF(&qp, le), p1 = ParseF(&qp, le), p2 = ParseF(&qp, le);
+                            if (p0 == p0 && p1 == p1 && p2 == p2 && (p0 || p1 || p2)) {
+                                g_param1[0] = p0; g_param1[1] = p1; g_param1[2] = p2;
+                                g_writeParam1 = 1;
+                                KF("[mdump] glowparam=%ld,%ld,%ld (启用写入 +0x10..+0x18)\n",
+                                   (long)(p0*100), (long)(p1*100), (long)(p2*100));
+                            } else {
+                                g_writeParam1 = 0;
+                                K("[mdump] glowparam: 关闭 param1 写入\n");
+                            }
+                        }
+                        else if (PrefixIs(p, le, "glowctx")) {
+                            const UCHAR* qg = p + 7;
+                            ULONG v = 0;
+                            if (ParseUOpt(&qg, le, &v) && v < 0x400) {
+                                g_ctxOff = v;
+                                KF("[mdump] glowctx=0x%X sel=0x%X\n", g_ctxOff, g_selOff);
+                            } else K("[mdump] glowctx: usage glowctx <dec offset>\n");
                         }
                         else if (PrefixIs(p, le, "glowsel")) {
                             const UCHAR* qg = p + 7;
@@ -1986,13 +2016,19 @@ static VOID GlowSetupRow(PEPROCESS proc, U64 globalVa, ULONG row,
     MemWrite(proc, e + 0x04, &r, 4);
     MemWrite(proc, e + 0x08, &g, 4);
     MemWrite(proc, e + 0x0C, &b, 4);
-    MemWrite(proc, e + 0x10, &r, 4);                /* color2 同色 */
-    MemWrite(proc, e + 0x14, &g, 4);
-    MemWrite(proc, e + 0x18, &b, 4);
+    /* +0x10/+0x14/+0x18 不再默认写入：
+     * 行 50 的 functionBits=0xC040670F → inside=15 / outside=103
+     * 与 void_vision_self 配置一致，其 param1={0.5,600,1000} 不是颜色
+     * 覆盖成 RGB 会破坏该效果的参数 → 需要时用 glowparam 显式设置 */
+    if (g_writeParam1) {
+        MemWrite(proc, e + 0x10, &g_param1[0], 4);
+        MemWrite(proc, e + 0x14, &g_param1[1], 4);
+        MemWrite(proc, e + 0x18, &g_param1[2], 4);
+    }
     MemWrite(proc, e + 0x1C, &nf, 4);               /* nearFadeDist = 0  */
     MemWrite(proc, e + 0x20, &ff, 4);               /* farFadeDist  = 200000 */
-    MemWrite(proc, e + 0x2C, &flags, 4);            /* 去掉队伍/视线要求 */
-    MemWrite(proc, e + 0x30, &vis, 4);              /* DrawFunc = ALWAYS */
+    if (g_writeFlags) MemWrite(proc, e + 0x2C, &flags, 4);
+    if (g_writeVis)   MemWrite(proc, e + 0x30, &vis, 4);
     KF("[mdump] glowrow row=%lu rgb=(%ld,%ld,%ld) flags=0x%X vis=%lu bits=0x%08X entry=0x%llX [x100]\n",
        row, (long)(r * 100), (long)(g * 100), (long)(b * 100), flags, vis, bits, e);
 }
@@ -2031,24 +2067,50 @@ static VOID GlowDumpRow(PEPROCESS proc, U64 globalVa, ULONG row)
 static VOID GlowFindFree(PEPROCESS proc, U64 globalVa)
 {
     U64 tbl = 0;
-    ULONG row;
+    ULONG row, limit = 256, hdrCnt = 0;
     CHAR line[512];
     CHAR* w = line;
-    ULONG n = 0;
-    if (!NT_SUCCESS(MemRead(proc, globalVa, &tbl, 8)) || !tbl) { K("[mdump] glowfind: table null\n"); return; }
-    KF("[mdump] glowfind table=0x%llX\n", tbl);
-    for (row = 0; row < 256; row++) {
-        UCHAR buf[0x34]; ULONG i; BOOLEAN zero = TRUE;
-        if (!NT_SUCCESS(MemRead(proc, tbl + (U64)row * 0x34ULL, buf, 0x34))) continue;
+    ULONG n = 0, nzero = 0, fails = 0;
+
+    if (!NT_SUCCESS(MemRead(proc, globalVa, &tbl, 8)) || !tbl) {
+        K("[mdump] glowfind: table null\n");
+        return;
+    }
+    /* 表头 +0x18 可能是实际行数（UC 帖记录）。合理范围才采信 */
+    if (NT_SUCCESS(MemRead(proc, tbl + 0x18, &hdrCnt, 4))) {
+        if (hdrCnt > 0 && hdrCnt <= 256) limit = hdrCnt;
+    }
+    KF("[mdump] glowfind table=0x%llX hdrCnt=%lu limit=%lu\n", tbl, hdrCnt, limit);
+
+    for (row = 0; row < limit; row++) {
+        UCHAR buf[0x34];
+        ULONG i, bits = 0, vis = 0xFFFFFFFF;
+        BOOLEAN zero = TRUE, freeRow = FALSE;
+
+        RtlZeroMemory(buf, sizeof(buf));
+        if (!NT_SUCCESS(MemRead(proc, tbl + (U64)row * 0x34ULL, buf, 0x34))) {
+            /* 读失败不能当成空闲行，单独计数 */
+            fails++;
+            continue;
+        }
+        RtlCopyMemory(&bits, buf, 4);
+        RtlCopyMemory(&vis, buf + 0x30, 4);
+
         for (i = 0; i < 0x34; i++) if (buf[i] != 0) { zero = FALSE; break; }
-        if (zero) {
-            w += RtlStringCchPrintfA(w, (size_t)(line + sizeof(line) - w), "%lu ", row);
+
+        /* 更可靠的空闲判据：无绘制位 且 DrawFunc==0 */
+        if ((bits & 0xC0000000u) == 0 && vis == 0) freeRow = TRUE;
+
+        if (zero) nzero++;
+        if (freeRow) {
+            w += RtlStringCchPrintfA(w, (size_t)(line + sizeof(line) - w), "%lu%s ",
+                                     row, zero ? "" : "*");
             n++;
-            if (n % 20 == 0) { *w = 0; K(line); w = line; }
+            if (n % 18 == 0) { *w = 0; K(line); w = line; }
         }
     }
     if (w != line) { *w = 0; K(line); }
-    KF("[mdump] glowfind zero_rows=%lu\n", n);
+    KF("[mdump] glowfind free_rows=%lu (all_zero=%lu read_fail=%lu)  *=残留非零但无绘制位\n", n, nzero, fails);
 }
 
 static VOID GlowCloneRow(PEPROCESS proc, U64 globalVa, ULONG src, ULONG dst)
@@ -2171,17 +2233,18 @@ static VOID BoneDump(PEPROCESS proc, U64 base, ULONG stride, ULONG idx)
 /* dump 实体 0x280~0x2C4，帮助定位 selector / contexts / focused / parity */
 static VOID GlowFields(PEPROCESS proc, U64 ent)
 {
-    UCHAR buf[0x48];
+    UCHAR buf[0x108];      /* 0x1C0 ~ 0x2C7，覆盖队伍字段 */
     CHAR* txt;
     CHAR* w;
     ULONG i;
+    const ULONG BASE = 0x1C0;
 
     txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x4000, 'gfld');
     if (!txt) return;
     RtlZeroMemory(txt, 0x4000); w = txt; w[0] = 0;
 
-    w = AppendFmt(w, txt + 0x4000, "glowfields ent=0x%llX  [0x280..0x2C7]\n", ent);
-    if (!NT_SUCCESS(MemRead(proc, ent + 0x280, buf, sizeof(buf)))) {
+    w = AppendFmt(w, txt + 0x4000, "glowfields ent=0x%llX  [0x1C0..0x2C7]\n", ent);
+    if (!NT_SUCCESS(MemRead(proc, ent + BASE, buf, sizeof(buf)))) {
         w = AppendFmt(w, txt + 0x4000, "read fail\n");
         WriteFileAt(L"\\??\\C:\\ProgramData\\sc_glowfields.txt", txt, (ULONG)(w - txt) + 1);
         ExFreePoolWithTag(txt, 'gfld');
@@ -2189,7 +2252,7 @@ static VOID GlowFields(PEPROCESS proc, U64 ent)
     }
     for (i = 0; i < sizeof(buf); i += 16) {
         w = AppendFmt(w, txt + 0x4000, "  +0x%03X  %02X %02X %02X %02X  %02X %02X %02X %02X  %02X %02X %02X %02X  %02X %02X %02X %02X\n",
-            (unsigned)(0x280 + i),
+            (unsigned)(BASE + i),
             buf[i+0], buf[i+1], buf[i+2], buf[i+3], buf[i+4], buf[i+5], buf[i+6], buf[i+7],
             buf[i+8], buf[i+9], buf[i+10], buf[i+11], buf[i+12], buf[i+13], buf[i+14], buf[i+15]);
     }
@@ -2198,12 +2261,12 @@ static VOID GlowFields(PEPROCESS proc, U64 ent)
         ULONG cand[13] = { 0x1D4, 0x1E4, 0x294, 0x29D, 0x29F, 0x2A0, 0x2A1, 0x2A4, 0x2A8, 0x2AC, 0x2B0, 0x2B4, 0x2B8 };
         for (i = 0; i < 13; i++) {
             ULONG off = cand[i];
-            if (off < 0x280 || off - 0x280 + 4 > sizeof(buf)) continue;
+            if (off < BASE || off - BASE + 4 > sizeof(buf)) continue;
             {
                 ULONG d; float f;
-                UCHAR by = buf[off - 0x280];
-                RtlCopyMemory(&d, buf + (off - 0x280), 4);
-                RtlCopyMemory(&f, buf + (off - 0x280), 4);
+                UCHAR by = buf[off - BASE];
+                RtlCopyMemory(&d, buf + (off - BASE), 4);
+                RtlCopyMemory(&f, buf + (off - BASE), 4);
                 w = AppendFmt(w, txt + 0x4000,
                     "  +0x%03X  byte=0x%02X(%3u)  dword=0x%08X(%u)  float=%.4f\n",
                     off, by, (unsigned)by, d, d, f);
@@ -2519,10 +2582,20 @@ static VOID AutoGlowAll(PEPROCESS proc)
         for (j = 0; j < g_glowCacheN; j++) {
             if (g_glowCache[j] == e) { seen = TRUE; break; }
         }
-        /* 四步（按 UC 帖子）：selector 是渲染器真正读的那个，必须先写 */
+        /* 四步（按 UC 帖子）
+         * 注意：focused 字段宽度未实测（可能是 uint8 也可能是 uint32）
+         *   写 4 字节若实际是 uint8，会越界覆盖 fadeDuration
+         *   ⇒ 只写 1 字节：uint8 场景正确，uint32 场景等价于 |=1（高位保持） */
+        UCHAR fb1;
         MemWrite(proc, e + g_selOff, &row, 1);
         MemWrite(proc, e + g_ctxOff, &row, 1);
-        MemWrite(proc, e + g_focusOff, &one, 4);
+        fb1 = 0;
+        if (NT_SUCCESS(MemRead(proc, e + g_focusOff, &fb1, 1))) {
+            fb1 |= 1;
+            MemWrite(proc, e + g_focusOff, &fb1, 1);
+        } else {
+            MemWrite(proc, e + g_focusOff, &fb1, 1);
+        }
         MemWrite(proc, e + g_fadeOff, &fd, 4);
         /* 队伍过滤：默认不动；glowteam 设置后写入（0 0 = 不限队伍） */
         if (g_teamIndex != 0xFFFFFFFFu) MemWrite(proc, e + g_teamIdxOff,  &g_teamIndex, 4);
