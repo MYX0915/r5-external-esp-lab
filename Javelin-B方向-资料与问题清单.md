@@ -8081,3 +8081,153 @@ focused      读失败走独立分支，不沿用旧值
 新增命令     glowparam <p0> <p1> <p2>   显式设置 param1
 mdump.sys    62464 字节  2026-11-27 17:53:48
 ```
+
+
+---
+
+## 133. 变更记录：复核后的修订（2026-11-27 17:56）
+
+> 对应提交 bf20c30 及后续两轮驱动修正。
+
+### 133.1 重大修正：`+0x10/+0x14/+0x18` 不是 color2
+
+```
+证据：行 50 functionBits = 0xC040670F
+      insideFunction  = 0x0F = 15
+      outsideFunction = 0x67 = 103
+      SDK highlight_defaults.inl 中 void_vision_self / void_vision_structure
+      正是 15 / 103，其 param1 分别为 {0.5,600,1000} / {1,3000,8000}
+```
+
+该三元浮点的语义由 inside/outside 功能 ID 决定，**不是 RGB**。
+
+**代码改动**
+
+```
+GlowSetupRow 默认不再覆写 param1
+新增全局开关 g_writeParam1，仅显式启用时修改
+新增命令 glowparam <p0> <p1> <p2> 单独调整该向量
+```
+
+### 133.2 文档断言降级（从定论改为待验证假设）
+
+| # | 原断言 | 降级理由 |
+|---|---|---|
+| 1 | `+0x30` = DrawFunc，写 `eHIGHLIGHT_VIS` | 历史脚本 `drawFunc` 与 `visibilityType` 存在转换层（ALWAYS→ALWAYS、LOS→FULL_VIEW、LOS_LINE→LOS），两套概念不可混用 |
+| 2 | `focused` 必须置位才绘制 | 历史脚本里 `isFocused` 影响轮廓半径、参数集、inside/outside 分支 —— 是**样式选择器**，未必是激活开关 |
+| 3 | `postProcess` 必须为 1 | SDK 中 `bloodhound_sonar` 配置为 `afterPostProcess=false`，该位不是强制 1 |
+
+### 133.3 静态代码缺陷修复
+
+```
+1. glowfields 读取范围 0x280~0x2C7 → 0x1C0~0x2C7
+   原范围覆盖不到 m_highlightTeamIndex(0x1D4) / m_highlightTeamBits(0x1E4)
+
+2. GlowSetupRow 拆分写入控制
+   g_writeParam1 / g_writeFlags / g_writeVis 三个分项开关
+
+3. glowfind 增加 read_fail 独立计数器
+   读失败不再被当作「空闲行」
+
+4. focused 读取失败走独立分支，避免沿用旧值
+```
+
+### 133.4 基础概念纠正
+
+```
+0x8000000D = STATUS_PARTIAL_COPY
+含义：没有完成全部请求字节的复制
+≠ 地址未映射
+
+⇒ 原推理链「读返回该状态 → 未映射 → 该字段不是指针」作废
+   那次读取只能说明「没拿到足够数据做排除判断」
+```
+
+### 133.5 结论表述放宽
+
+| 原结论 | 改为 |
+|---|---|
+| 假人被渲染队列硬过滤，无代码解 | 只是候选原因之一 |
+| 只有部分实体有高亮 = 队伍过滤 | 候选之一，未排除其它 |
+| 剪影与框不重合 = 实体模型对应错 | 也可能是框的投影 / 更新时间问题 |
+| 完全没剪影 = 卡点 A 或 B | 尚未排除数据有效性、字段解释、状态更新 |
+
+**核心区分：内存偏移读写正常 ≠ 字段语义匹配引擎消费逻辑。**
+
+### 133.6 修订后的验证流程（分三阶段）
+
+**阶段一：先证明读取可信**
+
+```
+quickcheck.ps1   一键执行
+  ① glowdump 50        完整 0x34 行 + param1 三元组
+  ② glowfields <ent>   0x1D4/0x1E4 原生值 + 字段宽度
+  ③ glowfind           read_fail 计数（确认读取链路）
+```
+
+判据：
+
+```
+□ param1 是不是 (0.5,600,1000) 或 (1,3000,8000) 这类参数
+   是   → 确认 void_vision_*，+0x10~0x18 不能当颜色写
+   不是 → 假设推翻，重新解释
+□ 0x1D4 / 0x1E4 是否读到非零值（非零 ⇒ 队伍过滤存在）
+□ read_fail 是否为 0 或极小（否则读取链路不可信）
+```
+
+**阶段二：对照实验确认字段语义**
+
+```
++0x30 分别写 2 / 3 / 5，观察渲染差异
+focused 置位 vs 清零两组对照
+  → 区分「开关」还是「样式选择器」
+```
+
+**阶段三：最后才验证剪影效果**
+
+```
+□ 蓝色剪影出现在 overlay 框住的同一实体
+□ 颜色纯蓝 (0,0,1)
+□ 关闭后消失
+□ 换实体可复现
+```
+
+### 133.7 glowdump 输出已增强
+
+```
+functionBits=0xC040670F  inside=15 outside=103 radius=64 state=0 shouldDraw=1 pp=1
+color=(1.000, 0.100, 0.000) [0..1]
+param1=(0.5000, 600.0000, 1000.0000)  <- +0x10/+0x14/+0x18 (不是颜色)
+nearFade=... farFade=... focusedIn=0x... focusedOut=0x...
+flags=0xC000 drawFunc=2
+```
+
+### 133.8 新增脚本 quickcheck.ps1
+
+```
+用法：.\quickcheck.ps1
+前提：重启 → 启动.cmd → 开 Apex 进训练场
+动作：自动枚举假人 → glowdump 50 → glowfields <首个假人> → glowfind
+输出：三段结果 + 关键判据提示
+```
+
+⚠️ 注意：`glowfields` **必须带实体地址**，单跑会报 usage。
+`quickcheck.ps1` 已自动处理这一步。
+
+### 133.9 待获取证据清单
+
+```
+[ ] quickcheck.ps1 的完整输出（param1 数值是核心）
+[ ] 当前客户端 DT_HighlightSettings 完整 RecvTable 定义（类型、数组长度）
+[ ] 引擎内部消费 +0x30 / focused / parity 的实际逻辑
+[ ] UC 高亮原帖完整正文（本机网络访问不到，仅有二手转述）
+```
+
+### 133.10 当前驱动状态
+
+```
+mdump.sys  62976 字节  2026-11-27 17:55:24（需重启）
+新增       glowparam 命令；glowdump 输出 param1 / nearFade / farFade / focusedIn/Out
+脚本       quickcheck.ps1（语法通过，前置检查验证有效）
+游戏       Apex 目录 0.02 GB，仍在下载
+```

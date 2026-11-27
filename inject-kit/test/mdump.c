@@ -2056,10 +2056,30 @@ static VOID GlowDumpRow(PEPROCESS proc, U64 globalVa, ULONG row)
         MemRead(proc, e + 0x00, &bits, 4);
         MemRead(proc, e + 0x04, &rr, 4); MemRead(proc, e + 0x08, &gg, 4); MemRead(proc, e + 0x0C, &bb, 4);
         MemRead(proc, e + 0x2C, &fl, 4); MemRead(proc, e + 0x30, &vis, 4);
-        KF("[mdump]   functionBits=0x%08X  radius=%lu shouldDraw=%lu pp=%lu\n",
-           bits, (unsigned long)((bits >> 16) & 0xFF), (unsigned long)((bits >> 30) & 1), (unsigned long)((bits >> 31) & 1));
-        KF("[mdump]   color=(%ld,%ld,%ld) flags=0x%X drawFunc=%lu [x100]\n",
-           (long)(rr * 100), (long)(gg * 100), (long)(bb * 100), fl, vis);
+        KF("[mdump]   functionBits=0x%08X  inside=%lu outside=%lu radius=%lu state=%lu shouldDraw=%lu pp=%lu\n",
+           bits,
+           (unsigned long)(bits & 0xFF),
+           (unsigned long)((bits >> 8) & 0xFF),
+           (unsigned long)((bits >> 16) & 0xFF),
+           (unsigned long)((bits >> 24) & 0x3F),
+           (unsigned long)((bits >> 30) & 1),
+           (unsigned long)((bits >> 31) & 1));
+        KF("[mdump]   color=(%.3f, %.3f, %.3f) [0..1]\n", rr, gg, bb);
+        {
+            float p0 = 0, p1 = 0, p2 = 0, nfd = 0, ffd = 0;
+            ULONG fi = 0, fo = 0;
+            MemRead(proc, e + 0x10, &p0, 4);
+            MemRead(proc, e + 0x14, &p1, 4);
+            MemRead(proc, e + 0x18, &p2, 4);
+            MemRead(proc, e + 0x1C, &nfd, 4);
+            MemRead(proc, e + 0x20, &ffd, 4);
+            MemRead(proc, e + 0x24, &fi, 4);
+            MemRead(proc, e + 0x28, &fo, 4);
+            KF("[mdump]   param1=(%.4f, %.4f, %.4f)  <- +0x10/+0x14/+0x18 (不是颜色)\n", p0, p1, p2);
+            KF("[mdump]   nearFade=%.2f farFade=%.2f focusedIn=0x%X focusedOut=0x%X\n",
+               nfd, ffd, fi, fo);
+        }
+        KF("[mdump]   flags=0x%X drawFunc=%lu\n", fl, vis);
     }
 }
 
