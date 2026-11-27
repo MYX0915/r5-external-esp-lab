@@ -194,6 +194,13 @@ H1 "4. 人工判定（缺一不可）"
   □ m_bleedoutState 是否随倒地变化（0=正常）
   □ m_tempShieldHealth / m_extraShieldHealth 是否反映临时护盾
 
+  【战利品】（-Loot 时）
+  □ lootscan 有 ok=1 且 pos 合理的条目
+  □ csInt 是否非零且稳定（itemID 可用）
+  □ lastVisible 是否接近当前时间
+  □ loot 3D 剪影是否出现并与 overlay 框重合
+  □ 无轮廓 → 确认卡点 A，放弃 loot-glow
+
   【高亮】
   □ 0x1D4 / 0x1E4 是否非零（非零 ⇒ 队伍过滤是卡点）
   □ 行 50 的 Flags / DrawFunc 原生值是多少

@@ -7793,3 +7793,175 @@ Configurable hotkeys
 | CR3 物理读 | ⭐ | 加固项，不是当前问题的解 |
 | ObCallbacks 自保护 | ⭐ | 可选加固 |
 | 他们的 ESP/TriggerBot 代码 | — | 偏移过期，只能看写法 |
+
+
+---
+
+## 131. 战利品 Loot 模块：资料摘要 + 本地验证计划（2026-11-27 17:37）
+
+> 注：用户原文编号为 130，因 130 已用于 Haeryz 仓库分析，此处改为 131。
+
+### 131.1 采信原则
+
+```
+只采信字段名称与行为语义
+不采信任何数字偏移
+所有偏移以本地 DT dump 为准
+```
+
+### 131.2 战利品实体识别
+
+**类名特征**（通过 `m_iSignifierName = 0x478` 读取，char*）
+
+```
+prop_survival      地面战利品
+prop_death_box     死亡箱
+```
+
+**相关 RecvTable**
+
+| 表 | 字段 | 说明 |
+|---|---|---|
+| `DT_PropSurvival` | `m_customScriptInt = 0x15D4` | 多版本中承载物品 ID / 类型 |
+| `DT_PropSurvival` | `m_itemFlavorGUID = 0xD44` | 第二个候选 |
+| `DT_PropSurvival` | `m_survivalProperty = 0x15D8` | — |
+| `DT_LootGrabber` | — | 拾取交互，**不是**物品属性 |
+
+**三个坑**
+
+```
+1. 大量 loot 处于 PVS 未加载 → 坐标与 itemID 读出脏值
+2. 拾取瞬间实体销毁 → 指针立刻失效
+3. 必须做有效性校验（serial / vtable / 坐标合理性）
+```
+
+### 131.3 Loot Glow 两条路线
+
+**方案 A：复用游戏原生预置行（社区记录，版本会移位）**
+
+```
+LEGENDARY_GLOW_ID  16      EPIC_GLOW_ID     49
+AMMO_GLOW_ID       60      MYTHIC_GLOW_ID   43
+RARE_GLOW_ID       56      WEAPON_GLOW_ID    9
+COMMON_GLOW_ID     68
+```
+
+直接赋给 `m_highlightGenericContexts[0]`，颜色由游戏预配置。
+
+三个缺陷：
+
+```
+1. 行号随版本移位
+2. 部分版本 loot 被渲染收集队列硬过滤（卡点 A），写了也不出轮廓
+3. 社区反馈只有死亡箱稳定可走此路，地面普通 loot 常常无效
+```
+
+**方案 B：与玩家完全相同的整套流程（本项目现行）**
+
+```
+glowfind → glowclone 50 <dst> → glowrow <dst> r g b
+→ 实体四步 + 每次翻转 parity + glowteam 0 0
+```
+
+社区反馈：对地面 loot 不一定生效，取决于卡点 A。
+**必须实测，不能靠文档预判。**
+
+### 131.4 Loot 2D Overlay（保底，不受硬过滤影响）
+
+即使 3D glow 无效，overlay 方框 + 图标 + 文本仍可工作。
+
+社区样本品质配色（RGB 0-255）
+
+```
+普通(灰)    190, 211, 213
+稀有(蓝)     96, 196, 250
+史诗(紫)    196,  75, 249
+传奇(金)    250, 201,  58
+传家宝(红)  250,  57,  65
+```
+
+**关键坑**：同一 rmdl 模型对应多个不同物品，
+**禁止用模型文件名判断品质，必须读 itemID 字段**。
+
+### 131.5 风险清单
+
+| # | 风险 | 对策 |
+|---|---|---|
+| 1 | 地面 loot 触发卡点 A，内存写全也无 3D 轮廓 | 训练场可见 loot 实测；无轮廓则放弃 loot-glow 只留 2D |
+| 2 | PVS 未加载 loot 坐标/itemID 为垃圾值 | 只测屏幕内可见、正在渲染的实体 |
+| 3 | 拾取瞬间实体销毁，指针失效 | 遍历时校验 serial / vtable |
+| 4 | `m_customScriptInt` 偏移每赛季漂移 | 本地 DT 取当前值，不抄网上数字 |
+| 5 | 网上 loot-glow 行号过期 | 只作语义参考 |
+
+### 131.6 驱动已实现：扩展后的 `loot` 命令
+
+原实现只输出 `地址 | 类名 | 坐标`。现已扩展为：
+
+```
+# addr sig pos(x100,y100,z100) ok csInt guid survProp lastVisible(x100)
+0x... prop_survival pos=(1234,567,89) ok=1 csInt=12345 guid=0x0A1B2C3D prop=0x0 vis=12345
+```
+
+新增读取字段
+
+| 字段 | 偏移 | 说明 |
+|---|---|---|
+| `m_customScriptInt` | `0x15D4` | itemID 候选 |
+| `m_itemFlavorGUID` | `0xD44` | 第二候选 |
+| `m_survivalProperty` | `0x15D8` | — |
+| `lastVisibleTime` | `0x1A6C` | 判断是否在 PVS |
+
+`ok` 列表示坐标是否有效（走 `ReadEntPos`，尊重 `possel` 设置）。
+输出到 `sc_loot.txt`。
+
+### 131.7 verify.ps1 新增 `-Loot` 分支
+
+```powershell
+.\verify.ps1 -Loot      # 主线 + 战利品
+.\verify.ps1 -Loot -SkipHighlight   # 只跑骨骼/血量/战利品
+```
+
+分支内容
+
+```
+1. loot 命令取全部 prop_survival / prop_death_box
+2. 输出前 15 行（含 csInt / guid / lastVisible）
+3. 对第一个 ok=1 的 loot 跑同一套 glow 流程：
+     glowclone 50 210 → glowrow 210 0 0 1 → glowteam 0 0 → 单实体四步
+4. 打印判据
+```
+
+### 131.8 判据
+
+```
+□ lootscan 有 ok=1 且 pos 合理的条目
+□ csInt 是否非零且稳定（稳定 ⇒ itemID 可用）
+□ lastVisible 是否接近当前时间（推断 PVS 语义）
+□ loot 3D 剪影是否出现并与 overlay 框重合
+□ 无轮廓 ⇒ 确认卡点 A，放弃 loot-glow
+```
+
+### 131.9 边界
+
+```
+loot 模块不影响人物 glow / 人物血量主线
+排在三条主线基准跑通之后
+不进入第 128/129 节的任何判据（独立分支）
+```
+
+### 131.10 网上资料回答不了的三点
+
+```
+1. 当前 build 的渲染收集队列是否硬过滤 loot 实体（卡点 A）
+2. DT_PropSurvival 内 itemID 字段的当前真实偏移
+3. 原生 loot glow 行 ID 在当前版本是否仍有效、是否移位
+```
+
+### 131.11 当前状态
+
+```
+驱动    mdump.sys  60928 字节  2026-11-27 17:37:38（需重启）
+脚本    verify.ps1 已含 -Loot 分支，语法通过
+文档    131 节
+游戏    Apex 目录仍为空，下载中
+```

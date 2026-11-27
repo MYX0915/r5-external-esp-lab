@@ -785,7 +785,7 @@ static VOID LootScan(PEPROCESS proc, U64 arrVa)
     ULONG off, n = 0;
     if (!buf || !out) { if(buf) ExFreePoolWithTag(buf,'lotB'); if(out) ExFreePoolWithTag(out,'lotO'); return; }
     RtlZeroMemory(out, 0x8000); w = out;
-    w = AppendFmt(w, out + 0x8000, "# address sig pos(x,y,z)\n");
+    w = AppendFmt(w, out + 0x8000, "# addr sig pos(x100,y100,z100) ok csInt guid survProp lastVisible(x100)\n");
 
     for (off = 0; off < 0x200000 && n < 200; off += 0x10000) {
         SIZE_T got = 0;
@@ -806,12 +806,24 @@ static VOID LootScan(PEPROCESS proc, U64 arrVa)
             if (!((nm[0]=='p') && (nm[1]=='r') && (nm[2]=='o') && (nm[3]=='p'))) continue;
             if (strncmp(nm, "prop_survival", 13) && strncmp(nm, "prop_death_box", 14)) continue;
             {
-                float pv[3];
-                if (!NT_SUCCESS(MemRead(proc, inst + 0x978, pv, 12))) {
-                    pv[0] = pv[1] = pv[2] = 0.0f;
-                }
-                w = AppendFmt(w, out + 0x8000, "0x%llX %s %ld,%ld,%ld\n",
-                              inst, nm, (long)(pv[0]*100),(long)(pv[1]*100),(long)(pv[2]*100));
+                float pv[3] = { 0.0f, 0.0f, 0.0f };
+                BOOLEAN posOk;
+                int csInt = 0;
+                ULONG guid = 0;
+                float vis = 0.0f;
+                ULONG survProp = 0;
+
+                posOk = ReadEntPos(proc, inst, pv);      /* 尊重 possel 设置 */
+                MemRead(proc, inst + 0x15D4, &csInt, 4);       /* m_customScriptInt */
+                MemRead(proc, inst + 0x0D44, &guid, 4);        /* m_itemFlavorGUID */
+                MemRead(proc, inst + 0x15D8, &survProp, 4);    /* m_survivalProperty */
+                MemRead(proc, inst + 0x1A6C, &vis, 4);         /* lastVisibleTime */
+
+                w = AppendFmt(w, out + 0x8000,
+                    "0x%llX %-20s pos=(%ld,%ld,%ld) ok=%d csInt=%d guid=0x%08X prop=0x%X vis=%ld\n",
+                    inst, nm,
+                    (long)(pv[0]*100), (long)(pv[1]*100), (long)(pv[2]*100),
+                    posOk ? 1 : 0, csInt, guid, survProp, (long)(vis*100));
                 n++;
             }
         }
