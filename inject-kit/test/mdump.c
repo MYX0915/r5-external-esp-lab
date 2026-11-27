@@ -2075,11 +2075,11 @@ static VOID GlowDumpRow(PEPROCESS proc, U64 globalVa, ULONG row)
             MemRead(proc, e + 0x20, &ffd, 4);
             MemRead(proc, e + 0x24, &fi, 4);
             MemRead(proc, e + 0x28, &fo, 4);
-            KF("[mdump]   param1=(%.4f, %.4f, %.4f)  <- +0x10/+0x14/+0x18 (不是颜色)\n", p0, p1, p2);
+            KF("[mdump]   param1=(%.4f, %.4f, %.4f)  [候选命名,待对照实验]\n", p0, p1, p2);
             KF("[mdump]   nearFade=%.2f farFade=%.2f focusedIn=0x%X focusedOut=0x%X\n",
                nfd, ffd, fi, fo);
         }
-        KF("[mdump]   flags=0x%X drawFunc=%lu\n", fl, vis);
+        KF("[mdump]   flags=0x%X drawFunc=%lu  [candidate name, needs A/B test]\n", fl, vis);
     }
 }
 
