@@ -7584,3 +7584,212 @@ possel                  → 打印配置
 文档    129 节
 游戏    Apex 目录仍为空，下载中
 ```
+
+
+---
+
+## 130. Haeryz/Apex-external-driver 参考分析（2026-11-27 17:36）
+
+### 130.1 仓库概况
+
+```
+https://github.com/Haeryz/Apex-external-driver
+C++ / 4★ / 2 fork / 2025-12-10 创建 / 2025-12-15 最后更新
+181 个文件，含完整 C++ 源码 + 内核驱动 + kdmapper
+```
+
+**重要前提**：README 里明确写着
+
+```
+ESP Rendering      ⚠️ Needs Offsets
+TriggerBot         ⚠️ Needs Offsets
+「The only thing missing is updated game offsets!」
+```
+
+⇒ **驱动和通信层是验证过的，游戏逻辑（偏移）是过期的、未验证的。**
+所以它的价值在**架构**，不在偏移数值。
+
+### 130.2 四个可直接复用的技术点
+
+#### ① 模块基址：`PsGetProcessSectionBaseAddress`
+
+```c
+ULONG_PTR imageBase = (ULONGLONG)PsGetProcessSectionBaseAddress(process);
+```
+
+比我们遍历 `PEB → Ldr → InLoadOrderModuleList → 比对 BaseDllName` 简单得多。
+
+**注意**：这个 API 返回的是**主 exe 的基址**，不是任意 DLL。
+取 GameAssembly.dll 仍需 PEB 遍历，但取 exe 基址可以用它。
+
+已加命令 `modbase` 做对比输出。
+
+#### ② 驱动通信：共享内存 + IOCTL（vs 我们的文件 IPC）
+
+```c
+typedef struct _SHARED_MEMORY {
+    volatile ULONG32 Status;      // 命令状态
+    volatile ULONG32 Command;     // 命令类型
+    volatile ULONG32 Magic;
+    MEMORY_REQUEST { ProcessId, Address, Buffer, Size };
+    ULONG32 ResponseSize;
+    UCHAR Data[4096];
+} SHARED_MEMORY;
+
+// 设备名伪装成 Windows Defender 风格
+#define DEVICE_NAME L"\\Device\\WdFilterDrv"
+// IOCTL 伪装成 FILE_DEVICE_NETWORK
+#define IOCTL_WD_QUERY_INFO CTL_CODE(FILE_DEVICE_NETWORK, 0x900, ...)
+```
+
+**对比**：
+
+| | 我们的文件 IPC | 他们的共享内存 + IOCTL |
+|---|---|---|
+| 单次往返 | ~50ms（轮询间隔） | 微秒级 |
+| 单次数据量 | 建议 ≤ 4KB | 固定 4096 |
+| 实现复杂度 | 低 | 中（要建 device + IOCTL） |
+| 检测面 | 文件读写 | 设备句柄 |
+
+**我们没被这一点卡住**，因为驱动自己算完写 feed，用户态只读结果文件。
+但如果以后要做「用户态逐次读内存」的架构，共享内存是必需的。
+
+#### ③ CR3 物理内存翻译——**最有价值的一条**
+
+```c
+// 1. 从 EPROCESS 直接读 CR3（DirectoryTableBase）
+ULONG_PTR cr3 = *(PULONG_PTR)((PUCHAR)process + 0x28);
+// 为 0 时按 Windows 版本回退到 0x278 / 0x280 / 0x388
+
+// 2. 手动四级页表翻译，全部用物理读
+UINT64 TranslateLinear(UINT64 dtb, UINT64 va) {
+    dtb &= ~0xf;
+    pdp = (va >> 39) & 0x1FF;
+    pd  = (va >> 30) & 0x1FF;
+    pt  = (va >> 21) & 0x1FF;
+    pte = (va >> 12) & 0x1FF;
+    // 逐级 MmCopyMemory(MM_COPY_MEMORY_PHYSICAL) 读表项，检查 Present 位
+    // 处理 2MB 大页（pde & 0x80）和 4KB 页
+}
+
+// 3. 物理读封装
+MM_COPY_ADDRESS toRead = {0};
+toRead.PhysicalAddress.QuadPart = physAddr;
+MmCopyMemory(buf, toRead, size, MM_COPY_MEMORY_PHYSICAL, &bytesRead);
+
+// 4. 每次只读一页内剩余部分（避免跨页失败）
+sizeToRead = min(PAGE_SIZE - (physAddr & 0xFFF), requestSize);
+```
+
+**这与本项目文档第 21 节列出的「可行的下一步」完全一致**：
+
+> 原文：读取游戏进程的 DirectoryTableBase 并与真实页表比对…
+> 若确认是影子 DTB：直接用真实 DTB 构造 PTE
+
+**但要澄清一个误解**：
+
+```
+我们的 MmCopyVirtualMemory 读游戏内存一直是成功的
+（相机、假人血量、坐标都在读）
+第 21 节说的「假 DTB」问题是：
+  我们 ZwAllocateVirtualMemory 分配的页在真实页表里不存在
+  导致我们自己的代码无法注入/写入
+```
+
+⇒ CR3 方案**不是我们当前 ESP 问题的解药**，
+但它是**更健壮的内存读取路径**（不受任何 MmCopyVirtualMemory hook 影响），
+可作为长期加固项。
+
+#### ④ 进程自我保护：ObCallbacks
+
+```c
+CMD_SET_PROTECTED_PID = 10  // 设置要保护的 PID
+// 驱动里注册 ObRegisterCallbacks，阻止其他进程打开受保护进程
+```
+
+我们没做这个。外部 overlay 进程理论上可被 EAC 扫描到，
+加上这层保护能提高存活率（但也会增加驱动复杂度与被检测面）。
+
+### 130.3 偏移交叉核对（同名不同值，验证我们的表是当前版本）
+
+| 字段 | 他们(2025-12) | 我们偏移表 | 差值 |
+|---|---|---|---|
+| `m_vecAbsOrigin` | `0x017c` | **`0x170`** | −0xC |
+| `m_shieldHealth` | `0x0170` | `0x18c` | +0x1C |
+| `m_iHealth` | `0x0324` | `0x330` | +0xC |
+| `m_iTeamNum` | `0x0334` | `0x340` | +0xC |
+| `m_iMaxHealth` | `0x0468` | `0x470` | +0x8 |
+| `m_lifeState` | `0x0690` | `0x698` | +0x8 |
+| `m_bleedoutState` | `0x2920` | **`0x27a8`** | −0x178 |
+| `m_armorType` | `0x4974` | `0x4938` | −0x3C |
+| `m_vecAbsVelocity` | `0x0170` | `0x160` | −0x10 |
+| `m_latestPrimaryWeapons` | `0x19b4` | `0x19c4` | +0x10 |
+| `lastVisibleTime` | `0x1a54` | `0x1a6c` | +0x18 |
+| 骨骼偏移 | `0x0db8` | 我们驱动用 `0xDD0` | +0x18 |
+| `m_flProjectileSpeed` | `0x1ed0` | 表中无 | — |
+
+**结论**：
+
+```
+✅ 字段名全部能在我们的表里找到对应 ⇒ 结构一致、命名可信
+❌ 数值全都不一样 ⇒ 版本不同，不能照抄
+✅ `m_vecAbsOrigin` 被他们标注为 "ACTUAL position vector" 并作为主坐标
+   ⇒ 强化了 possel 0x170 这个方向的正确性
+```
+
+### 130.4 新发现：`lastVisibleTime = 0x1a6c`
+
+这个字段可能是**解释 PVS 困惑的关键**：
+
+```
+如果 lastVisibleTime 记录「该实体最后一次被客户端判为可见的时间」，
+那么：
+  值接近当前时间  → 实体在 PVS 内，坐标有效
+  值很久以前/为 0 → 实体不在 PVS，坐标可能是 0 或陈旧
+```
+
+⇒ 可以用它**过滤掉不该画/读的实体**，避免把「没加载」误判成「偏移错」。
+这正是第 116 / 129 节反复踩的坑。
+
+已加入 `hptest`，一起验证。
+
+### 130.5 驱动已更新的内容
+
+```
+hptest 新增三项
+  lastVisibleTime      0x1A6C   float
+  m_vecAbsOrigin       0x170    vec3  ← 与 possel 0x170 呼应
+  m_vecAbsVelocity     0x160    vec3
+
+新增命令
+  modbase   对比 PEB 遍历的 GameAssembly 基址 vs PsGetProcessSectionBaseAddress
+```
+
+驱动 `mdump.sys` 60416 字节 2026-11-27 17:36:31。
+
+### 130.6 他们的功能清单（可作为目标参考）
+
+```
+Player Box ESP          2D/3D 包围框
+Health & Shield Bars    血量/护盾，按护甲等级配色
+Distance Indicators     距离
+Team-based coloring     敌我配色
+Skeleton ESP            骨架 ESP        ← 我们正在做（bonescan）
+Snaplines               屏幕中心到玩家的连线
+TriggerBot              骨骼瞄准（身体/头/头+体/全身）+ 5 级延迟 + 速度预测
+Hitbox visualization    命中盒可视化
+Kernel mouse injection  内核级鼠标注入
+Configurable hotkeys
+```
+
+### 130.7 复用优先级
+
+| 项 | 优先级 | 理由 |
+|---|---|---|
+| `m_vecAbsOrigin` 方向确认 | ⭐⭐⭐ | 直接影响 possel 验证 |
+| `lastVisibleTime` 用于 PVS 过滤 | ⭐⭐⭐ | 可能解决反复误判的根源 |
+| `PsGetProcessSectionBaseAddress` | ⭐⭐ | 简化代码，已加 modbase |
+| 共享内存 IPC | ⭐ | 当前架构不需要 |
+| CR3 物理读 | ⭐ | 加固项，不是当前问题的解 |
+| ObCallbacks 自保护 | ⭐ | 可选加固 |
+| 他们的 ESP/TriggerBot 代码 | — | 偏移过期，只能看写法 |

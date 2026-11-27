@@ -29,6 +29,7 @@ NTSYSAPI NTSTATUS NTAPI ZwQuerySystemInformation(ULONG, PVOID, ULONG, PULONG);
 NTSYSAPI NTSTATUS NTAPI ZwQueryVirtualMemory(HANDLE, PVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
 NTSYSAPI NTSTATUS NTAPI MmCopyVirtualMemory(PEPROCESS, PVOID, PEPROCESS, PVOID, SIZE_T, KPROCESSOR_MODE, PSIZE_T);
 NTSYSAPI PVOID NTAPI PsGetProcessPeb(PEPROCESS);
+NTSYSAPI PVOID NTAPI PsGetProcessSectionBaseAddress(PEPROCESS);
 NTSYSAPI PVOID NTAPI MmGetSystemRoutineAddress(PUNICODE_STRING);
 
 typedef struct _SPID { ULONG Next; ULONG Threads; LARGE_INTEGER W; ULONG HF; ULONG HW;
@@ -643,6 +644,7 @@ static VOID GlowColorRow(PEPROCESS proc, U64 globalVa, ULONG row, float r, float
 static BOOLEAN PrefixIs(const UCHAR* p, const UCHAR* end, const char* tag);
 static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
+static VOID ModBaseCmp(PEPROCESS proc);
 static VOID LocDump(PEPROCESS proc, U64 modBase);
 static VOID HpTest(PEPROCESS proc, U64 ent);
 static VOID XrefScan(PEPROCESS proc, U64 base, ULONG size, U64 value);
@@ -1056,6 +1058,10 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
 
 
 
+
+                        else if (PrefixIs(p, le, "modbase")) {
+                            ModBaseCmp(proc);
+                        }
                         else if (PrefixIs(p, le, "possel")) {
                             const UCHAR* qp = p + 6;
                             ULONG v = 0;
@@ -2223,7 +2229,10 @@ static VOID HpTest(PEPROCESS proc, U64 ent)
         { "m_shadowShieldActive",       0x3030, 2 },
         { "m_tempShieldHealth",         0x3034, 1 },
         { "m_extraShieldHealth",        0x3038, 1 },
-        { "m_extraShieldTier",          0x303C, 1 }
+        { "m_extraShieldTier",          0x303C, 1 },
+        { "lastVisibleTime",            0x1A6C, 3 },
+        { "m_vecAbsOrigin(0x170)",      0x170,  4 },
+        { "m_vecAbsVelocity(0x160)",    0x160,  5 }
     };
     ULONG i, n = sizeof(f) / sizeof(f[0]);
 
@@ -2242,6 +2251,15 @@ static VOID HpTest(PEPROCESS proc, U64 ent)
             UCHAR v = 0;
             if (NT_SUCCESS(MemRead(proc, ent + f[i].off, &v, 1)))
                 w = AppendFmt(w, txt + 0x4000, "  +0x%04X %-32s %u\n", f[i].off, f[i].name, (unsigned)v);
+            else
+                w = AppendFmt(w, txt + 0x4000, "  +0x%04X %-32s <read fail>\n", f[i].off, f[i].name);
+        } else if (f[i].kind == 4 || f[i].kind == 5) {
+            float vx = 0, vy = 0, vz = 0;
+            if (NT_SUCCESS(MemRead(proc, ent + f[i].off, &vx, 4)) &&
+                NT_SUCCESS(MemRead(proc, ent + f[i].off + 4, &vy, 4)) &&
+                NT_SUCCESS(MemRead(proc, ent + f[i].off + 8, &vz, 4)))
+                w = AppendFmt(w, txt + 0x4000, "  +0x%04X %-32s (%.1f, %.1f, %.1f)\n",
+                              f[i].off, f[i].name, vx, vy, vz);
             else
                 w = AppendFmt(w, txt + 0x4000, "  +0x%04X %-32s <read fail>\n", f[i].off, f[i].name);
         } else {
@@ -2417,6 +2435,32 @@ static VOID LocDump(PEPROCESS proc, U64 modBase)
     WriteFileAt(L"\\??\\C:\\ProgramData\\sc_loc.txt", txt, (ULONG)(w - txt) + 1);
     K("[mdump] locdump written\n");
     ExFreePoolWithTag(txt, 'locd');
+}
+
+
+/* ???????????PEB ?? vs PsGetProcessSectionBaseAddress
+ * ???? Haeryz/Apex-external-driver ???????? */
+static VOID ModBaseCmp(PEPROCESS proc)
+{
+    CHAR* txt;
+    CHAR* w;
+    U64 pebBase = 0;
+    U64 secBase = 0;
+
+    txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x2000, 'mbcp');
+    if (!txt) return;
+    RtlZeroMemory(txt, 0x2000); w = txt; w[0] = 0;
+
+    pebBase = modBaseForNpc;   /* ??????? PEB ???? GameAssembly.dll */
+    secBase = (U64)(ULONG_PTR)PsGetProcessSectionBaseAddress(proc);
+
+    w = AppendFmt(w, txt + 0x2000, "modbase compare\n");
+    w = AppendFmt(w, txt + 0x2000, "  PEB ?? GameAssembly.dll = 0x%llX\n", pebBase);
+    w = AppendFmt(w, txt + 0x2000, "  SectionBaseAddress(exe)  = 0x%llX\n", secBase);
+    w = AppendFmt(w, txt + 0x2000, "  ???SectionBaseAddress ?? exe ?????? DLL\n");
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_modbase.txt", txt, (ULONG)(w - txt) + 1);
+    K("[mdump] modbase written\n");
+    ExFreePoolWithTag(txt, 'mbcp');
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
