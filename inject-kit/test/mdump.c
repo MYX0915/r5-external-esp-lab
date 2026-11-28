@@ -412,9 +412,11 @@ static U64   g_tabBase = 0;          /* 全局样式表基址 */
 static ULONG g_sysOn   = 0;          /* glowsys 开关 */
 static ULONG g_sysTeam = 0;          /* 我方队伍号（伪装目标） */
 static ULONG g_sysPass = 0;          /* 已执行轮次 */
+static ULONG g_sysSpoof = 1;         /* 1=伪装 m_iTeamNum（可靠，但敌人会进小队面板）
+                                      * 0=改 m_highlightTeamIndex 试试能不能避开 UI */
 /* 每实体的行号缓存，用于判断是否需要翻 parity */
 #define SYS_MAX 96
-typedef struct _SYSROW { U64 Inst; UCHAR Row; UCHAR Used; } SYSROW;
+typedef struct _SYSROW { U64 Inst; UCHAR Row; UCHAR Used; UCHAR Team; } SYSROW;
 static SYSROW g_sysRow[SYS_MAX];
 static ULONG g_localSer = 0;
 static ULONG g_posOff = 0;
@@ -1269,6 +1271,15 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 else break; tb = tb * 16 + d; qt++; got = TRUE; }
                             if (got && tb) { g_tabBase = tb; KF("[mdump] tabbase=0x%llX\n", tb); }
                             else K("[mdump] tabbase: usage tabbase 0x<addr>\n");
+                        }
+                        else if (PrefixIs(p, le, "glowspoof")) {
+                            const UCHAR* qg = p + 9;
+                            ULONG v = 9;
+                            if (ParseUOpt(&qg, le, &v) && v <= 1) {
+                                g_sysSpoof = v; SysRowClear();
+                                KF("[mdump] glowspoof=%lu (%s)\n", v,
+                                   v ? "改 m_iTeamNum" : "改 teamIndex，不污染 UI");
+                            } else K("[mdump] glowspoof: usage glowspoof 0|1\n");
                         }
                         else if (PrefixIs(p, le, "glowsetup")) {
                             GlowSetup(proc);
@@ -3411,14 +3422,28 @@ static UCHAR SysRowGet(U64 inst)
     }
     return 0;
 }
-static VOID SysRowSet(U64 inst, UCHAR row)
+static VOID SysRowSetEx(U64 inst, UCHAR row, UCHAR team)
 {
     ULONG i, slot = SYS_MAX;
     for (i = 0; i < SYS_MAX; i++) {
-        if (g_sysRow[i].Used && g_sysRow[i].Inst == inst) { g_sysRow[i].Row = row; return; }
+        if (g_sysRow[i].Used && g_sysRow[i].Inst == inst) {
+            g_sysRow[i].Row = row; g_sysRow[i].Team = team; return;
+        }
         if (!g_sysRow[i].Used && slot == SYS_MAX) slot = i;
     }
-    if (slot < SYS_MAX) { g_sysRow[slot].Inst = inst; g_sysRow[slot].Row = row; g_sysRow[slot].Used = 1; }
+    if (slot < SYS_MAX) {
+        g_sysRow[slot].Inst = inst; g_sysRow[slot].Row = row;
+        g_sysRow[slot].Team = team; g_sysRow[slot].Used = 1;
+    }
+}
+
+/* 查缓存的真实队伍；返回 0 表示没有缓存 */
+static UCHAR SysTeamGet(U64 inst)
+{
+    ULONG i;
+    for (i = 0; i < SYS_MAX; i++)
+        if (g_sysRow[i].Used && g_sysRow[i].Inst == inst) return g_sysRow[i].Team;
+    return 0;
 }
 static VOID SysRowClear(VOID)
 {
@@ -3473,9 +3498,17 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
             /* ===== 校验：vtable 必须匹配玩家类 ===== */
             if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || vt != playerVt) continue;
 
-            /* ===== 校验：team / hp 必须在合理范围 ===== */
-            if (!NT_SUCCESS(MemRead(proc, inst + 0x340, &team, 4))) continue;
-            if (team < 1 || team > 60) { skipped++; continue; }
+            /* ===== 取真实队伍：优先用缓存，避免读到我们自己伪装后的值 ===== */
+            {
+                UCHAR cachedTeam = SysTeamGet(inst);
+                if (cachedTeam) {
+                    team = (int)cachedTeam;
+                } else {
+                    if (!NT_SUCCESS(MemRead(proc, inst + 0x340, &team, 4))) continue;
+                    if (team < 1 || team > 60) { skipped++; continue; }
+                    SysRowSetEx(inst, 0, (UCHAR)team);   /* 只缓存队伍 */
+                }
+            }
             if (!NT_SUCCESS(MemRead(proc, inst + 0x330, &hp, 4))) continue;
             if (hp < 0 || hp > 200) { skipped++; continue; }
             MemRead(proc, inst + 0x18C, &sh, 4);
@@ -3489,8 +3522,15 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
                 row = SysPickRow(team, g_sysTeam, bleed);
             }
 
-            /* ===== 伪装队伍（每轮重写，防服务器刷回） ===== */
-            MemWrite(proc, inst + 0x340, &g_sysTeam, 4);
+            /* ===== 伪装：两种模式 ===== */
+            if (g_sysSpoof) {
+                MemWrite(proc, inst + 0x340, &g_sysTeam, 4);   /* 改 m_iTeamNum */
+            } else {
+                ULONG ti = g_sysTeam;
+                MemWrite(proc, inst + 0x1D4, &ti, 4);          /* 改 teamIndex */
+                ti = 0;
+                MemWrite(proc, inst + 0x1E4, &ti, 4);          /* teamBits = 0 */
+            }
 
             /* ===== 写高亮字段 ===== */
             {
@@ -3516,7 +3556,7 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
                 MemWrite(proc, inst + 0x2A8, &focused, 4);
                 MemWrite(proc, inst + 0x2AC, &fd, 4);
             }
-            SysRowSet(inst, row);
+            SysRowSetEx(inst, (UCHAR)row, (UCHAR)team);
             written++;
         }
     }
