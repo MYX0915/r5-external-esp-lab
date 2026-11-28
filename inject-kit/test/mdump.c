@@ -411,6 +411,8 @@ static ULONG g_posOff = 0;
 static ULONG g_posHit[2] = { 0, 0 };   /* [0]=posOff 命中 [1]=回退命中 */
 static U64 g_vtExtra  = 0;  /* ??? 1??????? (RVA 0x30E9330) */
 static U64 g_vtExtra2 = 0;  /* ??? 2???????? (RVA 0x316930) */
+static U64 g_vtExtra3 = 0;  /* vt3 命令设置（如假人类） */
+static U64 g_vtExtra4 = 0;  /* vt4 命令设置 */
 static ULONG g_vtManual = 0; /* vt2 ??????????? */
 /* ---- ??????????????????????? ---- */
 static ULONG g_autoGlow  = 1;    /* ???? */
@@ -659,6 +661,8 @@ static VOID GlowColorRow(PEPROCESS proc, U64 globalVa, ULONG row, float r, float
 static BOOLEAN PrefixIs(const UCHAR* p, const UCHAR* end, const char* tag);
 static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
+static VOID Scan32(PEPROCESS proc, ULONG value);
+static VOID FindTeam(PEPROCESS proc, U64 arrVa, int wantTeam);
 static VOID FindLocal(PEPROCESS proc, U64 arrVa);
 static VOID GlowSearch(PEPROCESS proc, U64 modBase);
 static VOID ModInfo(PEPROCESS proc, U64 modBase);
@@ -1214,6 +1218,41 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 KF("[mdump] setlocal idx=%lu ser=%lu (handle=0x%lX)\n",
                                    idx, ser, (ULONG)((ser << 16) | (idx & 0xFFFF)));
                             } else K("[mdump] setlocal: usage setlocal <idx> <ser>\n");
+                        }
+
+
+                        else if (PrefixIs(p, le, "vt3") || PrefixIs(p, le, "vt4")) {
+                            const UCHAR* qv = p + 3;
+                            U64 v = 0; BOOLEAN got = FALSE;
+                            while (qv < le && *qv == ' ') qv++;
+                            if (qv + 1 < le && qv[0] == '0' && (qv[1] == 'x' || qv[1] == 'X')) qv += 2;
+                            while (qv < le) { UCHAR c = *qv; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; v = v * 16 + d; qv++; got = TRUE; }
+                            if (got) {
+                                if (p[2] == '3') g_vtExtra3 = v; else g_vtExtra4 = v;
+                                KF("[mdump] vt3=0x%llX vt4=0x%llX\n", g_vtExtra3, g_vtExtra4);
+                            } else KF("[mdump] vt3=0x%llX vt4=0x%llX\\n", g_vtExtra3, g_vtExtra4);
+                        }
+
+                        else if (PrefixIs(p, le, "scan32")) {
+                            const UCHAR* qs = p + 6;
+                            U64 v = 0; BOOLEAN got = FALSE;
+                            while (qs < le && *qs == ' ') qs++;
+                            if (qs + 1 < le && qs[0] == '0' && (qs[1] == 'x' || qs[1] == 'X')) qs += 2;
+                            while (qs < le) { UCHAR c = *qs; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; v = v * 16 + d; qs++; got = TRUE; }
+                            if (got) Scan32(proc, (ULONG)v);
+                            else K("[mdump] scan32: usage scan32 0x<value32>\n");
+                        }
+                        else if (PrefixIs(p, le, "findteam")) {
+                            const UCHAR* qt = p + 8;
+                            ULONG tv = 0;
+                            if (ParseUOpt(&qt, le, &tv)) FindTeam(proc, modBaseForNpc + RVA_ENTITY_ARRAY, (int)tv);
+                            else K("[mdump] findteam: usage findteam <team>\n");
                         }
                         else if (PrefixIs(p, le, "findlocal")) {
                             FindLocal(proc, modBaseForNpc + RVA_ENTITY_ARRAY);
@@ -1960,13 +1999,10 @@ static VOID RebuildEntAddrs(PEPROCESS proc, U64 arrVa, const float cam[3], U64 w
              * ???????????????? */
             if (wantVt) {
                 if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || !vt) continue;
-                if (vt != wantVt && vt != g_vtExtra && vt != g_vtExtra2) continue;
+                if (vt != wantVt && vt != g_vtExtra && vt != g_vtExtra2
+                    && vt != g_vtExtra3 && vt != g_vtExtra4) continue;
             }
-            if (!NT_SUCCESS(MemRead(proc, inst + 0x978, p, 12))) continue;
-            if (p[0] != p[0] || p[1] != p[1] || p[2] != p[2]) continue;
-            if (p[0] < -60000.0f || p[0] > 60000.0f) continue;
-            if (p[1] < -60000.0f || p[1] > 60000.0f) continue;
-            if (p[2] < -60000.0f || p[2] > 60000.0f) continue;
+            if (!ReadEntPos(proc, inst, p)) continue;
             if (p[0] > -1.0f && p[0] < 1.0f && p[1] > -1.0f && p[1] < 1.0f) continue;
             dx = p[0]-cam[0]; dy = p[1]-cam[1]; dz = p[2]-cam[2];
             d2 = dx*dx + dy*dy + dz*dz;
@@ -2940,7 +2976,8 @@ static VOID FindLocal(PEPROCESS proc, U64 arrVa)
                 idx, inst, ser, hp, team, cam[0], cam[1], cam[2], org[0], org[1], org[2], dz);
             found++;
             /* 记下第一个命中（dz 最接近 56 的最优，这里取首个） */
-            if (g_localIdx == 0xFFFFFFFFu) { g_localIdx = idx; g_localSer = ser; }
+            /* 每次都覆盖：换局后 index 会变，旧的必须废弃 */
+            { g_localIdx = idx; g_localSer = ser; }
             if (found >= 60) goto done;
         }
     }
@@ -2950,6 +2987,134 @@ done:
     KF("[mdump] findlocal done candidates=%lu\n", found);
     ExFreePoolWithTag(txt, 'fltx');
     ExFreePoolWithTag(buf, 'flbf');
+}
+
+
+/* 按 team 值扫描实体数组，输出实体地址、vtable、hp、team、坐标
+ * 用于定位假人类（team 常为 97） */
+static VOID FindTeam(PEPROCESS proc, U64 arrVa, int wantTeam)
+{
+    CHAR* txt;
+    CHAR* w;
+    PUCHAR buf;
+    const ULONG CHUNK = 0x10000;
+    ULONG off, found = 0;
+
+    txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x4000, 'fttx');
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, CHUNK, 'ftbf');
+    if (!txt || !buf) { if (txt) ExFreePoolWithTag(txt, 'fttx'); if (buf) ExFreePoolWithTag(buf, 'ftbf'); return; }
+    RtlZeroMemory(txt, 0x4000); w = txt; w[0] = 0;
+    w = AppendFmt(w, txt + 0x4000, "findteam want=%d arr=0x%llX\n", wantTeam, arrVa);
+
+    for (off = 0; off < 0x200000; off += CHUNK) {
+        SIZE_T got = 0;
+        ULONG k;
+        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+                                            buf, CHUNK, KernelMode, &got)) || got != CHUNK)
+            continue;
+        for (k = 0; k + 0x20 <= CHUNK; k += 0x20) {
+            U64 inst = *(U64*)(buf + k);
+            U64 vt = 0;
+            int team = 0, hp = 0;
+            float p[3];
+            BOOLEAN posOk;
+            ULONG idx = (off + k) / 0x20;
+            ULONG ser = 0;
+
+            if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+            if (!NT_SUCCESS(MemRead(proc, inst + 0x340, &team, 4))) continue;
+            if (team != wantTeam) continue;
+            MemRead(proc, inst + 0x330, &hp, 4);
+            MemRead(proc, inst, &vt, 8);
+            MemRead(proc, arrVa + (U64)(off + k) + 8, &ser, 4);
+            posOk = ReadEntPos(proc, inst, p);
+
+            w = AppendFmt(w, txt + 0x4000,
+                "idx=%lu ser=%lu inst=0x%llX vt=0x%llX hp=%d pos=(%.2f,%.2f,%.2f)%s\n",
+                idx, ser, inst, vt, hp, p[0], p[1], p[2], posOk ? "" : " [pos fail]");
+            found++;
+            if (found >= 80) goto done;
+        }
+    }
+done:
+    w = AppendFmt(w, txt + 0x4000, "found=%lu\n", found);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findteam.txt", txt, (ULONG)(w - txt) + 1);
+    KF("[mdump] findteam done found=%lu\n", found);
+    ExFreePoolWithTag(txt, 'fttx');
+    ExFreePoolWithTag(buf, 'ftbf');
+}
+
+
+/* scan32 <hexvalue>：在 RW private 堆里搜 32 位值
+ * 命中后按「行 50」反推 HighlightSettings 表基址并做结构校验 */
+static VOID Scan32(PEPROCESS proc, ULONG value)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    U64 addr = 0x10000;
+    ULONG hits = 0;
+    KAPC_STATE apc;
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 's32B');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x8000, 's32O');
+    if (!buf || !out) { if (buf) ExFreePoolWithTag(buf, 's32B'); if (out) ExFreePoolWithTag(out, 's32O'); return; }
+    RtlZeroMemory(out, 0x8000); w = out;
+    w = AppendFmt(w, out + 0x8000, "scan32 value=0x%X\n", value);
+
+    while (addr < 0x00007FFFFFFF0000ULL && hits < 64) {
+        MBINF m; SIZE_T rr = 0;
+        U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc);
+            addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = m.Size;
+        KeUnstackDetachProcess(&apc);
+
+        if (m.State == 0x1000 && (m.Protect & 0xFF) == 0x04 && m.Type == 0x20000 && sz >= 0x10000) {
+            off = 0;
+            while (off < sz && hits < 64) {
+                SIZE_T got = 0;
+                ULONG chunk = 0x100000;
+                ULONG i;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < 4) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    for (i = 0; i + 4 <= chunk; i += 4) {
+                        ULONG v;
+                        RtlCopyMemory(&v, buf + i, 4);
+                        if (v == value) {
+                            U64 at = base + off + i;
+                            U64 tbl = at - (U64)(50 * 0x34);
+                            /* 结构校验：抽查 ±4 行的 DrawFunc(+0x30) 是否 <= 8 */
+                            ULONG k, okDraw = 0, rows = 0;
+                            for (k = 0; k < 9; k++) {
+                                LONG r = (LONG)k - 4;
+                                ULONG d = 0xFFFFFFFF;
+                                if (MemRead(proc, tbl + (U64)(50 + r) * 0x34ULL + 0x30, &d, 4) && d <= 8) okDraw++;
+                                rows++;
+                            }
+                            w = AppendFmt(w, out + 0x8000,
+                                "hit=0x%llX table=0x%llX drawOk=%lu/%lu\n", at, tbl, okDraw, rows);
+                            hits++;
+                            if (hits >= 64) break;
+                        }
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+    }
+    w = AppendFmt(w, out + 0x8000, "hits=%lu\n", hits);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_scan32.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] scan32 done hits=%lu\n", hits);
+    ExFreePoolWithTag(buf, 's32B');
+    ExFreePoolWithTag(out, 's32O');
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
