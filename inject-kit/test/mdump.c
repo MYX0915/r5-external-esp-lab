@@ -675,6 +675,7 @@ static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
 static BOOLEAN TabValid(PEPROCESS proc);
 static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team);
+static VOID GlowColor(PEPROCESS proc, ULONG r, ULONG g, ULONG b);
 static VOID GlowSetup(PEPROCESS proc);
 static VOID GlowSysTick(PEPROCESS proc, U64 modBase);
 static VOID SysRowClear(VOID);
@@ -1290,6 +1291,14 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 KF("[mdump] glowspoof=%lu (%s)\n", v,
                                    v ? "改 m_iTeamNum" : "改 teamIndex，不污染 UI");
                             } else K("[mdump] glowspoof: usage glowspoof 0|1\n");
+                        }
+
+                        else if (PrefixIs(p, le, "glowcolor")) {
+                            const UCHAR* qc = p + 9;
+                            ULONG cr = 999, cg = 999, cb = 999;
+                            if (ParseUOpt(&qc, le, &cr) && ParseUOpt(&qc, le, &cg) && ParseUOpt(&qc, le, &cb))
+                                GlowColor(proc, cr, cg, cb);
+                            else K("[mdump] glowcolor: usage glowcolor <R 0-255> <G> <B>\n");
                         }
                         else if (PrefixIs(p, le, "glowsetup")) {
                             GlowSetup(proc);
@@ -3404,7 +3413,7 @@ static VOID GlowSetup(PEPROCESS proc)
      *   row 70 = 金黄 vis=2 → 倒地（穿墙）
      */
     UCHAR row[0x34];
-    float c[3] = { 1.0f, 0.8f, 0.24f };
+    float c[3] = { 1.0f, 0.95f, 0.40f };   /* 荧光金黄 */
     NTSTATUS st;
     ULONG fb0 = 0, vis = 0;
 
@@ -3689,6 +3698,41 @@ static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team)
     KF("[glowauto] 已开启  team=%lu  spoof=%lu（1=改team 0=改teamIndex）\n",
        g_sysTeam, g_sysSpoof);
     K("[glowauto] 敌人 row82 红/穿墙  倒地 row43 黄  队友保持原生\n");
+}
+
+
+/* glowcolor R G B（0~255）：运行时改 row 70 的颜色，不用重编译
+ * 例：glowcolor 255 242 102  → (1.00, 0.95, 0.40) 荧光金黄
+ */
+static VOID GlowColor(PEPROCESS proc, ULONG r, ULONG g, ULONG b)
+{
+    UCHAR row[0x34];
+    float c[3];
+    ULONG vis = 0;
+    NTSTATUS st;
+
+    if (!g_tabBase) { K("[glowcolor] 表基址未设置\\n"); return; }
+    if (r > 255 || g > 255 || b > 255) { K("[glowcolor] 分量需 0~255\\n"); return; }
+
+    if (!NT_SUCCESS(MemRead(proc, g_tabBase + (U64)(70 * 0x34), row, 0x34))) {
+        K("[glowcolor] 读取 row70 失败\\n"); return;
+    }
+    RtlCopyMemory(&vis, row + 0x30, 4);
+    if (vis != 2) {
+        KF("[glowcolor] 拒绝：row70 vis=%lu（应为 2）\\n", vis);
+        return;
+    }
+
+    c[0] = (float)r / 255.0f;
+    c[1] = (float)g / 255.0f;
+    c[2] = (float)b / 255.0f;
+    RtlCopyMemory(row + 0x04, &c[0], 4);
+    RtlCopyMemory(row + 0x08, &c[1], 4);
+    RtlCopyMemory(row + 0x0C, &c[2], 4);
+
+    st = MemWrite(proc, g_tabBase + (U64)(70 * 0x34), row, 0x34);
+    KF("[glowcolor] row70 = (%.2f,%.2f,%.2f)  status=0x%08X\\n",
+       c[0], c[1], c[2], (unsigned)st);
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
