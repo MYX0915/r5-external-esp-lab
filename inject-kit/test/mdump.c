@@ -3212,6 +3212,15 @@ static VOID Scan32(PEPROCESS proc, ULONG value)
                             }
                             w = AppendFmt(w, out + 0x8000,
                                 "hit=0x%llX table=0x%llX drawOk=%lu/%lu\n", at, tbl, okDraw, rows);
+                            /* 校验通过则采纳为表基址（供 glowauto 复用） */
+                            if (okDraw >= 7 && !g_tabBase) {
+                                ULONG fb = 0;
+                                if (NT_SUCCESS(MemRead(proc, tbl + (U64)(50 * 0x34), &fb, 4)) && fb == 0xC040670F) {
+                                    g_tabBase = tbl;
+                                    KF("[mdump] scan32 采纳表基址 = 0x%llX\n", tbl);
+                                }
+                            }
+
                             hits++;
                             if (hits >= 64) break;
                         }
