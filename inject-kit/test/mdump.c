@@ -661,6 +661,9 @@ static VOID GlowColorRow(PEPROCESS proc, U64 globalVa, ULONG row, float r, float
 static BOOLEAN PrefixIs(const UCHAR* p, const UCHAR* end, const char* tag);
 static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
+static VOID EntRestore(PEPROCESS proc);
+static VOID EntBackupInfo(PROCESSOR_NUMBER* dummy);
+static VOID GlowHit(PEPROCESS proc, U64 ent, ULONG row);
 static VOID ByteBackup(PEPROCESS proc, U64 addr, ULONG len);
 static VOID ByteRestore(PEPROCESS proc);
 static VOID ByteBackupInfo(VOID);
@@ -1240,6 +1243,26 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         }
 
 
+
+                        else if (PrefixIs(p, le, "glowhit")) {
+                            const UCHAR* qh = p + 7;
+                            U64 ea = 0; ULONG rw = 0;
+                            while (qh < le && *qh == ' ') qh++;
+                            if (qh + 1 < le && qh[0] == '0' && (qh[1] == 'x' || qh[1] == 'X')) qh += 2;
+                            while (qh < le) { UCHAR c = *qh; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; ea = ea * 16 + d; qh++; }
+                            ParseUOpt(&qh, le, &rw);
+                            if (ea && rw <= 127) GlowHit(proc, ea, rw);
+                            else K("[glowhit] usage: glowhit 0x<entity> <row 0~127>\n");
+                        }
+                        else if (PrefixIs(p, le, "restoree")) {
+                            EntRestore(proc);
+                        }
+                        else if (PrefixIs(p, le, "einfo")) {
+                            EntBackupInfo(NULL);
+                        }
                         else if (PrefixIs(p, le, "bakinfo")) {
                             ByteBackupInfo();
                         }
@@ -3182,6 +3205,102 @@ static VOID ByteBackupInfo(VOID)
     WriteFileAt(L"\\??\\C:\\ProgramData\\sc_backup.txt", txt, (ULONG)(w - txt) + 1);
     K("[mdump] bakinfo written\n");
     ExFreePoolWithTag(txt, 'bkin');
+}
+
+
+/* ================= glowhit：一键高亮模板 + 实体级回滚 ================= */
+
+#define EB_MAX 0x1C
+static UCHAR g_eb[EB_MAX];
+static ULONG g_ebLen = 0;
+static U64   g_ebAddr = 0;
+
+static VOID EntBackup(PEPROCESS proc, U64 ent)
+{
+    RtlZeroMemory(g_eb, sizeof(g_eb));
+    if (!NT_SUCCESS(MemRead(proc, ent + 0x2A0, g_eb, EB_MAX))) {
+        K("[glowhit] 备份读取失败\n"); g_ebLen = 0; g_ebAddr = 0; return;
+    }
+    g_ebLen = EB_MAX; g_ebAddr = ent + 0x2A0;
+}
+
+static VOID EntRestore(PEPROCESS proc)
+{
+    NTSTATUS st;
+    if (!g_ebLen || !g_ebAddr) { K("[glowhit] 无实体备份\n"); return; }
+    st = MemWrite(proc, g_ebAddr, g_eb, g_ebLen);
+    KF("[glowhit] restoree addr=0x%llX len=%lu status=0x%08X\n",
+       g_ebAddr, g_ebLen, (unsigned)st);
+}
+
+static VOID GlowHit(PEPROCESS proc, U64 ent, ULONG row)
+{
+    UCHAR  ctx[4];
+    ULONG  focused = 3, parity = 0, rb = 0;
+    float  fd = 1.0f;
+    NTSTATUS st;
+
+    if (!ent || row > 127) { K("[glowhit] 参数非法（row 需 0~127）\n"); return; }
+
+    /* 1. 备份 */
+    EntBackup(proc, ent);
+    if (!g_ebLen) return;
+
+    /* 2. 写入 */
+    ctx[0] = 50;
+    ctx[1] = (UCHAR)(row & 0xFF);
+    ctx[2] = 0xFF;
+    ctx[3] = 0x08;
+    st = MemWrite(proc, ent + 0x2A0, ctx, 4);
+    KF("[glowhit] contexts 写入 status=0x%08X  (50, %lu, FF, 08)\n", (unsigned)st, row);
+
+    MemWrite(proc, ent + 0x2A8, &focused, 4);
+    MemWrite(proc, ent + 0x2AC, &fd, 4);
+
+    if (NT_SUCCESS(MemRead(proc, ent + 0x2B4, &parity, 4))) {
+        parity ^= 1;
+        MemWrite(proc, ent + 0x2B4, &parity, 4);
+    }
+
+    /* 3. 回读校验 */
+    {
+        UCHAR  c2[4] = {0,0,0,0};
+        ULONG  f2 = 0, p2 = 0;
+        float  d2 = 0.0f;
+        MemRead(proc, ent + 0x2A0, c2, 4);
+        MemRead(proc, ent + 0x2A8, &f2, 4);
+        MemRead(proc, ent + 0x2AC, &d2, 4);
+        MemRead(proc, ent + 0x2B4, &p2, 4);
+        KF("[glowhit] 回读 contexts=%02X %02X %02X %02X  focused=%lu  fade=%.3f  parity=%lu\n",
+           c2[0], c2[1], c2[2], c2[3], f2, d2, p2);
+        rb = (c2[0] == 50 && c2[1] == (UCHAR)(row & 0xFF) && f2 != 0) ? 1 : 0;
+    }
+
+    if (rb)
+        K("[glowhit] === 写入成功 ===\n"
+          "[glowhit] 下一步：对目标造成伤害（不要击杀），触发高亮 gather\n"
+          "[glowhit] 然后等待 10 秒以上，观察是否有描边\n"
+          "[glowhit] 还原命令: restoree\n");
+    else
+        K("[glowhit] === 回读校验未通过，请检查实体地址是否有效 ===\n");
+}
+
+static VOID EntBackupInfo(PROCESSOR_NUMBER* dummy)
+{
+    ULONG i; CHAR* txt; CHAR* w;
+    (void)dummy;
+    txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x1000, 'ebin');
+    if (!txt) return;
+    RtlZeroMemory(txt, 0x1000); w = txt;
+    w = AppendFmt(w, txt + 0x1000, "entity backup addr=0x%llX len=%lu\n", g_ebAddr, g_ebLen);
+    if (g_ebLen) {
+        w = AppendFmt(w, txt + 0x1000, "bytes:");
+        for (i = 0; i < g_ebLen; i++) w = AppendFmt(w, txt + 0x1000, " %02X", g_eb[i]);
+        w = AppendFmt(w, txt + 0x1000, "\n");
+    }
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_entbackup.txt", txt, (ULONG)(w - txt) + 1);
+    K("[glowhit] einfo written\n");
+    ExFreePoolWithTag(txt, 'ebin');
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
