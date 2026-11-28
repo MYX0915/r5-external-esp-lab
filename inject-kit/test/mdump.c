@@ -656,6 +656,7 @@ static VOID GlowColorRow(PEPROCESS proc, U64 globalVa, ULONG row, float r, float
 static BOOLEAN PrefixIs(const UCHAR* p, const UCHAR* end, const char* tag);
 static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
+static VOID FindLocal(PEPROCESS proc, U64 arrVa);
 static VOID GlowSearch(PEPROCESS proc, U64 modBase);
 static VOID ModInfo(PEPROCESS proc, U64 modBase);
 static VOID RowSet(PEPROCESS proc, U64 globalVa, ULONG row, ULONG fieldOff, const UCHAR* hex, ULONG hexLen);
@@ -1201,6 +1202,10 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         }
 
 
+
+                        else if (PrefixIs(p, le, "findlocal")) {
+                            FindLocal(proc, modBaseForNpc + RVA_ENTITY_ARRAY);
+                        }
                         else if (PrefixIs(p, le, "glowsearch")) {
                             GlowSearch(proc, modBaseForNpc);
                         }
@@ -1702,11 +1707,42 @@ static CHAR* AppendFmtV(CHAR* p, CHAR* end, const CHAR* fmt, va_list ap)
             double d = va_arg(ap, double);
             F2S((float)d, prec < 0 ? 6 : prec, tmp, (int)sizeof(tmp));
         } else if (conv == 'd' || conv == 'i') {
-            if (lcount >= 2) { long long v = va_arg(ap, long long); RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v); }
-            else             { int v = va_arg(ap, int);             RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v); }
+            if (lcount >= 2) {
+                long long v = va_arg(ap, long long);
+                RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v);
+            } else {
+                int v = va_arg(ap, int);
+                if (lcount == 1) {
+                    CHAR s2[24]; int k = 0, m2 = 0;
+                    s2[k++] = '%';
+                    while (spec[m2] && spec[m2] != 'l' && k < 20) s2[k++] = spec[m2++];
+                    if (spec[m2] == 'l') m2++;
+                    while (spec[m2] && k < 20) s2[k++] = spec[m2++];
+                    s2[k] = 0;
+                    RtlStringCchPrintfA(tmp, sizeof(tmp), s2, v);
+                } else {
+                    RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v);
+                }
+            }
         } else if (conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o') {
-            if (lcount >= 2) { unsigned __int64 v = va_arg(ap, unsigned __int64); RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v); }
-            else             { unsigned int v = va_arg(ap, unsigned int);         RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v); }
+            if (lcount >= 2) {
+                unsigned __int64 v = va_arg(ap, unsigned __int64);
+                RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v);
+            } else {
+                unsigned int v = va_arg(ap, unsigned int);
+                /* RtlStringCchPrintfA 不认 'l' 修饰符（32 位时等同无修饰）
+                 * 传 "%lu" 会输出字面 'u' ⇒ 去掉 l 再格式化 */
+                RtlStringCchPrintfA(tmp, sizeof(tmp), spec + 0, v);
+                if (tmp[0] == 0 || (tmp[0] == 'u' && tmp[1] == 0)) {
+                    CHAR s2[24]; int k = 0, m2 = 0;
+                    s2[k++] = '%';
+                    while (spec[m2] && spec[m2] != 'l' && k < 20) s2[k++] = spec[m2++];
+                    if (spec[m2] == 'l') m2++;
+                    while (spec[m2] && k < 20) s2[k++] = spec[m2++];
+                    s2[k] = 0;
+                    RtlStringCchPrintfA(tmp, sizeof(tmp), s2, v);
+                }
+            }
         } else if (conv == 'c') {
             int v = va_arg(ap, int); tmp[0] = (CHAR)v; tmp[1] = 0;
         } else if (conv == 's') {
@@ -2801,7 +2837,7 @@ static VOID GlowSearch(PEPROCESS proc, U64 modBase)
                 if (d <= 8) drawOk++;
             }
             /* 至少 4 行有 postProcess 位，且 8 行 DrawFunc 都是小整数 */
-            if (ok >= 4 && drawOk >= ROWS) {
+            if (ok >= 3 && drawOk >= ROWS) {
                 w = AppendFmt(w, txt + 0x4000,
                               "  candidate rva=0x%X (postProcessRows=%lu/%lu)\n",
                               off + i, ok, ROWS);
@@ -2834,6 +2870,72 @@ static VOID ModInfo(PEPROCESS proc, U64 modBase)
     WriteFileAt(L"\\??\\C:\\ProgramData\\sc_modinfo.txt", txt, (ULONG)(w - txt) + 1);
     K("[mdump] modinfo written\n");
     ExFreePoolWithTag(txt, 'mitx');
+}
+
+
+/* 沿数组扫描，找本地玩家：camera(+0x1F78) 与 origin(+0x376C) 都是合理坐标，
+ * 且 Z 差在 30~100 之间（人眼高度与脚底原点之差）。
+ * 不依赖 localplayerHandle 偏移。 */
+static VOID FindLocal(PEPROCESS proc, U64 arrVa)
+{
+    CHAR* txt;
+    CHAR* w;
+    PUCHAR buf;
+    const ULONG CHUNK = 0x10000;
+    ULONG off, found = 0;
+
+    txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x4000, 'fltx');
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, CHUNK, 'flbf');
+    if (!txt || !buf) { if (txt) ExFreePoolWithTag(txt, 'fltx'); if (buf) ExFreePoolWithTag(buf, 'flbf'); return; }
+    RtlZeroMemory(txt, 0x4000); w = txt; w[0] = 0;
+    w = AppendFmt(w, txt + 0x4000, "findlocal arr=0x%llX\n", arrVa);
+
+    for (off = 0; off < 0x200000; off += CHUNK) {
+        SIZE_T got = 0;
+        ULONG k;
+        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+                                            buf, CHUNK, KernelMode, &got)) || got != CHUNK)
+            continue;
+        for (k = 0; k + 0x20 <= CHUNK; k += 0x20) {
+            U64 inst = *(U64*)(buf + k);
+            float cam[3], org[3];
+            ULONG idx = (off + k) / 0x20;
+            ULONG ser = 0;
+            int   hp = 0, team = 0;
+            float dz;
+
+            if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+            if (!NT_SUCCESS(MemRead(proc, inst + 0x1F78, cam, 12))) continue;
+            if (!NT_SUCCESS(MemRead(proc, inst + 0x376C, org, 12))) continue;
+
+            if (cam[0] != cam[0] || cam[1] != cam[1] || cam[2] != cam[2]) continue;
+            if (org[0] != org[0] || org[1] != org[1] || org[2] != org[2]) continue;
+            if (cam[0] < -100000.f || cam[0] > 100000.f) continue;
+            if (org[0] < -100000.f || org[0] > 100000.f) continue;
+            if (cam[0] == 0.f && cam[1] == 0.f) continue;
+            if (org[0] == 0.f && org[1] == 0.f) continue;
+
+            dz = cam[2] - org[2];
+            if (dz < 20.f || dz > 120.f) continue;
+            if ((cam[0]-org[0])*(cam[0]-org[0]) + (cam[1]-org[1])*(cam[1]-org[1]) > 400.f*400.f) continue;
+
+            MemRead(proc, inst + 0x330, &hp, 4);
+            MemRead(proc, inst + 0x340, &team, 4);
+            MemRead(proc, arrVa + (U64)(off + k) + 8, &ser, 4);
+
+            w = AppendFmt(w, txt + 0x4000,
+                "idx=%lu inst=0x%llX ser=%lu hp=%d team=%d cam=(%.2f,%.2f,%.2f) org=(%.2f,%.2f,%.2f) dz=%.2f\n",
+                idx, inst, ser, hp, team, cam[0], cam[1], cam[2], org[0], org[1], org[2], dz);
+            found++;
+            if (found >= 60) goto done;
+        }
+    }
+done:
+    w = AppendFmt(w, txt + 0x4000, "candidates=%lu\n", found);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findlocal.txt", txt, (ULONG)(w - txt) + 1);
+    KF("[mdump] findlocal done candidates=%lu\n", found);
+    ExFreePoolWithTag(txt, 'fltx');
+    ExFreePoolWithTag(buf, 'flbf');
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)

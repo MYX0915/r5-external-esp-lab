@@ -8752,3 +8752,118 @@ cam=(f,f,f) 这种明显异常容易被当成"数据没读到"，
 在采信任何浮点字段（color / param1 / 距离 / 身高）之前，
 必须先验证格式化链路本身。
 ```
+
+
+---
+
+## 138. 实体数组确认可用，本地玩家句柄失效（2026-11-28 22:23）
+
+### 138.1 浮点修复已验证
+
+```
+修复前  cam=(f,f,f)                      字面字符
+修复后  cam=(0.0,0.0,0.0)               正常
+hptest  +0x27AC m_bleedoutStartTime   0.000
+        +0x0170 m_vecAbsOrigin        (0.0, 0.0, 0.0)
+```
+
+⚠️ 但同一轮改写引入了一个新 bug：`%lu` 被解析成字面 `u`
+（`RtlStringCchPrintfA` 不认 `l` 修饰符），导致 `got=u`、`candidates=u` 这类输出。
+已在下一版修复（32 位转换时去掉 `l`）。
+
+### 138.2 重大进展：EntityList 的 RVA 是正确的
+
+`cla` 类普查结果：
+
+```
+cls done classes=58
+0x7FF61F43E818  239 个
+0x7FF61F39C698  161 个
+0x7FF61F3B21E8  154 个
+0x7FF61F3AD848   36 个
+0x7FF61F40FF20   27 个
+...
+```
+
+**58 个不同的 vtable、数百个实体被成功枚举。**
+
+⇒ `EntityList = module + 0x6B515D8` **完全正确**。
+之前看到的"首段全零"只是槽位未使用，不代表 RVA 失效。
+
+### 138.3 但本地玩家句柄的两个候选都无效
+
+```
+localplayerHandle 0x3D3A8D0  → 读 0
+驱动原值           0x3D3DCD0  → 读 0
+LocalPlayer       0x3EAC668  → 0x00002002
+```
+
+`LocalPlayer` 当句柄解析（idx=8194）后取 `EntityList[8194]` = `0x40`，不是有效指针。
+⇒ **`LocalPlayer` 不是句柄，两个 handle 候选也都不对。**
+
+所以 `esp tick ok=0` 的原因明确了：**只缺本地玩家句柄的 RVA**，实体数组本身没问题。
+
+### 138.4 highlight 表：模块内搜不到
+
+```
+glowsearch mod=0x7FF61C2D0000 size=0xDFF3000
+candidates=0
+```
+
+按结构特征（stride 0x34 + bit31 + DrawFunc≤8）扫遍 223 MB，零命中。
+
+两种可能：
+
+```
+1. 判据仍不合适（bit31 在真实表里可能很少置位）
+2. 表不在模块静态数据区（模块里只存一个指向堆的指针，而那个指针的 RVA 也不对）
+```
+
+### 138.5 新增 findlocal：绕开句柄偏移直接找本地玩家
+
+思路：本地玩家的 `camera(+0x1F78)` 与 `origin(+0x376C)` 满足
+
+```
+两者都是合理坐标（不为 0、不为 NaN、在 ±100000 内）
+Z 差在 20~120 之间（人眼高度 − 脚底原点）
+XY 距离 < 400（相机基本在头顶正上方）
+```
+
+其它实体不会同时满足这四条。
+
+⇒ 不依赖 `localplayerHandle`，直接沿实体数组扫出本地玩家，并输出
+`idx / inst / ser / hp / team / cam / org / dz`。
+
+### 138.6 本轮驱动的状态
+
+```
+mdump.sys  72704 字节  2026-11-28 22:21:47（需重启）
+修复       %lu / %ld 的 l 修饰符问题
+新增       findlocal
+放宽       glowsearch 判据（bit31 从 >=4 行降到 >=3 行）
+```
+
+### 138.7 重启后的动作
+
+```
+① 重启 → 启动.cmd → 进训练场
+② findlocal        → 直接拿到本地玩家 index / inst / 坐标
+③ 拿到 index 后，反推 localplayerHandle 的真实 RVA：
+     用 xref 在模块 .data 里搜该 index 值
+④ glowsearch       → 用放宽的判据再试一次
+⑤ 若 highlight 表仍找不到 → 改找"指针指向堆上的表"
+```
+
+### 138.8 关键认知
+
+```
+偏移不是"整体失效"或"整体有效"，而是逐项不同：
+  EntityList       ✓ 完全正确
+  InputSystem      ✓
+  NetworkVarTable  ✓
+  localplayerHandle ✗ 两个候选都错
+  highlightSetting ✗ 读零，结构搜索也找不到
+  vtable(假人/玩家) ✗ 与类普查结果对不上
+
+⇒ 必须逐项实测，不能因为一项对就假设全部对
+```
