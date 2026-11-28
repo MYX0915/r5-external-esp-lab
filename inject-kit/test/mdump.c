@@ -673,6 +673,8 @@ static VOID GlowColorRow(PEPROCESS proc, U64 globalVa, ULONG row, float r, float
 static BOOLEAN PrefixIs(const UCHAR* p, const UCHAR* end, const char* tag);
 static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
+static BOOLEAN TabValid(PEPROCESS proc);
+static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team);
 static VOID GlowSetup(PEPROCESS proc);
 static VOID GlowSysTick(PEPROCESS proc, U64 modBase);
 static VOID SysRowClear(VOID);
@@ -1271,6 +1273,14 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 else break; tb = tb * 16 + d; qt++; got = TRUE; }
                             if (got && tb) { g_tabBase = tb; KF("[mdump] tabbase=0x%llX\n", tb); }
                             else K("[mdump] tabbase: usage tabbase 0x<addr>\n");
+                        }
+
+                        else if (PrefixIs(p, le, "glowauto")) {
+                            const UCHAR* qa = p + 8;
+                            ULONG tm = 0;
+                            if (ParseUOpt(&qa, le, &tm) && tm >= 1 && tm <= 60)
+                                GlowAuto(proc, modBaseForNpc, tm);
+                            else K("[mdump] glowauto: usage glowauto <我方队伍号 1~60>\n");
                         }
                         else if (PrefixIs(p, le, "glowspoof")) {
                             const UCHAR* qg = p + 9;
@@ -3379,6 +3389,15 @@ static NTSTATUS TabWriteRow(PEPROCESS proc, ULONG row, const UCHAR* buf)
 /* 复制 row 28 到 row 100~103，分别染色 */
 static VOID GlowSetup(PEPROCESS proc)
 {
+    /* 已废弃：引擎不认复制出来的行（row 100+ 写入后不渲染）
+     * 改用原生行：82(红/穿墙) 63(绿) 43(金黄)
+     * 保留本函数仅为兼容旧命令 */
+    K("[glowsetup] 已废弃，改用原生行 82/63/43，无需建行\n");
+    return;
+}
+
+static VOID GlowSetupOld(PEPROCESS proc)
+{
     UCHAR base[0x34];
     static const float colors[3][3] = {
         { 1.0f, 0.0f, 0.0f },   /* 100 红：敌人 */
@@ -3405,12 +3424,20 @@ static VOID GlowSetup(PEPROCESS proc)
     K("[glowsetup] 完成：100红(敌) 101绿(友) 102黄(倒地)  row 28 原生未动\n");
 }
 
-/* 选行：倒地 > 队友 > 敌人 */
+/* 选行：仅使用游戏原生的有效行（复制行引擎不认）
+ *   row 82  (1,0,0)   vis=2 ALWAYS  → 敌人，穿墙
+ *   row 63  (0,1,0)   vis=0         → 队友，绿
+ *   row 43  (1,0.8,0.24) vis=0      → 倒地，金黄
+ */
+#define ROW_ENEMY   82   /* (1,0,0) 纯红, visibility=2 ALWAYS 穿墙 */
+#define ROW_DOWN    43   /* (1,0.8,0.24) 金黄 */
+#define ROW_SKIP    0    /* 队友：完全不碰，保持原生 */
+
 static UCHAR SysPickRow(int team, ULONG sysTeam, ULONG bleed)
 {
-    if (bleed != 0)      return 102;   /* 黄：倒地 */
-    if ((ULONG)team == sysTeam) return 101;   /* 绿：队友 */
-    return 100;                        /* 红：敌人 */
+    if ((ULONG)team == sysTeam) return ROW_SKIP;   /* 队友不动 */
+    if (bleed != 0)             return ROW_DOWN;
+    return ROW_ENEMY;
 }
 
 /* 查/更新实体的行缓存，返回旧行号（0 表示首次） */
@@ -3455,7 +3482,7 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
 {
     PUCHAR buf;
     U64 arrVa, localInst = 0, playerVt = 0;
-    ULONG off, written = 0, skipped = 0;
+    ULONG off, written = 0, skipped = 0, mates = 0;
 
     if (!g_sysOn) return;
     if (!g_tabBase) { K("[glowsys] 表基址未设置\n"); return; }
@@ -3514,12 +3541,14 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
             MemRead(proc, inst + 0x18C, &sh, 4);
             if (sh < 0 || sh > 200) sh = 0;
 
-            /* ===== 选行 ===== */
+            /* ===== 选行；队友直接跳过，保持原生 ===== */
             {
                 ULONG bleed = 0;
+                if ((ULONG)team == g_sysTeam) { mates++; continue; }
                 MemRead(proc, inst + 0x27A8, &bleed, 4);
                 if (bleed > 8) bleed = 0;      /* 异常值忽略 */
                 row = SysPickRow(team, g_sysTeam, bleed);
+                if (!row) continue;
             }
 
             /* ===== 伪装：两种模式 ===== */
@@ -3563,10 +3592,65 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
     ExFreePoolWithTag(buf, 'sysB');
 
     if ((g_sysPass % 8) == 0)
-        KF("[glowsys] pass=%lu team=%lu 已处理=%lu 跳过=%lu\n",
-           g_sysPass, g_sysTeam, written, skipped);
+        KF("[glowsys] pass=%lu team=%lu 已写=%lu 跳过=%lu 队友=%lu\n",
+           g_sysPass, g_sysTeam, written, skipped, mates);
     g_sysPass++;
     (void)SysRowGet;
+}
+
+
+/* 校验表基址是否有效：读 row50 的 functionBits == 0xC040670F */
+static BOOLEAN TabValid(PEPROCESS proc)
+{
+    ULONG fb = 0;
+    if (!g_tabBase) return FALSE;
+    if (!NT_SUCCESS(MemRead(proc, g_tabBase + (U64)(50 * 0x34), &fb, 4))) return FALSE;
+    return (fb == 0xC040670F) ? TRUE : FALSE;
+}
+
+/* 一条命令完成全部设置 */
+static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team)
+{
+    ULONG t0, t1;
+
+    if (team < 1 || team > 60) { K("[glowauto] 队伍号需 1~60\n"); return; }
+    g_sysTeam = team;
+
+    /* ---- 1. 本地玩家 ---- */
+    if (g_localIdx == 0xFFFFFFFFu) {
+        K("[glowauto] 本地玩家未确定，自动执行 findlocal...\n");
+        KF("[glowauto] findlocal arr=0x%llX\n", modBase + RVA_ENTITY_ARRAY);
+        FindLocal(proc, modBase + RVA_ENTITY_ARRAY);
+    }
+    if (g_localIdx == 0xFFFFFFFFu) {
+        K("[glowauto] 失败：找不到本地玩家，请进对局后重试\n");
+        return;
+    }
+    KF("[glowauto] 本地玩家 idx=%lu ser=%lu\n", g_localIdx, g_localSer);
+
+    /* ---- 2. 表基址 ---- */
+    if (TabValid(proc)) {
+        KF("[glowauto] 表基址缓存有效 tabbase=0x%llX（跳过扫描）\n", g_tabBase);
+    } else {
+        K("[glowauto] 表基址无效，自动扫描（约 90~120 秒）...\n");
+        t0 = (ULONG)(KeQueryInterruptTime() / 10000ULL);
+        Scan32(proc, 0xC040670F);
+        t1 = (ULONG)(KeQueryInterruptTime() / 10000ULL);
+        KF("[glowauto] 扫描耗时 %lu ms\n", t1 - t0);
+        if (!TabValid(proc)) {
+            K("[glowauto] 扫描后仍无效，请手动 tabbase\n");
+            return;
+        }
+        KF("[glowauto] 新表基址 = 0x%llX\n", g_tabBase);
+    }
+
+    /* ---- 3. 开启主循环 ---- */
+    g_sysOn = 1;
+    g_sysPass = 0;
+    SysRowClear();
+    KF("[glowauto] 已开启  team=%lu  spoof=%lu（1=改team 0=改teamIndex）\n",
+       g_sysTeam, g_sysSpoof);
+    K("[glowauto] 敌人 row82 红/穿墙  倒地 row43 黄  队友保持原生\n");
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
