@@ -2,6 +2,8 @@
 # 用法：双击 启动.cmd（会自动提权）
 # 作用：映射驱动 → 启动 overlay
 
+param([switch]$WithOverlay)
+
 $ErrorActionPreference = 'SilentlyContinue'
 $root = 'E:\Users\MYX\Desktop\test-game\inject-kit'
 $kdmapper = 'E:\Users\MYX\Desktop\test-game\kdmapper\kdmapper\x64\Release\kdmapper_Release.exe'
@@ -67,16 +69,26 @@ if (-not (Test-Path $ini)) {
     Write-Host "已生成默认配置" -ForegroundColor Green
 }
 
-# 3) 启动 overlay
-Get-Process overlay -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Milliseconds 800
-Start-Process -FilePath $overlay -WorkingDirectory $root
-Start-Sleep -Seconds 2
-$ov = Get-Process overlay -ErrorAction SilentlyContinue
-if ($ov) {
-    Write-Host "overlay 已启动 pid=$($ov.Id)" -ForegroundColor Green
+# 3) overlay —— 默认不启动（已改为纯内存写入方案：原生描边）
+#    需要旧版 2D 方框时：.\start-all.ps1 -WithOverlay
+
+if ($WithOverlay) {
+    Get-Process overlay -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Milliseconds 800
+    Start-Process -FilePath $overlay -WorkingDirectory $root
+    Start-Sleep -Seconds 2
+    $ov = Get-Process overlay -ErrorAction SilentlyContinue
+    if ($ov) {
+        Write-Host "overlay 已启动 pid=$($ov.Id)" -ForegroundColor Green
+    } else {
+        Write-Host "overlay 启动失败" -ForegroundColor Red
+    }
 } else {
-    Write-Host "overlay 启动失败" -ForegroundColor Red
+    Write-Host "overlay 未启动（纯内存写入模式，原生描边）" -ForegroundColor Cyan
+    Get-Process overlay -ErrorAction SilentlyContinue | ForEach-Object {
+        Stop-Process -Id $_.Id -Force
+        Write-Host "  已关闭残留 overlay pid=$($_.Id)" -ForegroundColor Yellow
+    }
 }
 
 Write-Host ""

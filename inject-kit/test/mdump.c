@@ -3369,18 +3369,17 @@ static NTSTATUS TabWriteRow(PEPROCESS proc, ULONG row, const UCHAR* buf)
 static VOID GlowSetup(PEPROCESS proc)
 {
     UCHAR base[0x34];
-    static const float colors[4][3] = {
-        { 1.0f, 0.0f, 0.0f },   /* 100 红：敌人正常 */
-        { 1.0f, 0.5f, 0.0f },   /* 101 橙：敌人残血 */
-        { 1.0f, 1.0f, 0.0f },   /* 102 黄：敌人濒死 */
-        { 0.0f, 1.0f, 0.0f }    /* 103 绿：队友 */
+    static const float colors[3][3] = {
+        { 1.0f, 0.0f, 0.0f },   /* 100 红：敌人 */
+        { 0.0f, 1.0f, 0.0f },   /* 101 绿：队友 */
+        { 1.0f, 1.0f, 0.0f }    /* 102 黄：倒地 */
     };
     ULONG i;
 
     if (!g_tabBase) { K("[glowsetup] 表基址未设置，先执行 tabbase\n"); return; }
     if (!TabReadRow(proc, 28, base)) { K("[glowsetup] 读取 row 28 失败\n"); return; }
 
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < 3; i++) {
         UCHAR buf[0x34];
         RtlCopyMemory(buf, base, 0x34);
         RtlCopyMemory(buf + 0x04, &colors[i][0], 4);
@@ -3392,16 +3391,15 @@ static VOID GlowSetup(PEPROCESS proc)
                100 + i, (unsigned)st, colors[i][0], colors[i][1], colors[i][2]);
         }
     }
-    K("[glowsetup] 完成：100红 101橙 102黄 103绿（row 28 原生未改动）\n");
+    K("[glowsetup] 完成：100红(敌) 101绿(友) 102黄(倒地)  row 28 原生未动\n");
 }
 
-/* 按血量选行 */
-static UCHAR SysPickRow(ULONG hp, ULONG shield)
+/* 选行：倒地 > 队友 > 敌人 */
+static UCHAR SysPickRow(int team, ULONG sysTeam, ULONG bleed)
 {
-    ULONG total = hp + shield;
-    if (total <= 50)  return 102;   /* 黄：濒死 */
-    if (total <= 120) return 101;   /* 橙：残血 */
-    return 100;                     /* 红：正常 */
+    if (bleed != 0)      return 102;   /* 黄：倒地 */
+    if ((ULONG)team == sysTeam) return 101;   /* 绿：队友 */
+    return 100;                        /* 红：敌人 */
 }
 
 /* 查/更新实体的行缓存，返回旧行号（0 表示首次） */
@@ -3484,8 +3482,12 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
             if (sh < 0 || sh > 200) sh = 0;
 
             /* ===== 选行 ===== */
-            if (team == (int)g_sysTeam) row = 103;           /* 队友绿 */
-            else                        row = SysPickRow((ULONG)hp, (ULONG)sh);
+            {
+                ULONG bleed = 0;
+                MemRead(proc, inst + 0x27A8, &bleed, 4);
+                if (bleed > 8) bleed = 0;      /* 异常值忽略 */
+                row = SysPickRow(team, g_sysTeam, bleed);
+            }
 
             /* ===== 伪装队伍（每轮重写，防服务器刷回） ===== */
             MemWrite(proc, inst + 0x340, &g_sysTeam, 4);
@@ -3494,8 +3496,8 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
             {
                 UCHAR ctx[4];
                 UCHAR cur[4] = {0,0,0,0};
-                ctx[0] = (UCHAR)(row == 103 ? 28 : row);
-                ctx[1] = (UCHAR)(row == 103 ? 28 : row);
+                ctx[0] = (UCHAR)row;
+                ctx[1] = (UCHAR)row;
                 ctx[2] = 0xFF;
                 ctx[3] = 0x08;
                 MemRead(proc, inst + 0x2A0, cur, 4);
