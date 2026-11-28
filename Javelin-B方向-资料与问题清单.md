@@ -9215,3 +9215,124 @@ m_bleedoutState    0x27A8
 ```
 
 **本轮不做任何 glow 写入。**
+
+
+---
+
+## 143. Apex DX12 每次启动重编译着色器：诊断结论（2026-11-28 23:09）
+
+### 143.1 现象
+
+```
+不加载驱动，Apex 每次启动仍从头编译着色器
+实测当前会话：CPU 占用 125%（单核），持续 5 分钟以上
+```
+
+### 143.2 诊断数据
+
+```
+缓存文件  C:\Users\MYX\Saved Games\Respawn\Apex\local\psoCache.pso
+大小      467,098,296 字节（445.46 MB）
+创建      2026-01-17 12:04:34
+最后修改  2026-11-25 22:09:49        ← 三天前，之后再未更新
+
+游戏本体  r5apex_dx12.exe  11/27 12:51:46
+游戏 build R5pc_r5-310_J40_CL11775409_FSv31_0_2026_11_18_15_07
+```
+
+### 143.3 已排除的原因
+
+| 怀疑 | 检查结果 | 结论 |
+|---|---|---|
+| 目录权限不足 | `MYX` 对该目录有 FullControl，实际写入测试通过 | ❌ 排除 |
+| 用户名含中文/特殊字符 | `C:\Users\MYX`，纯 ASCII | ❌ 排除 |
+| 文件只读属性 | `Attributes: Archive`，`IsReadOnly: False` | ❌ 排除 |
+| 磁盘空间不足 | C: 剩余 25.8 GB | ❌ 排除（够用） |
+
+### 143.4 找到的真因：游戏每次都是非正常结束
+
+Windows 应用日志：
+
+```
+[11-26 00:53] r5apex_dx12.exe exited unexpectedly, exit code: 0xC0000005
+              Faulting module: r5apex_dx12.exe  Exception code: 0xc0000005
+[11-26 01:02] 同上
+```
+
+崩溃转储：
+
+```
+r5apex_dx12.exe.25168.dmp   215.6 MB   11/25 21:53:50
+r5apex_dx12.exe.26268.dmp   215.6 MB   11/26 00:53:16
+r5apex_dx12.exe.13940.dmp   215.5 MB   11/26 01:02:27
+```
+
+**时间线对照**：
+
+```
+11/25 21:53  崩溃
+11/25 22:09  psoCache.pso 被写成功 ← 这一次是正常退出
+11/26 00:53  崩溃
+11/26 01:02  崩溃
+此后          psoCache.pso 再未更新（一直停在 11/25 22:09）
+```
+
+⇒ **PSO 缓存只在游戏正常退出时落地**。
+从 11/25 22:09 之后，游戏一直是非正常结束（崩溃或强杀），
+编译成果从未被保存，于是每次启动都从头再来。
+
+`0xC0000005` 是访问违例，出错模块是游戏自身。
+发生时段正是本项目用旧驱动读写内存的调试期。
+
+### 143.5 修复步骤
+
+```
+【主线】让一次编译完整走完并正常退出
+
+1. 保持当前会话运行，等 CPU 占用降到接近 0
+   （445 MB 缓存的首次完整编译可能需 10~30 分钟）
+
+2. 用游戏内菜单退出：主菜单 → 退出游戏
+   ✗ 不要 Alt+F4
+   ✗ 不要任务管理器结束进程
+   ✗ 不要在驱动加载状态下强杀
+
+3. 等进程完全消失
+
+4. 检查 psoCache.pso 的修改时间是否变成今天
+   变了 ⇒ 修复成功，之后启动不再重编译
+   没变 ⇒ 游戏在退出阶段仍在崩溃，需要进一步查
+```
+
+**预防措施**
+
+```
+1. 每次测试结束，先正常退出游戏，再卸载驱动
+2. 清理旧的崩溃转储（3 个共 646 MB）释放空间
+3. N卡控制面板 → 管理3D设置 → 全局 → 着色器缓存大小 → 无限制
+```
+
+### 143.6 与本项目调试流程的关系
+
+```
+本项目此前多轮调试中，驱动加载后曾直接停止游戏进程
+⇒ 每次都让已完成的编译成果丢失
+⇒ 这是 psoCache 长期不更新的直接原因之一
+
+新流程约束：
+  测试结束顺序 = 先退出游戏（菜单） → 再重启机器（换驱动）
+  永远不要在有驱动的情况下强杀 r5apex
+```
+
+### 143.7 文档备注（供快速检索）
+
+```
+note: shader recompilation every launch
+root cause: psoCache.pso only written on normal exit; game has been
+            terminating with 0xC0000005 / force-kill since 11/25 22:09
+path: C:\Users\MYX\Saved Games\Respawn\Apex\local\psoCache.pso
+size: 445 MB, mtime stuck at 2026-11-25 22:09:49
+fix: let one full compile finish, exit via in-game menu, verify mtime updates
+action: always exit Apex gracefully before unloading driver / rebooting
+evidence: 3x WER dumps (11/25 21:53, 11/26 00:53, 11/26 01:02), all 0xC0000005
+```
