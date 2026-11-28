@@ -406,6 +406,16 @@ static U64 g_localHandleRva = 0x3D3DCD0ULL;
  * offsets 表给的是 m_vecAbsOrigin = 0x170（正统世界坐标字段） */
 /* findlocal / setlocal 得到的本地玩家索引；0xFFFFFFFF = 未设置 */
 static ULONG g_localIdx = 0xFFFFFFFFu;
+
+/* ===== 内存写入型 ESP 状态 ===== */
+static U64   g_tabBase = 0;          /* 全局样式表基址 */
+static ULONG g_sysOn   = 0;          /* glowsys 开关 */
+static ULONG g_sysTeam = 0;          /* 我方队伍号（伪装目标） */
+static ULONG g_sysPass = 0;          /* 已执行轮次 */
+/* 每实体的行号缓存，用于判断是否需要翻 parity */
+#define SYS_MAX 96
+typedef struct _SYSROW { U64 Inst; UCHAR Row; UCHAR Used; } SYSROW;
+static SYSROW g_sysRow[SYS_MAX];
 static ULONG g_localSer = 0;
 static ULONG g_posOff = 0;
 static ULONG g_posHit[2] = { 0, 0 };   /* [0]=posOff 命中 [1]=回退命中 */
@@ -661,6 +671,9 @@ static VOID GlowColorRow(PEPROCESS proc, U64 globalVa, ULONG row, float r, float
 static BOOLEAN PrefixIs(const UCHAR* p, const UCHAR* end, const char* tag);
 static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
+static VOID GlowSetup(PEPROCESS proc);
+static VOID GlowSysTick(PEPROCESS proc, U64 modBase);
+static VOID SysRowClear(VOID);
 static VOID EntRestore(PEPROCESS proc);
 static VOID EntBackupInfo(PROCESSOR_NUMBER* dummy);
 static VOID GlowHit(PEPROCESS proc, U64 ent, ULONG row);
@@ -1244,6 +1257,38 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
 
 
 
+
+                        else if (PrefixIs(p, le, "tabbase")) {
+                            const UCHAR* qt = p + 7;
+                            U64 tb = 0; BOOLEAN got = FALSE;
+                            while (qt < le && *qt == ' ') qt++;
+                            if (qt + 1 < le && qt[0] == '0' && (qt[1] == 'x' || qt[1] == 'X')) qt += 2;
+                            while (qt < le) { UCHAR c = *qt; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; tb = tb * 16 + d; qt++; got = TRUE; }
+                            if (got && tb) { g_tabBase = tb; KF("[mdump] tabbase=0x%llX\n", tb); }
+                            else K("[mdump] tabbase: usage tabbase 0x<addr>\n");
+                        }
+                        else if (PrefixIs(p, le, "glowsetup")) {
+                            GlowSetup(proc);
+                        }
+                        else if (PrefixIs(p, le, "glowsys")) {
+                            if (p[7] == ' ' && p[8] == 'o' && p[9] == 'n') {
+                                const UCHAR* qg = p + 10;
+                                ULONG tm = 0;
+                                if (ParseUOpt(&qg, le, &tm) && tm > 0 && tm <= 60) {
+                                    g_sysTeam = tm; g_sysOn = 1; g_sysPass = 0;
+                                    SysRowClear();
+                                    KF("[mdump] glowsys ON team=%lu\n", tm);
+                                } else {
+                                    K("[mdump] glowsys on: usage glowsys on <我方队伍号>\n");
+                                }
+                            } else {
+                                g_sysOn = 0;
+                                K("[mdump] glowsys OFF\n");
+                            }
+                        }
                         else if (PrefixIs(p, le, "glowhit")) {
                             const UCHAR* qh = p + 7;
                             U64 ea = 0; ULONG rw = 0;
@@ -3303,6 +3348,185 @@ static VOID EntBackupInfo(PROCESSOR_NUMBER* dummy)
     ExFreePoolWithTag(txt, 'ebin');
 }
 
+
+/* ======================= 内存写入型 ESP ======================= */
+
+/* 从表里读一行到 buf（0x34 字节） */
+static BOOLEAN TabReadRow(PEPROCESS proc, ULONG row, UCHAR* buf)
+{
+    if (!g_tabBase) return FALSE;
+    return NT_SUCCESS(MemRead(proc, g_tabBase + (U64)row * 0x34ULL, buf, 0x34));
+}
+
+/* 把 buf 写到表的一行 */
+static NTSTATUS TabWriteRow(PEPROCESS proc, ULONG row, const UCHAR* buf)
+{
+    if (!g_tabBase) return STATUS_UNSUCCESSFUL;
+    return MemWrite(proc, g_tabBase + (U64)row * 0x34ULL, (PVOID)buf, 0x34);
+}
+
+/* 复制 row 28 到 row 100~103，分别染色 */
+static VOID GlowSetup(PEPROCESS proc)
+{
+    UCHAR base[0x34];
+    static const float colors[4][3] = {
+        { 1.0f, 0.0f, 0.0f },   /* 100 红：敌人正常 */
+        { 1.0f, 0.5f, 0.0f },   /* 101 橙：敌人残血 */
+        { 1.0f, 1.0f, 0.0f },   /* 102 黄：敌人濒死 */
+        { 0.0f, 1.0f, 0.0f }    /* 103 绿：队友 */
+    };
+    ULONG i;
+
+    if (!g_tabBase) { K("[glowsetup] 表基址未设置，先执行 tabbase\n"); return; }
+    if (!TabReadRow(proc, 28, base)) { K("[glowsetup] 读取 row 28 失败\n"); return; }
+
+    for (i = 0; i < 4; i++) {
+        UCHAR buf[0x34];
+        RtlCopyMemory(buf, base, 0x34);
+        RtlCopyMemory(buf + 0x04, &colors[i][0], 4);
+        RtlCopyMemory(buf + 0x08, &colors[i][1], 4);
+        RtlCopyMemory(buf + 0x0C, &colors[i][2], 4);
+        {
+            NTSTATUS st = TabWriteRow(proc, 100 + i, buf);
+            KF("[glowsetup] row %lu 写入 status=0x%08X  color=(%.2f,%.2f,%.2f)\n",
+               100 + i, (unsigned)st, colors[i][0], colors[i][1], colors[i][2]);
+        }
+    }
+    K("[glowsetup] 完成：100红 101橙 102黄 103绿（row 28 原生未改动）\n");
+}
+
+/* 按血量选行 */
+static UCHAR SysPickRow(ULONG hp, ULONG shield)
+{
+    ULONG total = hp + shield;
+    if (total <= 50)  return 102;   /* 黄：濒死 */
+    if (total <= 120) return 101;   /* 橙：残血 */
+    return 100;                     /* 红：正常 */
+}
+
+/* 查/更新实体的行缓存，返回旧行号（0 表示首次） */
+static UCHAR SysRowGet(U64 inst)
+{
+    ULONG i;
+    for (i = 0; i < SYS_MAX; i++) {
+        if (g_sysRow[i].Used && g_sysRow[i].Inst == inst) return g_sysRow[i].Row;
+    }
+    return 0;
+}
+static VOID SysRowSet(U64 inst, UCHAR row)
+{
+    ULONG i, slot = SYS_MAX;
+    for (i = 0; i < SYS_MAX; i++) {
+        if (g_sysRow[i].Used && g_sysRow[i].Inst == inst) { g_sysRow[i].Row = row; return; }
+        if (!g_sysRow[i].Used && slot == SYS_MAX) slot = i;
+    }
+    if (slot < SYS_MAX) { g_sysRow[slot].Inst = inst; g_sysRow[slot].Row = row; g_sysRow[slot].Used = 1; }
+}
+static VOID SysRowClear(VOID)
+{
+    RtlZeroMemory(g_sysRow, sizeof(g_sysRow));
+}
+
+/* 主循环：每调用一次扫描一遍玩家实体 */
+static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
+{
+    PUCHAR buf;
+    U64 arrVa, localInst = 0, playerVt = 0;
+    ULONG off, written = 0, skipped = 0;
+
+    if (!g_sysOn) return;
+    if (!g_tabBase) { K("[glowsys] 表基址未设置\n"); return; }
+    if (g_localIdx == 0xFFFFFFFFu) { K("[glowsys] 本地玩家未确定，先 findlocal\n"); return; }
+
+    arrVa = modBase + RVA_ENTITY_ARRAY;
+
+    /* 本地玩家实体 → 玩家 vtable */
+    {
+        ULONG h = (g_sysTeam << 0) | 0;   /* 占位，下面直接用索引 */
+        U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
+        ULONG ser = 0;
+        if (!NT_SUCCESS(MemRead(proc, entry, &localInst, 8))) return;
+        MemRead(proc, entry + 8, &ser, 4);
+        if (!localInst) return;
+        if (!NT_SUCCESS(MemRead(proc, localInst, &playerVt, 8)) || !playerVt) return;
+        (void)h;
+    }
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'sysB');
+    if (!buf) return;
+
+    for (off = 0; off < 0x200000; off += 0x10000) {
+        SIZE_T got = 0;
+        ULONG k;
+        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+                                            buf, 0x10000, KernelMode, &got)) || got != 0x10000)
+            continue;
+        for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
+            U64 inst = *(U64*)(buf + k);
+            U64 vt = 0;
+            int team = 0, hp = 0, sh = 0;
+            UCHAR row;
+            ULONG focused = 3, parity = 0;
+            float fd = 1.0f;
+
+            if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+            if (inst == localInst) continue;                 /* 跳过自己 */
+
+            /* ===== 校验：vtable 必须匹配玩家类 ===== */
+            if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || vt != playerVt) continue;
+
+            /* ===== 校验：team / hp 必须在合理范围 ===== */
+            if (!NT_SUCCESS(MemRead(proc, inst + 0x340, &team, 4))) continue;
+            if (team < 1 || team > 60) { skipped++; continue; }
+            if (!NT_SUCCESS(MemRead(proc, inst + 0x330, &hp, 4))) continue;
+            if (hp < 0 || hp > 200) { skipped++; continue; }
+            MemRead(proc, inst + 0x18C, &sh, 4);
+            if (sh < 0 || sh > 200) sh = 0;
+
+            /* ===== 选行 ===== */
+            if (team == (int)g_sysTeam) row = 103;           /* 队友绿 */
+            else                        row = SysPickRow((ULONG)hp, (ULONG)sh);
+
+            /* ===== 伪装队伍（每轮重写，防服务器刷回） ===== */
+            MemWrite(proc, inst + 0x340, &g_sysTeam, 4);
+
+            /* ===== 写高亮字段 ===== */
+            {
+                UCHAR ctx[4];
+                UCHAR cur[4] = {0,0,0,0};
+                ctx[0] = (UCHAR)(row == 103 ? 28 : row);
+                ctx[1] = (UCHAR)(row == 103 ? 28 : row);
+                ctx[2] = 0xFF;
+                ctx[3] = 0x08;
+                MemRead(proc, inst + 0x2A0, cur, 4);
+                if (cur[1] != ctx[1]) {
+                    MemWrite(proc, inst + 0x2A0, ctx, 4);
+                    MemWrite(proc, inst + 0x2A4, ctx, 4);
+                    /* 行号变了才翻 parity */
+                    if (NT_SUCCESS(MemRead(proc, inst + 0x2B4, &parity, 4))) {
+                        parity ^= 1;
+                        MemWrite(proc, inst + 0x2B4, &parity, 4);
+                    }
+                } else {
+                    MemWrite(proc, inst + 0x2A0, ctx, 4);
+                    MemWrite(proc, inst + 0x2A4, ctx, 4);
+                }
+                MemWrite(proc, inst + 0x2A8, &focused, 4);
+                MemWrite(proc, inst + 0x2AC, &fd, 4);
+            }
+            SysRowSet(inst, row);
+            written++;
+        }
+    }
+    ExFreePoolWithTag(buf, 'sysB');
+
+    if ((g_sysPass % 8) == 0)
+        KF("[glowsys] pass=%lu team=%lu 已处理=%lu 跳过=%lu\n",
+           g_sysPass, g_sysTeam, written, skipped);
+    g_sysPass++;
+    (void)SysRowGet;
+}
+
 static VOID AutoGlowAll(PEPROCESS proc)
 {
     UCHAR row = (UCHAR)(g_autoRow & 0xFF);
@@ -3435,6 +3659,8 @@ static VOID EspLoop(PEPROCESS proc0, U64 modBase0)
             }
             g_entCount = RefreshEntPositions(proc, f.Cam, s_ent, f.Info, FEED_MAX_ENT, lvt);
             if ((tick % 15) == 0) AutoGlowAll(proc);
+            /* 内存写入型 ESP：每 15 tick（约 240ms）跑一轮 */
+            if (g_sysOn && (tick % 15) == 0) GlowSysTick(proc, modBase);
             RtlCopyMemory(g_entList, s_ent, sizeof(s_ent));
         }
         f.Count = g_entCount;
