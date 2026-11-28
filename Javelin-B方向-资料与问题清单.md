@@ -8950,3 +8950,68 @@ CPracticeDummy / CTrainingDummy 不进入高亮渲染收集管线
 游戏   需启动 启动.cmd + 进训练场
 文档   139 节 + docs/highlight_reference.md
 ```
+
+
+---
+
+## 140. 本轮执行要点与异常分支预案（2026-11-28 22:40）
+
+### 140.1 训练场只做三件事（不碰 glow 写入）
+
+```
+① findlocal         → 本地玩家实体地址 + EntityList 数组 index
+                      输出：候选实体、坐标、Z 差、XY 距离、vtable、hp、team
+② xref 该 index     → 在 .data 段定位 localplayerHandle 全局槽，拿到新 RVA
+③ 写回驱动常量       → 验证 esp tick ok，解决 ok=0
+```
+
+### 140.2 findlocal 的三种结果与处理
+
+| 结果 | 处理 |
+|---|---|
+| **唯一命中** | 直接拿去 xref |
+| **多候选** | 叠加 **CPlayer vtable 校验 + `m_iHealth > 0`** 过滤，保留唯一本地玩家 |
+| **无命中** | 微调 Z 区间（当前 20~120）；检查 `+0x1F78` 相机浮点读取是否 NaN / 字节错位 |
+
+`findlocal` 已输出 `hp` 和 `team`，正是为第二种情况准备的过滤依据。
+
+### 140.3 对局 Glow 前置准备（路线 A，复用 row 50）
+
+**前提**：对局内存在**真实 CPlayer 玩家实体**。假人无效，单人局也无效。
+
+写入序列：
+
+```c
+// entity + DT_HighlightSettings
+MemWrite(ent + 0x2A0, &row50,       sizeof(int));    // genericContexts[0] = 50
+MemWrite(ent + 0x2A8, &focusedMask, sizeof(int));    // focused 置位
+MemWrite(ent + 0x2AC, &fadeDuration,sizeof(float));  // 必须非 0
+parity ^= 1;
+MemWrite(ent + 0x2B4, &parity,      sizeof(int));    // ★ 不翻转则不刷新
+// 按需解除队伍过滤
+MemWrite(ent + 0x1D4, &teamIndex,   sizeof(int));
+MemWrite(ent + 0x1E4, &teamBits,    sizeof(int));
+```
+
+**★ 翻转 parity 是触发引擎刷新高亮状态的关键**，只写前面字段大概率不生效。
+
+### 140.4 风险备注
+
+```
+1. 训练场任何假人实体，无论怎么改 highlight 结构体，
+   渲染收集管线直接跳过 ⇒ 不要在这里试 glow，纯属无效调试
+
+2. 对局测试需要匹配到其他玩家；
+   只有自己单人的对局也无法验证轮廓
+
+3. 版本补丁风险：row 50 的预置样式可能被引擎改动
+   属路线 A 自带约束 ⇒ 后续可用 row 48 / row 52 做对照实验
+```
+
+### 140.5 本轮不做的事
+
+```
+✗ 训练场内任何 glow 写入
+✗ 读取/修改全局堆表
+✗ 依赖 highlightSetting 全局 RVA（已知读零且表在堆上）
+```
