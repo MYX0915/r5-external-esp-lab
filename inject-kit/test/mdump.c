@@ -404,6 +404,9 @@ static U64 g_localHandleRva = 0x3D3DCD0ULL;
 /* 实体坐标偏移：0 = 走原有三级回退（默认，行为不变）
  * 非 0 = 先试该偏移，取不到再回退
  * offsets 表给的是 m_vecAbsOrigin = 0x170（正统世界坐标字段） */
+/* findlocal / setlocal 得到的本地玩家索引；0xFFFFFFFF = 未设置 */
+static ULONG g_localIdx = 0xFFFFFFFFu;
+static ULONG g_localSer = 0;
 static ULONG g_posOff = 0;
 static ULONG g_posHit[2] = { 0, 0 };   /* [0]=posOff 命中 [1]=回退命中 */
 static U64 g_vtExtra  = 0;  /* ??? 1??????? (RVA 0x30E9330) */
@@ -1138,7 +1141,6 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
                                 else break; bv = bv * 16 + d; qx++; }
                             { ULONG t; if (ParseUOpt(&qx, le, &t)) sz = t; }
-                            ok = ParseUOpt(&qx, le, &vv) ? FALSE : FALSE;   /* 占位 */
                             while (qx < le && *qx == ' ') qx++;
                             if (qx + 1 < le && qx[0] == '0' && (qx[1] == 'x' || qx[1] == 'X')) qx += 2;
                             while (qx < le) { UCHAR c = *qx; U64 d;
@@ -1203,6 +1205,16 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
 
 
 
+
+                        else if (PrefixIs(p, le, "setlocal")) {
+                            const UCHAR* qs = p + 8;
+                            ULONG idx = 0, ser = 0;
+                            if (ParseUOpt(&qs, le, &idx) && ParseUOpt(&qs, le, &ser)) {
+                                g_localIdx = idx; g_localSer = ser;
+                                KF("[mdump] setlocal idx=%lu ser=%lu (handle=0x%lX)\n",
+                                   idx, ser, (ULONG)((ser << 16) | (idx & 0xFFFF)));
+                            } else K("[mdump] setlocal: usage setlocal <idx> <ser>\n");
+                        }
                         else if (PrefixIs(p, le, "findlocal")) {
                             FindLocal(proc, modBaseForNpc + RVA_ENTITY_ARRAY);
                         }
@@ -2927,6 +2939,8 @@ static VOID FindLocal(PEPROCESS proc, U64 arrVa)
                 "idx=%lu inst=0x%llX ser=%lu hp=%d team=%d cam=(%.2f,%.2f,%.2f) org=(%.2f,%.2f,%.2f) dz=%.2f\n",
                 idx, inst, ser, hp, team, cam[0], cam[1], cam[2], org[0], org[1], org[2], dz);
             found++;
+            /* 记下第一个命中（dz 最接近 56 的最优，这里取首个） */
+            if (g_localIdx == 0xFFFFFFFFu) { g_localIdx = idx; g_localSer = ser; }
             if (found >= 60) goto done;
         }
     }
@@ -3038,7 +3052,14 @@ static VOID EspLoop(PEPROCESS proc0, U64 modBase0)
         f.Magic = 0x44454546;     /* 'FEED' */
         f.Version = 2;
 
-        if (NT_SUCCESS(MemRead(proc, modBase + g_localHandleRva, &h, 4)) && h != 0xFFFFFFFF) {
+        /* 优先用 findlocal / setlocal 记下的索引，绕开句柄 RVA */
+        if (g_localIdx != 0xFFFFFFFFu) {
+            h = (g_localSer << 16) | (g_localIdx & 0xFFFF);
+        } else {
+            h = 0xFFFFFFFF;
+            MemRead(proc, modBase + g_localHandleRva, &h, 4);
+        }
+        if (h != 0xFFFFFFFF) {
             ULONG idx = h & 0xFFFF;
             ULONG ser = h >> 16;
             U64 entry = modBase + RVA_ENTITY_ARRAY + (U64)idx * ENT_STRIDE;

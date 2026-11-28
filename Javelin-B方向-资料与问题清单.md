@@ -9015,3 +9015,124 @@ MemWrite(ent + 0x1E4, &teamBits,    sizeof(int));
 ✗ 读取/修改全局堆表
 ✗ 依赖 highlightSetting 全局 RVA（已知读零且表在堆上）
 ```
+
+
+---
+
+## 141. findlocal 唯一命中 + 真实玩家字段全部验证（2026-11-28 22:53）
+
+### 141.1 findlocal 结果（训练场，唯一候选）
+
+```
+findlocal arr=0x7FF6180A15D8
+idx=280  inst=0x12B7A3C70  ser=16  hp=100  team=6
+cam=(-6801.95, 470.03, 36.03)
+org=(-6801.51, 470.02, -19.97)
+dz=56.00
+candidates=1
+```
+
+**判据全部命中且非常干净**：
+
+```
+cam 与 org 的 X/Y 几乎相同（差 0.4 / 0.01 单位）⇒ 相机在脚底正上方
+Z 差 56.00 ⇒ 人眼高度，标准值
+hp=100、team=6 ⇒ 玩家特征
+只有 1 个候选，无需人工筛选
+```
+
+⇒ **`findlocal` 的识别逻辑可行**，不需要依赖 `localplayerHandle` 的 RVA。
+
+### 141.2 真实玩家字段全部验证通过
+
+对 `0x12B7A3C70` 跑 `hptest`：
+
+| 字段 | 偏移 | 值 | 判定 |
+|---|---|---|---|
+| `m_iHealth` | 0x330 | **100** | ✅ |
+| `m_iMaxHealth` | 0x470 | **100** | ✅ |
+| `m_shieldHealth` | 0x18C | **50** | ✅ |
+| `m_shieldHealthMax` | 0x190 | **50** | ✅ |
+| `m_iTeamNum` | 0x340 | **6** | ✅ |
+| `m_lifeState` | 0x698 | **0** | ✅ |
+| `m_bleedoutState` | 0x27A8 | **0** | ✅ |
+| `lastVisibleTime` | 0x1A6C | **-1000.0** | ⚠ 语义待定 |
+| `m_vecAbsOrigin` | 0x170 | **(0,0,0)** | ❌ **不是位置字段** |
+| `m_vecAbsVelocity` | 0x160 | (0,0,0) | ❌ |
+
+**重要结论**：
+
+```
+1. 血量/护盾/队伍/生命状态 六个偏移全部正确 —— 这是第一次在真实玩家上验证
+2. m_vecAbsOrigin = 0x170 读到全零 ⇒ 确认 0x170 不是本 build 的位置字段
+   真实坐标在 +0x376C（findlocal 已验证 org=(-6801.51, 470.02, -19.97)）
+3. lastVisibleTime = -1000.0 —— 负值，语义未明，暂不使用
+```
+
+⇒ **`possel` 的默认值不应该包含 0x170**。当前三级回退 `0x978 → 0x7830 → 0x376C` 中 0x376C 是对的。
+
+### 141.3 真实玩家的 HighlightSettings 原生状态
+
+`glowfields 0x12B7A3C70`：
+
+```
++0x1D0  00 00 00 00  FF FF FF FF  FF FF FF FF  FF FF FF FF
++0x1E0  FF FF FF FF  00 00 00 00  00 00 00 00  00 00 00 00
+                  ↑ 0x1E4 = 0
++0x2A0  08 1C FF 08  08 1C FF 08  00 00 00 00  00 00 00 00
++0x2B0  00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00
+```
+
+解析：
+
+| 偏移 | 值 | 解释 |
+|---|---|---|
+| `0x1D4` | `0xFFFFFFFF` | `m_highlightTeamIndex = -1`，已是"不限队伍" |
+| `0x1E4` | `0x00000000` | `m_highlightTeamBits = 0` |
+| `0x2A0` | `08 1C FF 08` | `contexts[0]=8`, `[1]=28`, `[2]=0xFF(未用)`, `[3]=8` |
+| `0x2A8` | `0` | `focused = 0` ⇒ **自己没有被高亮，合理** |
+| `0x2AC` | `0` | `fadeDuration = 0` |
+| `0x2B4` | `0` | `parity = 0` |
+
+**结构假设在真实玩家上成立**：
+
+```
+contexts[0] 是小整数（8）⇒ 确实是"行索引"语义，不是指针
+focused=0 时确实没有任何槽位激活 ⇒ 与"自己不高亮"完全吻合
+```
+
+这是 L2 级别证据：**结构解释合理**，但字段语义仍需对局内对照实验（L3/L4）。
+
+### 141.4 xref 的 bug 与绕过
+
+`xref` 搜句柄 `0x100118` 时返回 200 个连续命中（+0x0/+0x8/+0x10…），
+说明实际搜的是 0。原因是我在命令解析里写了一行占位代码：
+
+```c
+ok = ParseUOpt(&qx, le, &vv) ? FALSE : FALSE;   /* 这行真的吃掉了 value token */
+```
+
+⇒ 已删除。
+
+**但更重要的是：不需要这个句柄了。**
+`findlocal` 已经直接给出 `idx/ser`，让 ESP 循环用索引解析，比修 xref 更省事。
+
+### 141.5 驱动改动（73216 字节）
+
+```
+新增 g_localIdx / g_localSer     findlocal 命中后自动记住
+ESP 循环优先用索引：h = (ser<<16)|idx，绕开 localplayerHandle RVA
+新增 setlocal <idx> <ser>        手动指定，便于跨对局复用
+修复 xref 的 value 解析 bug
+```
+
+⇒ 重启后 `esp tick` 应变为 `ok=1`。
+
+### 141.6 待办
+
+```
+[ ] 重启加载 73216 字节驱动
+[ ] 确认 esp tick ok=1、ESP 框正常显示
+[ ] 对局内（有真实敌人）再验证 Glow —— 训练场无法验证
+[ ] 若对局内需要重新 findlocal，用 setlocal 快速复用
+```
