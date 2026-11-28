@@ -9336,3 +9336,102 @@ fix: let one full compile finish, exit via in-game menu, verify mtime updates
 action: always exit Apex gracefully before unloading driver / rebooting
 evidence: 3x WER dumps (11/25 21:53, 11/26 00:53, 11/26 01:02), all 0xC0000005
 ```
+
+
+---
+
+## 144. ESP 链路打通：本地玩家识别成功（2026-11-28 23:20）
+
+### 144.1 关键突破
+
+**`esp tick ok=1`** —— 这是本项目第一次成功解析本地玩家。
+
+```
+findlocal 结果（训练场）
+  idx=284  inst=0x1255D4EC0  ser=10  hp=100  team=8
+  cam=(-6896.44, 322.67, 77.45)
+  org=(-6891.85, 322.65, 22.55)
+  dz=54.90
+  candidates=1
+```
+
+**运行后 esp tick（连续采样，玩家在移动）**
+
+```
+ok=1 inst=0x1255D4EC0 cam=(-7135.7,168.9,30.1) ang=(16.6,37.9)
+ok=1 inst=0x1255D4EC0 cam=(-6479.3,971.2,20.5) ang=(11.9,111.8)
+ok=1 inst=0x1255D4EC0 cam=(-6758.6,350.1,31.3) ang=(33.6,87.3)
+```
+
+相机与视角随玩家移动实时变化 ⇒ **本地玩家识别与相机读取完全正确**。
+
+### 144.2 验证有效的关键机制
+
+```
+1. findlocal 用「相机 + 脚底坐标空间特征」识别本地玩家
+   · cam 与 org 的 XY 几乎相同
+   · Z 差 54.90（人眼高度）
+   · 唯一候选，无需人工筛选
+
+2. 句柄由索引构造：(ser << 16) | idx = (10 << 16) | 284 = 0xA011C
+   ESP 循环优先用它，完全绕开失效的 localplayerHandle 全局 RVA
+
+3. 驱动会自动 reattach 到新进程：
+   [mdump] vtExtra reattach = 0x7FF636339330 / 0x7FF633566930
+   [mdump] reattached pid=13524 base=0x7FF633250000
+   ⇒ 游戏重启后不需要重新映射驱动
+```
+
+### 144.3 两局数据对比（说明 idx/ser 每局都不同）
+
+| 局 | idx | ser | 句柄 | team |
+|---|---|---|---|---|
+| 上一局 | 280 | 16 | 0x100118 | 6 |
+| 本局 | 284 | 10 | 0x0A011C | 8 |
+
+⇒ **证实第 142.5 节的风险提示：每次进对局必须重跑 findlocal。**
+这是必须的，不是可选的。
+
+### 144.4 当前可用的验证环境
+
+```
+训练场可以验证：
+  ✅ 实体枚举（cla：58 个 vtable）
+  ✅ 本地玩家识别（findlocal）
+  ✅ 相机 / 视角读取
+  ✅ 血量 / 护盾 / 队伍（真实玩家上全部正确）
+  ✅ ESP 框、距离（overlay 已运行）
+
+训练场无法验证：
+  ❌ Glow 轮廓（假人不进渲染队列）
+```
+
+### 144.5 已知小问题（不影响功能）
+
+```
+sc_feed.bin 被驱动独占持有
+  从 PowerShell 读取会报「正由另一进程使用」
+  这是正常现象，说明驱动在持续写入
+  需要读的时候要先让 overlay/驱动释放，或者用共享读方式打开
+```
+
+### 144.6 下一步
+
+```
+[ ] 确认 overlay 画面上的 ESP 框是否正常
+[ ] 验证距离 / 血量条显示
+[ ] 骨骼（bonescan）还没在真实玩家上试过
+[ ] Glow 留到正式对局（需要真实敌人）
+```
+
+### 144.7 本轮修复链回顾
+
+```
+1. 浮点格式化（RtlStringCchVPrintfA 不支持 %f）→ 所有 float 输出可用
+2. %lu 的 l 修饰符问题 → 计数类输出可用
+3. localplayerHandle RVA 失效 → 改用 findlocal 索引构造句柄
+4. findlocal 加 g_localIdx 缓存 → ESP 循环可直接使用
+5. overlay 点击穿透（WS_EX_LAYERED）→ 不再挡住桌面
+6. start-all 残留日志误判 → 重启后能正确重新映射
+7. psoCache 只在正常退出时写入 → 不再每次全量重编译
+```
