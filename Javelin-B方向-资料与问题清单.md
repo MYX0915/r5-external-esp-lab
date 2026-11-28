@@ -9136,3 +9136,82 @@ ESP 循环优先用索引：h = (ser<<16)|idx，绕开 localplayerHandle RVA
 [ ] 对局内（有真实敌人）再验证 Glow —— 训练场无法验证
 [ ] 若对局内需要重新 findlocal，用 setlocal 快速复用
 ```
+
+
+---
+
+## 142. 社区资料交叉核验 + 本 build 基准真值（2026-11-28 22:55）
+
+### 142.1 句柄构造公式确认
+
+```
+社区标准：entity handle = (serial << 16) | index
+本驱动：  if (g_localIdx != 0xFFFFFFFF) h = (g_localSer << 16) | g_localIdx;
+          else  MemRead(modBase + g_localHandleRva, &h, 4);   // 降级兜底
+```
+
+实测 `idx=280 ser=16` ⇒ handle = `(16<<16)|280` = `0x100118`。
+
+社区多篇外部 ESP 帖把「相机 + 脚底坐标空间特征识别本地玩家」
+列为**补丁后 LocalPlayer 全局偏移失效的首选备选方案**，
+本项目的 `findlocal` 与其一致，不是野路子。
+
+### 142.2 本 build 基准真值（优先级高于网上静态偏移表）
+
+```
+m_iHealth          0x330      m_iMaxHealth        0x470
+m_shieldHealth     0x18C      m_shieldHealthMax   0x190
+m_iTeamNum         0x340      m_lifeState         0x698
+m_bleedoutState    0x27A8
+实体世界坐标       0x376C     （m_vecAbsOrigin 0x170 读出全零，本 build 无效）
+```
+
+这些都是**在真实 CPlayer 实体上现场 dump 得到的**，
+之前只在假人上采集，现在可信度大幅提升。
+
+社区记录 `m_vecAbsOrigin` 不同版本漂移严重，
+多数 build 中真实坐标不在 `0x170/0x17C`，
+外部 ESP 工程普遍做多偏移回退 —— 与本项目 `possel` 三级回退设计一致。
+
+### 142.3 HighlightSettings 语义再确认
+
+```
+原生 dump：contexts[0]=8（小整数）
+社区原文：genericContexts[0] 存行索引，渲染器拿索引去堆上全局表取样式
+⇒ 语义互相印证
+```
+
+闲置状态 `focused=0`、`parity=0`，与文档描述的"未激活"状态完全一致。
+
+### 142.4 变更说明（breaking change）
+
+```
+变更：本地玩家获取方式
+  旧：只读 module + localplayerHandle 全局 RVA（本 build 已失效，读 0）
+  新：优先用 findlocal 缓存的 idx/ser 构造句柄
+      旧路径保留为降级兜底
+
+已知限制：
+  训练场 CPracticeDummy 不进入高亮渲染收集管线
+  ⇒ 无论怎么写 highlight 字段都不会出现轮廓
+  ⇒ Glow 只能在正式对局内、对真实 CPlayer 验证
+```
+
+### 142.5 重要风险：每次进对局都要重跑 findlocal
+
+```
+玩家实体 index / serial 每局都会变化
+⇒ 每次进入对局必须重新 findlocal + setlocal
+⇒ 不能复用训练场缓存的 idx=280 / ser=16
+```
+
+### 142.6 本轮验证目标（不碰 glow）
+
+```
+[ ] 加载 73216 字节驱动
+[ ] esp tick ok=1
+[ ] ESP 框、距离、血量、护盾条正常渲染
+[ ] 确认本地玩家识别链路端到端可用
+```
+
+**本轮不做任何 glow 写入。**
