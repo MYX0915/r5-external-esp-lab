@@ -3398,11 +3398,40 @@ static NTSTATUS TabWriteRow(PEPROCESS proc, ULONG row, const UCHAR* buf)
 /* 复制 row 28 到 row 100~103，分别染色 */
 static VOID GlowSetup(PEPROCESS proc)
 {
-    /* 已废弃：引擎不认复制出来的行（row 100+ 写入后不渲染）
-     * 改用原生行：82(红/穿墙) 63(绿) 43(金黄)
-     * 保留本函数仅为兼容旧命令 */
-    K("[glowsetup] 已废弃，改用原生行 82/63/43，无需建行\n");
-    return;
+    /* 只把 row 70 的颜色改成金黄（保留 functionBits / visibility=2 不变）
+     * 依据 UC 外部 ESP 做法：直接改原生行的 RGB，不新建行
+     *   row 82 = 红  vis=2  → 敌人
+     *   row 70 = 金黄 vis=2 → 倒地（穿墙）
+     */
+    UCHAR row[0x34];
+    float c[3] = { 1.0f, 0.8f, 0.24f };
+    NTSTATUS st;
+    ULONG fb0 = 0, vis = 0;
+
+    if (!g_tabBase) { K("[glowsetup] 表基址未设置\n"); return; }
+
+    if (!NT_SUCCESS(MemRead(proc, g_tabBase + (U64)(70 * 0x34), row, 0x34))) {
+        K("[glowsetup] 读取 row 70 失败\n"); return;
+    }
+    /* 安全校验：必须是预期的原生行 */
+    RtlCopyMemory(&fb0, row + 0x00, 4);
+    RtlCopyMemory(&vis, row + 0x30, 4);
+    if (vis != 2) {
+        KF("[glowsetup] 拒绝：row70 visibility=%lu（应为 2），不改\n", vis);
+        return;
+    }
+    KF("[glowsetup] row70 functionBits=0x%X vis=%lu → 改色为金黄\n", fb0, vis);
+
+    /* 备份整行到字节备份槽（可用 restore 还原） */
+    ByteBackup(proc, g_tabBase + (U64)(70 * 0x34), 0x34);
+
+    RtlCopyMemory(row + 0x04, &c[0], 4);
+    RtlCopyMemory(row + 0x08, &c[1], 4);
+    RtlCopyMemory(row + 0x0C, &c[2], 4);
+
+    st = MemWrite(proc, g_tabBase + (U64)(70 * 0x34), row, 0x34);
+    KF("[glowsetup] row70 写入 status=0x%08X  color=(1.00,0.80,0.24) 穿墙\n", (unsigned)st);
+    K("[glowsetup] 完成：敌人 row82 红/穿墙   倒地 row70 金黄/穿墙   队友不动\n");
 }
 
 static VOID GlowSetupOld(PEPROCESS proc)
@@ -3439,7 +3468,7 @@ static VOID GlowSetupOld(PEPROCESS proc)
  *   row 43  (1,0.8,0.24) vis=0      → 倒地，金黄
  */
 #define ROW_ENEMY   82   /* (1,0,0) 纯红, visibility=2 ALWAYS 穿墙 */
-#define ROW_DOWN    43   /* (1,0.8,0.24) 金黄 */
+#define ROW_DOWN    70   /* 原生红+visibility=2，由 glowsetup 改成金黄 → 穿墙 */
 #define ROW_SKIP    0    /* 队友：完全不碰，保持原生 */
 
 static UCHAR SysPickRow(int team, ULONG sysTeam, ULONG bleed)

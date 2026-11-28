@@ -10639,3 +10639,98 @@ glowsys ON team=2
 [ ] 倒地是否黄色
 [ ] 小队面板是否仍然显示敌人（spoof=0 应该不会）
 ```
+
+---
+
+## 156. UC 资料交叉验证 + 倒地穿墙方案（2026-11-29 03:18）
+
+### 156.1 TingCPP 的权威结构体（UC 原帖回复）
+
+```c
+struct HighlightSettings_t {
+    uint8_t insideFunction;    // +0x00 byte0
+    uint8_t outsideFunction;   // +0x00 byte1
+    uint8_t outlineRadius;     // +0x00 byte2
+    uint8_t state:6, shouldDraw:1, postProcess:1;  // +0x00 byte3
+    Color color;               // +0x04  RGB
+    Color color2;              // +0x10  ← 第二组颜色（非参数）
+    float nearFadeDist;        // +0x1C
+    float farFadeDist;         // +0x20
+    uint32_t focusedInside;    // +0x24
+    uint32_t focusedOutside;   // +0x28
+    uint32_t Flags;            // +0x2C
+    uint32_t DrawFunc;         // +0x30  = visibility
+};
+```
+
+**修正**：我之前把 `+0x10~+0x18` 判为 `param1` 是错的，应是 `color2`。
+但本版本 row50 的 +0x10 读到 (0.5, 600, 1000)，数值超出颜色范围，
+说明该行这些字段被当作参数使用。两种解读在不同行可能都成立。
+
+### 156.2 外部 ESP 源码的做法（决定性参考）
+
+```cpp
+// 第一步：批量改原生行 66~70、75
+WP_HighlightFunctionBits bits = { {2, thickness, 64, 64} };
+write(settings + 0x34*idx + 0x00, bits);   // byte0=2, byte3=0x40
+write(settings + 0x34*idx + 0x04, color);  // RGB + alpha
+write(settings + 0x34*idx + 0x20, 3.0f);
+write(settings + 0x34*idx + 0x24, 0.4f);
+write(settings + 0x34*idx + 0x28, 1.0f);
+
+// 第二步：对实体写三个字段
+write(player + OFF_GLOW_THROUGH_WALL, 1);
+write(player + OFF_GLOW_HIGHLIGHT_ID, settingIndex);
+write(player + OFF_GLOW_FIX, 2);           // 2 = VIS_ALWAYS
+```
+
+**三个关键结论**
+
+```
+① 没人复制行，都是改原生行的颜色 → 印证我们的发现
+② 有独立的逐实体 visibility 字段（OFF_GLOW_FIX=2）
+③ 改行只改 RGB，不动 functionBits
+```
+
+### 156.3 本版本全部穿墙行扫描结果
+
+扫描 row 0~102 的 `+0x30 DrawFunc == 2`：
+
+| 行 | color | functionBits |
+|---|---|---|
+| 30 | (1,0,0) 红 | 0x409F6767 |
+| 31 | (1,0,0) 红 | 0x40607992 |
+| 32 | (1,0,0) 红 | 0x409F6565 |
+| 45 | (0.34,0.59,0.86) 蓝 | 0x409F6767 |
+| 68 | (0.63,0.8,1) 浅蓝 | 0x40406967 |
+| 70 | (1,0,0) 红 | 0x40207992 |
+| 82 | (1,0,0) 红 | 0x40407992 |
+
+**共 7 行，全是红或蓝，没有金色。**
+
+### 156.4 倒地穿墙方案
+
+```
+敌人  → row 82  原生 (1,0,0) vis=2，不改动
+倒地  → row 70  原生 (1,0,0) vis=2，由 glowsetup 把 RGB 改成 (1,0.8,0.24) 金黄
+队友  → 完全不写，保持原生
+```
+
+row 70 在外部队列改色列表（66-70、75）中，改它相对安全。
+
+`glowsetup` 现在只做一件事：把 row 70 的颜色改成金黄，并做安全校验：
+
+```
+校验 vis == 2 才动手，否则拒绝
+备份整行到字节备份槽（可用 restore 还原）
+只改 +0x04/+0x08/+0x0C 三个 RGB，不动 functionBits
+```
+
+### 156.5 待验证
+
+```
+[ ] row 70 改色后，倒地敌人是否金黄 + 穿墙
+[ ] row 82 敌人红 + 穿墙
+[ ] 队友保持原生蓝
+[ ] 逐实体 visibility 字段（OFF_GLOW_FIX 等价物）还没找，先靠改行
+```
