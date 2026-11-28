@@ -13,6 +13,8 @@ static ULONG g_entCount = 0;
 static float g_entList[FEED_MAX_ENT][3];
 #define TGT_ALIVE() (g_espProc && PsGetProcessExitStatus(g_espProc) == STATUS_PENDING)
 static CHAR* AppendFmt(CHAR* p, CHAR* end, const CHAR* fmt, ...);
+static CHAR* AppendFmtV(CHAR* p, CHAR* end, const CHAR* fmt, va_list ap);
+static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 
 
@@ -56,7 +58,8 @@ static VOID WA(PCWSTR f2, PCSTR t, ULONG len){ UNICODE_STRING p; OBJECT_ATTRIBUT
         (void)t0;
     } }
 static VOID K(PCSTR t){ size_t n=0; RtlStringCchLengthA(t,2048,&n); WA(LOG_FILE,t,(ULONG)n); }
-static VOID KF(PCSTR f,...){ CHAR b[400]; va_list ap; va_start(ap,f); RtlStringCchVPrintfA(b,sizeof(b),f,ap); va_end(ap); K(b); }
+static VOID KF(PCSTR f,...){ CHAR b[512]; va_list ap; b[0]=0;
+    va_start(ap,f); AppendFmtV(b, b+sizeof(b)-1, f, ap); va_end(ap); K(b); }
 
 static ULONG FindPid(PCWSTR name, LARGE_INTEGER* oc)
 {
@@ -653,6 +656,8 @@ static VOID GlowColorRow(PEPROCESS proc, U64 globalVa, ULONG row, float r, float
 static BOOLEAN PrefixIs(const UCHAR* p, const UCHAR* end, const char* tag);
 static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
+static VOID GlowSearch(PEPROCESS proc, U64 modBase);
+static VOID ModInfo(PEPROCESS proc, U64 modBase);
 static VOID RowSet(PEPROCESS proc, U64 globalVa, ULONG row, ULONG fieldOff, const UCHAR* hex, ULONG hexLen);
 static VOID RowGet(PEPROCESS proc, U64 globalVa, ULONG row, ULONG fieldOff, ULONG len);
 static VOID ModBaseCmp(PEPROCESS proc);
@@ -1195,6 +1200,13 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             } else K("[mdump] glowteam: usage glowteam <index> <bits>  (0 0 = 不限队伍)\n");
                         }
 
+
+                        else if (PrefixIs(p, le, "glowsearch")) {
+                            GlowSearch(proc, modBaseForNpc);
+                        }
+                        else if (PrefixIs(p, le, "modinfo")) {
+                            ModInfo(proc, modBaseForNpc);
+                        }
                         else if (PrefixIs(p, le, "rowset")) {
                             const UCHAR* qr = p + 6;
                             ULONG row = 0, foff = 0;
@@ -1603,10 +1615,113 @@ static CHAR* AppendFmt(CHAR* p, CHAR* end, const CHAR* fmt, ...)
     va_list ap;
     size_t n = 0;
     va_start(ap, fmt);
-    RtlStringCchVPrintfA(tmp, sizeof(tmp), fmt, ap);
+    p = AppendFmtV(p, end, fmt, ap);
     va_end(ap);
-    RtlStringCchLengthA(tmp, sizeof(tmp), &n);
-    if (p + n < end) { RtlCopyMemory(p, tmp, n); p += n; *p = 0; }
+    (void)tmp; (void)n;
+    return p;
+}
+
+/* float -> 十进制字符串。内核 printf 不支持 %f，这里手动实现。
+ * dec >= 0 表示小数位数（最多 6） */
+static VOID F2S(float v, int dec, CHAR* out, int outLen)
+{
+    CHAR  buf[80];
+    CHAR* q = buf;
+    ULONG ip, scale, fp, i;
+    int   neg = 0;
+
+    if (outLen <= 0) return;
+    out[0] = 0;
+    if (v != v) { RtlStringCchCopyA(out, (size_t)outLen, "nan"); return; }
+    if (v > 3.0e9f)  { RtlStringCchCopyA(out, (size_t)outLen, "inf");  return; }
+    if (v < -3.0e9f) { RtlStringCchCopyA(out, (size_t)outLen, "-inf"); return; }
+    if (dec < 0) dec = 0;
+    if (dec > 6) dec = 6;
+
+    if (v < 0.0f) { neg = 1; v = -v; }
+
+    scale = 1;
+    for (i = 0; i < (ULONG)dec; i++) scale *= 10;
+
+    ip = (ULONG)v;
+    fp = (ULONG)((v - (float)ip) * (float)scale + 0.5f);
+    if (fp >= scale) { fp -= scale; ip++; }
+
+    if (neg) *q++ = '-';
+    /* 整数部分（倒序写入再翻转） */
+    {
+        CHAR iv[24];
+        int  ii = 0;
+        if (ip == 0) iv[ii++] = '0';
+        while (ip && ii < 23) { iv[ii++] = (CHAR)('0' + (ip % 10)); ip /= 10; }
+        while (ii > 0) *q++ = iv[--ii];
+    }
+    if (dec > 0) {
+        CHAR fv[8];
+        int  ii;
+        *q++ = '.';
+        for (ii = dec - 1; ii >= 0; ii--) { fv[ii] = (CHAR)('0' + (fp % 10)); fp /= 10; }
+        for (ii = 0; ii < dec; ii++) *q++ = fv[ii];
+    }
+    *q = 0;
+    RtlStringCchCopyA(out, (size_t)outLen, buf);
+}
+
+/* 支持 %f / %.Nf 的格式化；其余转换交给 RtlStringCchPrintfA 单参数处理 */
+static CHAR* AppendFmtV(CHAR* p, CHAR* end, const CHAR* fmt, va_list ap)
+{
+    while (*fmt && p < end) {
+        CHAR  spec[24];
+        CHAR  tmp[160];
+        int   si = 0;
+        int   prec = -1;
+        int   lcount = 0;
+        char  conv;
+
+        if (*fmt != '%') { *p++ = *fmt++; continue; }
+        if (fmt[1] == '%') { *p++ = '%'; fmt += 2; continue; }
+
+        spec[si++] = *fmt++;                       /* '%' */
+        while (*fmt && (*fmt == '-' || *fmt == '+' || *fmt == ' ' ||
+                        *fmt == '#' || *fmt == '0') && si < 8) spec[si++] = *fmt++;
+        if (*fmt == '.') {
+            spec[si++] = *fmt++;
+            prec = 0;
+            while (*fmt >= '0' && *fmt <= '9' && si < 12) {
+                prec = prec * 10 + (*fmt - '0');
+                spec[si++] = *fmt++;
+            }
+        }
+        while (*fmt >= '0' && *fmt <= '9' && si < 14) spec[si++] = *fmt++;
+        while (*fmt == 'l' && si < 18) { lcount++; spec[si++] = *fmt++; }
+        conv = *fmt ? *fmt++ : 0;
+        if (conv && conv != 'f' && conv != 'F') spec[si++] = conv;
+        spec[si] = 0;
+
+        if (conv == 'f' || conv == 'F') {
+            double d = va_arg(ap, double);
+            F2S((float)d, prec < 0 ? 6 : prec, tmp, (int)sizeof(tmp));
+        } else if (conv == 'd' || conv == 'i') {
+            if (lcount >= 2) { long long v = va_arg(ap, long long); RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v); }
+            else             { int v = va_arg(ap, int);             RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v); }
+        } else if (conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o') {
+            if (lcount >= 2) { unsigned __int64 v = va_arg(ap, unsigned __int64); RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v); }
+            else             { unsigned int v = va_arg(ap, unsigned int);         RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v); }
+        } else if (conv == 'c') {
+            int v = va_arg(ap, int); tmp[0] = (CHAR)v; tmp[1] = 0;
+        } else if (conv == 's') {
+            char* v = va_arg(ap, char*); RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v ? v : (char*)"(null)");
+        } else if (conv == 'p') {
+            void* v = va_arg(ap, void*); RtlStringCchPrintfA(tmp, sizeof(tmp), spec, v);
+        } else {
+            tmp[0] = 0;
+        }
+
+        {   CHAR* t = tmp;
+            while (*t && p < end) *p++ = *t++;
+        }
+    }
+    if (p <= end) *p = 0;
     return p;
 }
 
@@ -2636,6 +2751,89 @@ static VOID RowGet(PEPROCESS proc, U64 globalVa, ULONG row, ULONG fieldOff, ULON
         ExFreePoolWithTag(txt, 'rgtd');
         K("[mdump] rowget written\n");
     }
+}
+
+
+/* 从模块 PE 头读 SizeOfImage */
+static ULONG ModImageSize(PEPROCESS proc, U64 modBase)
+{
+    ULONG lfanew = 0, sizeOfImage = 0;
+    if (!NT_SUCCESS(MemRead(proc, modBase + 0x3C, &lfanew, 4))) return 0;
+    if (lfanew < 0x40 || lfanew > 0x1000) return 0;
+    if (!NT_SUCCESS(MemRead(proc, modBase + lfanew + 0x50, &sizeOfImage, 4))) return 0;
+    return sizeOfImage;
+}
+
+/* 在模块内搜索 HighlightSettings 表 */
+static VOID GlowSearch(PEPROCESS proc, U64 modBase)
+{
+    ULONG imgSize = ModImageSize(proc, modBase);
+    CHAR* txt;
+    CHAR* w;
+    PUCHAR buf;
+    const ULONG CHUNK = 0x100000;      /* 1MB 一块 */
+    const ULONG ROWS    = 8;           /* 连续 8 行取样 */
+    const ULONG STRIDE  = 0x34;
+    ULONG off, found = 0;
+
+    txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x4000, 'gstx');
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, CHUNK, 'gsbf');
+    if (!txt || !buf) { if (txt) ExFreePoolWithTag(txt, 'gstx'); if (buf) ExFreePoolWithTag(buf, 'gsbf'); return; }
+    RtlZeroMemory(txt, 0x4000); w = txt; w[0] = 0;
+
+    w = AppendFmt(w, txt + 0x4000, "glowsearch mod=0x%llX size=0x%X\n", modBase, imgSize);
+    if (!imgSize) { w = AppendFmt(w, txt + 0x4000, "  SizeOfImage 读取失败\n"); goto done; }
+
+    for (off = 0; off + CHUNK <= imgSize && off < 0x8000000; off += CHUNK) {
+        SIZE_T got = 0;
+        ULONG i;
+        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + off), PsGetCurrentProcess(),
+                                            buf, CHUNK, KernelMode, &got)) || got < CHUNK)
+            continue;
+        /* 以 4 字节对齐滑动，检查 ROWS 行 */
+        for (i = 0; i + ROWS * STRIDE + 0x34 <= CHUNK; i += 4) {
+            ULONG r, ok = 0, drawOk = 0;
+            for (r = 0; r < ROWS; r++) {
+                ULONG b, d;
+                RtlCopyMemory(&b, buf + i + r * STRIDE, 4);
+                RtlCopyMemory(&d, buf + i + r * STRIDE + 0x30, 4);
+                if (b & 0x80000000u) ok++;
+                if (d <= 8) drawOk++;
+            }
+            /* 至少 4 行有 postProcess 位，且 8 行 DrawFunc 都是小整数 */
+            if (ok >= 4 && drawOk >= ROWS) {
+                w = AppendFmt(w, txt + 0x4000,
+                              "  candidate rva=0x%X (postProcessRows=%lu/%lu)\n",
+                              off + i, ok, ROWS);
+                found++;
+                if (found >= 40) goto done;
+            }
+        }
+    }
+done:
+    w = AppendFmt(w, txt + 0x4000, "candidates=%lu\n", found);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_glowsearch.txt", txt, (ULONG)(w - txt) + 1);
+    KF("[mdump] glowsearch done candidates=%lu\n", found);
+    ExFreePoolWithTag(txt, 'gstx');
+    ExFreePoolWithTag(buf, 'gsbf');
+}
+
+/* 输出模块基本信息 */
+static VOID ModInfo(PEPROCESS proc, U64 modBase)
+{
+    ULONG imgSize = ModImageSize(proc, modBase);
+    CHAR* txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x1000, 'mitx');
+    CHAR* w;
+    if (!txt) return;
+    RtlZeroMemory(txt, 0x1000); w = txt;
+    w = AppendFmt(w, txt + 0x1000, "modinfo\n");
+    w = AppendFmt(w, txt + 0x1000, "  base         = 0x%llX\n", modBase);
+    w = AppendFmt(w, txt + 0x1000, "  SizeOfImage  = 0x%X (%lu MB)\n", imgSize, imgSize / 0x100000);
+    w = AppendFmt(w, txt + 0x1000, "  EntityList   = 0x%llX  (rva 0x6B515D8)\n", modBase + 0x6B515D8ULL);
+    w = AppendFmt(w, txt + 0x1000, "  highlightTbl = 0x%llX  (rva 0x72BE6C0)\n", modBase + 0x72BE6C0ULL);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_modinfo.txt", txt, (ULONG)(w - txt) + 1);
+    K("[mdump] modinfo written\n");
+    ExFreePoolWithTag(txt, 'mitx');
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)

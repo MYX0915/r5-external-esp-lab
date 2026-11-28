@@ -8616,3 +8616,139 @@ kmaplog 不存在，需要映射
 映射驱动中...
   映射成功（单实例）
 ```
+
+
+---
+
+## 137. 首次实战采集：发现浮点格式化 bug + 偏移部分失效（2026-11-28 21:53）
+
+### 137.1 环境
+
+```
+游戏  build R5pc_r5-310_J40_CL11775409_FSv31_0_2026_11_18_15_07
+      exe 65.8 MB，SizeOfImage 0x0DFF3000（224 MB），11/27 12:51 安装
+偏移表 refs/apex-offsets-latest.txt  11/24 14:46 生成
+      ⇒ 偏移表晚于游戏构建，理论上应当匹配
+驱动  mdump.sys 66560 字节（本轮）
+场景  Apex 训练场（Firing Range），pid 12068
+```
+
+### 137.2 严重 bug：内核 printf 不支持浮点
+
+```
+表现：日志里 cam=(f,f,f)  pos=f f f
+根因：KF() 与 AppendFmt() 都用 RtlStringCchVPrintfA
+      这是内核 printf，不支持 %f，遇到 %f 输出字面 'f'
+```
+
+**影响范围（全部浮点字段的测量数据都不可信）**
+
+```
+glowdump  color=(%.3f,...)        垃圾
+glowdump  param1=(%.4f,...)       垃圾
+hptest    所有 float 字段          垃圾
+lootscan  pos=(...)               垃圾
+bonescan  h= 身高                  垃圾
+日志      cam= / ang=              垃圾
+```
+
+**修复**：手写 `F2S()` 做 float→十进制字符串（含四舍五入、nan/inf、最多 6 位小数），
+重写 `AppendFmtV()` 逐字符解析格式串，`%f` 走 F2S，其余转换交给单参数
+`RtlStringCchPrintfA`；`KF()` 改为复用 `AppendFmtV`。
+
+⇒ **这是所有浮点字段验证的前置条件，必须先修。**
+
+### 137.3 偏移现状：部分可用，部分失效
+
+逐项探测结果（module = 0x7FF607D00000）
+
+| 全局 | RVA | 首 8 字节 | 判定 |
+|---|---|---|---|
+| InputSystem | 0x370F200 | `40 C7 D4 0A F6 7F 00 00` | ✓ 有效模块指针 |
+| NetworkVarTablePtr | 0x983A050 | `D0 34 6C 05 ...` | ✓ 非零 |
+| ClientState | 0x3658340 | `20 77 B7 00 ...` | ✓ 非零 |
+| LocalPlayer | 0x3EAC668 | `02 20 00 00 01 00 00 00` | ✓ 非零（值 0x00002002） |
+| CHLClient | 0x409CF48 | 全零 | ✗ |
+| GlobalVars | 0x3658090 | 全零 | ✗ |
+| ModelNames | 0x3681660 | 全零 | ✗ |
+| NameList | 0x95BC1A0 | 全零 | ✗ |
+| ViewMatrix | 0x11A390 | 全零 | ✗ |
+| ViewRender | 0x5267CC0 | 全零 | ✗ |
+| cinput | 0x7083088 | 全零 | ✗ |
+| **EntityList** | **0x6B515D8** | 首段全零，**但 idx=100 处有数据** | ⚠ 部分可用 |
+| **highlightSetting** | **0x72BE6C0** | **±4KB 全零** | ✗ |
+| localplayerHandle | 0x3D3A8D0 | 全零 | ✗ |
+| 驱动原值 | 0x3D3DCD0 | 全零 | ✗ |
+
+**关键观察**
+
+```
+1. 内存读取本身正常
+   模块 PE 头读出 e_lfanew=0x1B8，SizeOfImage=0x0DFF3000
+   0x9000000 处读到字符串 "pip_3_fo"
+   ⇒ 不是读取链路问题
+
+2. EntityList 的 RVA 大概率是对的
+   idx=100 处读到 FF FF FF FF 00 00 80 3F（非零）
+   前段为零属正常（槽位未使用）
+
+3. 但 ent <vtable> 找到 0 个实体
+   假人 vtable 0x30E9330 处内容为 0x7FF609D1A480（是个指针）
+   但没有实体的首 qword 等于 module+0x30E9330
+   ⇒ 这个 vtable RVA 已失效
+
+4. highlightSetting 的 RVA 大概率失效
+   训练场默认就开着敌人描边，表必然是填充状态
+   却读到 ±4KB 全零 ⇒ RVA 不对
+```
+
+### 137.4 新增两个定位工具
+
+**`modinfo`**
+
+```
+输出模块基址、SizeOfImage、以及 EntityList / highlightSetting 的实际地址
+```
+
+**`glowsearch`**
+
+```
+在模块内按结构特征搜索 HighlightSettings 表：
+  表由 stride 0x34 的行组成
+  每行 +0x00 functionBits 的 bit31 常见置位
+  每行 +0x30 DrawFunc 是小整数 0..8
+  连续 8 行中至少 4 行有 bit31，且 8 行 DrawFunc 都 ≤ 8
+⇒ 输出候选 RVA，用于在 RVA 失效时重新定位
+```
+
+### 137.5 下一步（需再重启一次）
+
+```
+① 重启，加载 mdump.sys 70656 字节
+② 启动.cmd → 进训练场
+③ modinfo           确认模块大小与两个关键地址
+④ glowsearch        找真实的 highlightSetting 表
+⑤ quickcheck.ps1    此时浮点输出已正常，param1 才可读
+```
+
+**若 glowsearch 找到候选 → 用 `glowsel` / 直接算地址验证**
+**若找不到 → 说明结构假设也要修正**
+
+### 137.6 本轮驱动状态
+
+```
+mdump.sys  70656 字节  2026-11-28 21:52:47（需重启）
+修复       浮点格式化（F2S + AppendFmtV）
+新增       glowsearch / modinfo
+```
+
+### 137.7 教训
+
+```
+浮点输出看起来"有内容"不代表正确——
+cam=(f,f,f) 这种明显异常容易被当成"数据没读到"，
+实际是格式化函数不支持 %f。
+
+在采信任何浮点字段（color / param1 / 距离 / 身高）之前，
+必须先验证格式化链路本身。
+```
