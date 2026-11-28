@@ -661,6 +661,9 @@ static VOID GlowColorRow(PEPROCESS proc, U64 globalVa, ULONG row, float r, float
 static BOOLEAN PrefixIs(const UCHAR* p, const UCHAR* end, const char* tag);
 static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
+static VOID ByteBackup(PEPROCESS proc, U64 addr, ULONG len);
+static VOID ByteRestore(PEPROCESS proc);
+static VOID ByteBackupInfo(VOID);
 static VOID Scan32(PEPROCESS proc, ULONG value);
 static VOID FindTeam(PEPROCESS proc, U64 arrVa, int wantTeam);
 static VOID FindLocal(PEPROCESS proc, U64 arrVa);
@@ -1236,6 +1239,26 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             } else KF("[mdump] vt3=0x%llX vt4=0x%llX\\n", g_vtExtra3, g_vtExtra4);
                         }
 
+
+                        else if (PrefixIs(p, le, "bakinfo")) {
+                            ByteBackupInfo();
+                        }
+                        else if (PrefixIs(p, le, "bak")) {
+                            const UCHAR* qb = p + 3;
+                            U64 a = 0; ULONG ln = 0;
+                            while (qb < le && *qb == ' ') qb++;
+                            if (qb + 1 < le && qb[0] == '0' && (qb[1] == 'x' || qb[1] == 'X')) qb += 2;
+                            while (qb < le) { UCHAR c = *qb; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; a = a * 16 + d; qb++; }
+                            ParseUOpt(&qb, le, &ln);
+                            if (a && ln) ByteBackup(proc, a, ln);
+                            else K("[mdump] bak: usage bak 0x<addr> <len>\n");
+                        }
+                        else if (PrefixIs(p, le, "restore")) {
+                            ByteRestore(proc);
+                        }
                         else if (PrefixIs(p, le, "scan32")) {
                             const UCHAR* qs = p + 6;
                             U64 v = 0; BOOLEAN got = FALSE;
@@ -3095,7 +3118,7 @@ static VOID Scan32(PEPROCESS proc, ULONG value)
                             for (k = 0; k < 9; k++) {
                                 LONG r = (LONG)k - 4;
                                 ULONG d = 0xFFFFFFFF;
-                                if (MemRead(proc, tbl + (U64)(50 + r) * 0x34ULL + 0x30, &d, 4) && d <= 8) okDraw++;
+                                if (NT_SUCCESS(MemRead(proc, tbl + (U64)(50 + r) * 0x34ULL + 0x30, &d, 4)) && d <= 8) okDraw++;
                                 rows++;
                             }
                             w = AppendFmt(w, out + 0x8000,
@@ -3115,6 +3138,50 @@ static VOID Scan32(PEPROCESS proc, ULONG value)
     KF("[mdump] scan32 done hits=%lu\n", hits);
     ExFreePoolWithTag(buf, 's32B');
     ExFreePoolWithTag(out, 's32O');
+}
+
+
+/* 字节级备份/回滚：写全局表前先备份，出问题立刻还原 */
+#define BAK_MAX 0x200
+static UCHAR g_bak[BAK_MAX];
+static ULONG g_bakLen = 0;
+static U64   g_bakAddr = 0;
+
+static VOID ByteBackup(PEPROCESS proc, U64 addr, ULONG len)
+{
+    if (!addr || !len || len > BAK_MAX) { K("[mdump] bak: bad args (len <= 0x200)\n"); return; }
+    RtlZeroMemory(g_bak, sizeof(g_bak));
+    if (!NT_SUCCESS(MemRead(proc, addr, g_bak, len))) {
+        K("[mdump] bak: read fail\n"); g_bakLen = 0; g_bakAddr = 0; return;
+    }
+    g_bakLen = len; g_bakAddr = addr;
+    KF("[mdump] bak ok addr=0x%llX len=%lu\n", addr, len);
+}
+
+static VOID ByteRestore(PEPROCESS proc)
+{
+    NTSTATUS st;
+    if (!g_bakLen || !g_bakAddr) { K("[mdump] restore: no backup\n"); return; }
+    st = MemWrite(proc, g_bakAddr, g_bak, g_bakLen);
+    KF("[mdump] restore addr=0x%llX len=%lu status=0x%08X\n", g_bakAddr, g_bakLen, (unsigned)st);
+}
+
+static VOID ByteBackupInfo(VOID)
+{
+    ULONG i; CHAR* txt; CHAR* w;
+    txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x1000, 'bkin');
+    if (!txt) return;
+    RtlZeroMemory(txt, 0x1000); w = txt;
+    w = AppendFmt(w, txt + 0x1000, "backup addr=0x%llX len=%lu\n", g_bakAddr, g_bakLen);
+    if (g_bakLen) {
+        w = AppendFmt(w, txt + 0x1000, "bytes:");
+        for (i = 0; i < g_bakLen && i < 0x40; i++)
+            w = AppendFmt(w, txt + 0x1000, " %02X", g_bak[i]);
+        w = AppendFmt(w, txt + 0x1000, "\n");
+    }
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_backup.txt", txt, (ULONG)(w - txt) + 1);
+    K("[mdump] bakinfo written\n");
+    ExFreePoolWithTag(txt, 'bkin');
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)

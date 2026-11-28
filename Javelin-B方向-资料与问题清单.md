@@ -9860,3 +9860,80 @@ overlay  仍在运行
 psoCache 未更新（11/28 23:10）
 待修     scan32 的 drawOk 校验 bug（NTSTATUS 当布尔用）
 ```
+
+---
+
+## 148. 两处修复落地：scan32 校验 + 表行备份回滚（2026-11-29 00:12）
+
+### 148.1 scan32 的 drawOk 校验 bug
+
+```c
+/* 错误：MemRead 返回 NTSTATUS，0 才代表成功 */
+if (MemRead(proc, addr, &d, 4) && d <= 8) okDraw++;
+/*   ↑ 成功时返回 0 → 条件恒假 → 校验从未生效 */
+
+/* 修复 */
+if (NT_SUCCESS(MemRead(proc, addr, &d, 4)) && d <= 8) okDraw++;
+```
+
+⇒ 之前 `drawOk=0/9` 是 bug 导致的，不是真的校验失败。
+表定位本身是正确的（相邻行结构已用逐字节探测验证过）。
+
+### 148.2 新增字节级备份 / 回滚
+
+```
+bak 0x<addr> <len>     读取并缓存该区间的原始字节（上限 0x200）
+restore                把缓存内容写回原地址
+bakinfo                查看当前备份状态与前 64 字节
+```
+
+**用途**：写全局表之前先备份，一旦触发引擎断言或效果不对，
+可以直接 `restore` 还原，不用重启游戏、不丢 psoCache。
+
+### 148.3 执行计划（方案 A → 方案 B）
+
+**方案 A：只改 row 50 颜色（优先，风险低）**
+
+```
+目标：验证「写入全局表 → 渲染输出变化」这条最基本的因果链
+
+步骤：
+  1. bak <row50 地址> 0x34        ← 先备份
+  2. 只改 +0x04 / +0x08 / +0x0C 三个 float（颜色）
+     保持 functionBits / param1 / flags / visibility 全部原生
+  3. 观察画面：队友描边颜色是否跟着变
+  4. restore 还原
+
+判定：
+  队友描边变色  ⇒ 表写入生效，渲染器确实读这张表
+  颜色无变化    ⇒ 整个「全局表」推断需要重新评估
+```
+
+**为什么不改 visibility**：第 147 节已证明
+`functionBits=0xC040670F + visibility=2` 会触发引擎断言（0x80000003 崩溃）。
+引擎对 functionBits 与 visibility 的组合有硬编码合法性校验。
+
+**方案 B：找原生 visibility 已是 2 的行（全程只读，零风险）**
+
+```
+遍历全局表，筛选 visibility == 2 且 functionBits 原生兼容的行
+把实体 contexts[0] 指向它，不修改表任何内容
+```
+
+### 148.4 风险控制原则（本轮新增）
+
+```
+1. 写表前必须 bak，写完必须能 restore
+2. 不改枚举值（visibility / functionBits），只改颜色这类连续量
+3. 每次只改一个字段，改完立即验证
+4. 崩溃一次就丢一次 psoCache，代价是几分钟重编译
+```
+
+### 148.5 当前驱动
+
+```
+mdump.sys  79360 字节  2026-11-29 00:12:48（需重启）
+新增       bak / restore / bakinfo
+修复       scan32 的 drawOk 校验
+未修       GlowSearch 里 b 未初始化（旧函数，暂不影响）
+```
