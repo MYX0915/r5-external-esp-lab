@@ -62,9 +62,27 @@ if (Test-Path C:\ProgramData\sc_ents.txt) {
         ForEach-Object { ($_ -split ' ')[0] }
 }
 Li "假人数量: $($insts.Count)"
-if ($insts.Count -eq 0) { Li "✗ 不在训练场或假人未加载"; exit 1 }
+if ($insts.Count -eq 0) {
+    Li "✗ 未枚举到假人。可能原因（按概率）："
+    Li "   1. 不在训练场 / 假人未加载"
+    Li "   2. 假人类 RVA 0x30E9330 已随游戏更新漂移"
+    Li "   3. EntityList RVA 0x6B515D8 已漂移"
+    Li ""
+    Li "  先确认场景：进训练场后重跑"
+    Li "  若仍为 0 → 偏移需要重新导出"
+    exit 1
+}
 $target = $insts[0]
 Li "测试实体: $target"
+if (Test-Path C:\ProgramData\sc_feed.bin) {
+    $fb = [System.IO.File]::ReadAllBytes("C:\ProgramData\sc_feed.bin")
+    if ($fb.Length -ge 16) {
+        $ok = [BitConverter]::ToUInt32($fb, 4)
+        $inst = [BitConverter]::ToUInt64($fb, 8)
+        Li ("feed: ok={0} inst=0x{1:X}" -f $ok, $inst)
+        if ($ok -eq 0) { Li "  ⚠ feed ok=0 → 本地玩家句柄或实体数组 RVA 可能失效" }
+    }
+}
 
 # ---------------------------------------------------------------- 1
 Hdr "① glowdump 50 —— 完整 0x34 行"

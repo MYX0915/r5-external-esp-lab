@@ -20,14 +20,24 @@ if (-not $isAdmin) {
 }
 
 # 1) 驱动是否已映射
+#    注意：kmaplog.txt 是磁盘文件，重启后会残留。
+#    必须先判断它是否早于本次开机，否则会误判"已映射"而跳过映射。
 $mapped = $false
 $entries = 0
+$bootTime = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+$logTime = if (Test-Path $kmaplog) { (Get-Item $kmaplog).LastWriteTime } else { [datetime]::MinValue }
+if ($logTime -lt $bootTime) {
+    Write-Host "kmaplog 早于本次开机（$logTime < $bootTime），判定为残留，清除" -ForegroundColor Yellow
+    Remove-Item $kmaplog -Force -ErrorAction SilentlyContinue
+}
 if (Test-Path $kmaplog) {
     $entries = (Get-Content $kmaplog | Select-String '=== entry ===').Count
     if ($entries -gt 0) {
         $mapped = $true
         Write-Host "驱动已映射（实例 $entries）" -ForegroundColor Green
     }
+} else {
+    Write-Host "kmaplog 不存在，需要映射" -ForegroundColor Yellow
 }
 
 if (-not $mapped) {

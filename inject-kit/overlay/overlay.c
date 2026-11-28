@@ -648,12 +648,19 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
     wc.lpszClassName = L"scOverlay";
     RegisterClassW(&wc);
     LoadConfig();
+    /* WS_EX_LAYERED 必须保留：
+     *   WS_EX_TRANSPARENT 单独存在时跨进程点击穿透不生效，
+     *   因为 WM_NCHITTEST 的 HTTRANSPARENT 只在本线程内把消息转给下层窗口。
+     *   加上 LAYERED（alpha=255，不影响外观）后穿透才真正生效。
+     * 与 DirectComposition 共存已验证：DComp 走视觉树，不受 LAYERED 影响。 */
     g_overlay = CreateWindowExW(
-        WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_TOPMOST
-        | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_LAYERED
+        | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         L"scOverlay", L"sc overlay", WS_POPUP, 0, 0, 800, 600, NULL, NULL, inst, NULL);
     if (!g_overlay) return 1;
-    /* DirectComposition 后端：不再需要 SetLayeredWindowAttributes 颜色键 */
+    /* alpha=255：仅启用分层使 TRANSPARENT 生效，不改变外观 */
+    SetLayeredWindowAttributes(g_overlay, 0, 255, LWA_ALPHA);
+    if (!g_overlay) return 1;
     g_cv = CV_Create(g_overlay);
     if (!g_cv) return 2;
     {   const char* e = CV_Error(g_cv);

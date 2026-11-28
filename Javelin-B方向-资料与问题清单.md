@@ -8553,3 +8553,66 @@ mdump.sys  66560 字节  2026-11-27 18:02:56（需重启）
 新增命令   rowset / rowget
 游戏       Apex 目录仍在下载，未做任何内存采集
 ```
+
+---
+
+## 136. overlay 点击穿透失效修复（2026-11-28 21:47）
+
+### 现象
+
+启动 overlay 后全屏区域无法点击，PowerShell / 浏览器等窗口收不到鼠标事件。
+
+### 病因
+
+```
+WS_EX_TRANSPARENT 单独存在时，跨进程点击穿透不生效
+```
+
+MSDN 对 `WM_NCHITTEST` 返回 `HTTRANSPARENT` 的说明：
+
+> the message will be sent to underlying windows **in the same thread**
+> until one of them returns a code that is not HTTRANSPARENT
+
+overlay 是独立进程，同线程里没有其它窗口 ⇒ 点击消息无处可转，等于被吞掉。
+
+从颜色键方案切到 DirectComposition 时去掉了 `WS_EX_LAYERED`，
+而无 LAYERED 的 `WS_EX_TRANSPARENT` 不产生跨进程穿透效果。
+
+### 修复
+
+```c
+g_overlay = CreateWindowExW(
+    WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_LAYERED
+    | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, ...);
+SetLayeredWindowAttributes(g_overlay, 0, 255, LWA_ALPHA);
+```
+
+`alpha=255` 不改变外观，仅让分层属性生效。
+
+### 验证
+
+```
+运行时代码实测：加 LAYERED 前点不动，加后立即恢复
+DirectComposition 画面不受影响（DComp 走视觉树，不经过窗口表面）
+重新编译后启动即带 LAYERED：扩展样式 0x082800A8
+```
+
+### 顺带修复：start-all.ps1 残留日志误判
+
+```
+问题：kmaplog.txt 是磁盘文件，重启后仍存在
+      脚本只检查「有没有 === entry ===」，
+      于是看到上次开机的残留日志就判「驱动已映射」，跳过映射
+结果：内存里没有驱动，overlay 照常启动，整轮实验全是空数据
+
+修复：先比较日志时间与开机时间，早于开机即判定残留并清除
+```
+
+实测一次：
+
+```
+kmaplog 早于本次开机，判定为残留，清除
+kmaplog 不存在，需要映射
+映射驱动中...
+  映射成功（单实例）
+```
