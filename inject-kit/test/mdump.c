@@ -415,11 +415,13 @@ static ULONG g_sysPass = 0;          /* 已执行轮次 */
 static ULONG g_sysSpoof = 1;
 static float g_sysMaxDist = 15000.0f;  /* 只伪装这个距离内的敌人（游戏单位，15000≈150米）*/
 static float g_sysSelfPos[3] = {0,0,0};
-static ULONG g_userOff = 0;      /* 用户手动关闭（glow off）时置 1，自动初始化会跳过 */
+static ULONG g_userOff = 0;
+static ULONG g_feedOn  = 0;   /* 默认关闭 feed 文件写入（overlay 已弃用）*/      /* 用户手动关闭（glow off）时置 1，自动初始化会跳过 */
 static ULONG g_autoTries = 0;         /* 1=伪装 m_iTeamNum（可靠，但敌人会进小队面板）
                                       * 0=改 m_highlightTeamIndex 试试能不能避开 UI */
 /* 每实体的行号缓存，用于判断是否需要翻 parity */
 #define SYS_MAX 96
+#define SYS_MAX_PER_PASS 24   /* 单轮最多写多少个实体，避免跳伞期瞬时压力 */
 typedef struct _SYSROW { U64 Inst; UCHAR Row; UCHAR Used; UCHAR Team; } SYSROW;
 static SYSROW g_sysRow[SYS_MAX];
 static ULONG g_localSer = 0;
@@ -1319,6 +1321,14 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 else break; fv = fv * 16 + d; qf++; }
                             if (fv) FindPtrs(proc, modBaseForNpc, fv);
                             else K("[mdump] findptrs: usage findptrs 0x<value64>\n");
+                        }
+                        else if (PrefixIs(p, le, "feed")) {
+                            const UCHAR* qf2 = p + 4;
+                            ULONG fv2 = 9;
+                            if (ParseUOpt(&qf2, le, &fv2) && fv2 <= 1) {
+                                g_feedOn = fv2;
+                                KF("[mdump] feed=%lu (%s)\n", fv2, fv2 ? "写入 sc_feed.bin" : "已关闭");
+                            } else K("[mdump] feed: usage feed 0|1\n");
                         }
                         else if (PrefixIs(p, le, "glowoff")) {
                             g_userOff = 1; g_sysOn = 0;
@@ -3607,7 +3617,7 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
 {
     PUCHAR buf;
     U64 arrVa, localInst = 0, playerVt = 0;
-    ULONG off, written = 0, skipped = 0, mates = 0, far = 0;
+    ULONG off, written = 0, skipped = 0, mates = 0, far = 0, capped = 0;
 
     if (!g_sysOn) return;
     if (!g_tabBase) { K("[glowsys] 表基址未设置\n"); return; }
@@ -3746,6 +3756,9 @@ UCHAR blk[0x18];
                       }
                   }
 
+                  /* 单轮写入数量限制：超出就跳过，下一轮再处理 */
+                  if (written >= SYS_MAX_PER_PASS) { capped++; continue; }
+
                   /* 写前最后确认 vtable，实体已回收就放弃 */
                   {
                       U64 vtNow = 0;
@@ -3754,6 +3767,7 @@ UCHAR blk[0x18];
                       }
                   }
                   MemWrite(proc, inst + 0x2A0, blk, sizeof(blk));
+                  SleepMs(2);   /* 实体之间留间隔，降低瞬时压力 */
             }
             SysRowSetEx(inst, (UCHAR)row, (UCHAR)team);
             written++;
@@ -3762,8 +3776,8 @@ UCHAR blk[0x18];
     ExFreePoolWithTag(buf, 'sysB');
 
     if ((g_sysPass % 8) == 0)
-        KF("[glowsys] pass=%lu 已写=%lu 队友=%lu 距离外=%lu 跳过=%lu\n",
-           g_sysPass, written, mates, far, skipped);
+        KF("[glowsys] pass=%lu 已写=%lu 队友=%lu 距离外=%lu 限流=%lu 跳过=%lu\n",
+           g_sysPass, written, mates, far, capped, skipped);
     g_sysPass++;
     (void)SysRowGet;
 }
@@ -3910,9 +3924,13 @@ static VOID GlowAutoTick(PEPROCESS proc, U64 modBase)
 
     if (g_userOff) return;
 
-    /* 1) 本地玩家 */
+    /* 1) 本地玩家：找不到时逐级退避，避免在大厅里每 2 秒白扫 2MB */
     if (g_localIdx == 0xFFFFFFFFu) {
+        static ULONG s_backoff = 0;
+        if (s_backoff > 0) { s_backoff--; return; }
         FindLocal(proc, arrVa);
+        if (g_localIdx == 0xFFFFFFFFu) s_backoff = 5;   /* 失败后等 5 轮（约 10 秒）再试 */
+        else s_backoff = 0;
         return;
     }
 
@@ -4258,7 +4276,7 @@ static VOID EspLoop(PEPROCESS proc0, U64 modBase0)
         }
         f.Count = g_entCount;
         if (g_entCount) RtlCopyMemory(f.Ent, g_entList, sizeof(float) * 3 * FEED_MAX_ENT);
-        {   /* persistent handle; on any failure close and reopen next tick */
+        if (g_feedOn) {   /* 只在显式开启时写 feed 文件（overlay 用）*/
             IO_STATUS_BLOCK io; LARGE_INTEGER off; NTSTATUS st;
             if (!g_feedHandle) {
                 UNICODE_STRING up2; OBJECT_ATTRIBUTES oa2;
@@ -4296,7 +4314,7 @@ static VOID Waiter(PVOID ctx)
         dl.QuadPart = -100000LL;   /* 10ms */
         KeDelayExecutionThread(KernelMode, FALSE, &dl);
         waited += 10;
-        if (waited > 1800000) { K("[mdump] timeout\n"); PsTerminateSystemThread(STATUS_TIMEOUT); }
+        if (waited > 86400000) { K("[mdump] timeout\n"); PsTerminateSystemThread(STATUS_TIMEOUT); }
     }
     KF("[mdump] game pid=%lu\n", pid);
     st = PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)pid, &proc);
