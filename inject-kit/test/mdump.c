@@ -412,7 +412,7 @@ static U64   g_tabBase = 0;          /* 全局样式表基址 */
 static ULONG g_sysOn   = 0;          /* glowsys 开关 */
 static ULONG g_sysTeam = 0;          /* 我方队伍号（伪装目标） */
 static ULONG g_sysPass = 0;          /* 已执行轮次 */
-static ULONG g_sysSpoof = 0;         /* 1=伪装 m_iTeamNum（可靠，但敌人会进小队面板）
+static ULONG g_sysSpoof = 1;         /* 1=伪装 m_iTeamNum（可靠，但敌人会进小队面板）
                                       * 0=改 m_highlightTeamIndex 试试能不能避开 UI */
 /* 每实体的行号缓存，用于判断是否需要翻 parity */
 #define SYS_MAX 96
@@ -3495,7 +3495,7 @@ static VOID GlowSetupOld(PEPROCESS proc)
  *   row 63  (0,1,0)   vis=0         → 队友，绿
  *   row 43  (1,0.8,0.24) vis=0      → 倒地，金黄
  */
-#define ROW_ENEMY   82   /* (1,0,0) 纯红, visibility=2 ALWAYS 穿墙 */
+#define ROW_ENEMY   50   /* (1,0,0) 纯红, visibility=2 ALWAYS 穿墙 */  /* 0xC040670F vis=8 模型描边已实测可渲染 */
 #define ROW_DOWN    70   /* 原生红+visibility=2，由 glowsetup 改成金黄 → 穿墙 */
 #define ROW_SKIP    0    /* 队友：完全不碰，保持原生 */
 
