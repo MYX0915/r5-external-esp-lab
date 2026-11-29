@@ -414,7 +414,9 @@ static ULONG g_sysTeam = 0;          /* 我方队伍号（伪装目标） */
 static ULONG g_sysPass = 0;          /* 已执行轮次 */
 static ULONG g_sysSpoof = 1;
 static float g_sysMaxDist = 15000.0f;  /* 只伪装这个距离内的敌人（游戏单位，15000≈150米）*/
-static float g_sysSelfPos[3] = {0,0,0};         /* 1=伪装 m_iTeamNum（可靠，但敌人会进小队面板）
+static float g_sysSelfPos[3] = {0,0,0};
+static ULONG g_userOff = 0;      /* 用户手动关闭（glow off）时置 1，自动初始化会跳过 */
+static ULONG g_autoTries = 0;         /* 1=伪装 m_iTeamNum（可靠，但敌人会进小队面板）
                                       * 0=改 m_highlightTeamIndex 试试能不能避开 UI */
 /* 每实体的行号缓存，用于判断是否需要翻 parity */
 #define SYS_MAX 96
@@ -677,6 +679,7 @@ static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
 static BOOLEAN TabValid(PEPROCESS proc);
 static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team);
+static VOID GlowAutoTick(PEPROCESS proc, U64 modBase);
 static VOID DumpBlk(PEPROCESS proc, U64 addr, ULONG len);
 static VOID GlowColor(PEPROCESS proc, ULONG r, ULONG g, ULONG b);
 static VOID GlowSetup(PEPROCESS proc);
@@ -1293,11 +1296,22 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             else K("[mdump] tabbase: usage tabbase 0x<addr>\n");
                         }
 
+
+                        else if (PrefixIs(p, le, "glowoff")) {
+                            g_userOff = 1; g_sysOn = 0;
+                            K("[mdump] glow OFF（自动初始化已暂停）\n");
+                        }
+                        else if (PrefixIs(p, le, "glowon")) {
+                            g_userOff = 0;
+                            K("[mdump] glow ON（等待自动初始化）\n");
+                        }
                         else if (PrefixIs(p, le, "glowauto")) {
                             const UCHAR* qa = p + 8;
                             ULONG tm = 0;
-                            if (ParseUOpt(&qa, le, &tm) && tm >= 1 && tm <= 60)
+                            if (ParseUOpt(&qa, le, &tm) && tm >= 1 && tm <= 60) {
+                                g_userOff = 0;
                                 GlowAuto(proc, modBaseForNpc, tm);
+                            }
                             else K("[mdump] glowauto: usage glowauto <我方队伍号 1~60>\n");
                         }
                         else if (PrefixIs(p, le, "glowspoof")) {
@@ -3836,6 +3850,62 @@ static VOID DumpBlk(PEPROCESS proc, U64 addr, ULONG len)
     ExFreePoolWithTag(out, 'dmpO');
 }
 
+
+/* ===== 自动初始化 =====
+ * 驱动自己完成：找本地玩家 → 读我方队伍 → 定位表 → 开循环
+ * 用户不需要在落地后做任何操作
+ */
+static VOID GlowAutoTick(PEPROCESS proc, U64 modBase)
+{
+    U64 arrVa = modBase + RVA_ENTITY_ARRAY;
+
+    if (g_userOff) return;
+
+    /* 1) 本地玩家 */
+    if (g_localIdx == 0xFFFFFFFFu) {
+        FindLocal(proc, arrVa);
+        return;
+    }
+
+    /* 2) 校验本地实体是否还有效；顺便读我方队伍号 */
+    {
+        U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
+        U64 li = 0, vt = 0;
+        int t = 0;
+        if (!NT_SUCCESS(MemRead(proc, entry, &li, 8)) || !li) {
+            g_localIdx = 0xFFFFFFFFu; g_sysOn = 0; return;
+        }
+        if (!NT_SUCCESS(MemRead(proc, li, &vt, 8)) || !vt) {
+            g_localIdx = 0xFFFFFFFFu; g_sysOn = 0; return;
+        }
+        if (NT_SUCCESS(MemRead(proc, li + 0x340, &t, 4)) && t >= 1 && t <= 60) {
+            if (g_sysTeam != (ULONG)t) {
+                g_sysTeam = (ULONG)t;
+                SysRowClear();
+                KF("[auto] 我方队伍 = %d\n", t);
+            }
+        } else {
+            g_localIdx = 0xFFFFFFFFu; g_sysOn = 0; return;
+        }
+    }
+
+    /* 3) 表基址 */
+    if (!TabValid(proc)) {
+        if (g_sysOn) { g_sysOn = 0; K("[auto] 表失效，重新定位\n"); }
+        K("[auto] 扫描高亮表（约 2 分钟，仅一次）...\n");
+        Scan32(proc, 0xC040670F);
+        if (!TabValid(proc)) { K("[auto] 扫描失败，稍后重试\n"); return; }
+        KF("[auto] 表基址 = 0x%llX\n", g_tabBase);
+    }
+
+    /* 4) 开启 */
+    if (!g_sysOn) {
+        g_sysOn = 1; g_sysPass = 0; SysRowClear();
+        KF("[auto] 已自动开启 team=%lu maxDist=%lu米\n",
+           g_sysTeam, (ULONG)(g_sysMaxDist / 100.0f));
+    }
+}
+
 static VOID AutoGlowAll(PEPROCESS proc)
 {
     UCHAR row = (UCHAR)(g_autoRow & 0xFF);
@@ -3959,6 +4029,15 @@ static VOID EspLoop(PEPROCESS proc0, U64 modBase0)
                 f.Ok = 1;
             }
         }
+        /* 自动初始化：每 ~2 秒检查一次，用户可 glow off 关闭 */
+        if ((tick % 120) == 0) GlowAutoTick(proc, modBase);
+        if (!f.Ok) {
+            static ULONG s_bad = 0;
+            if (++s_bad > 60) {          /* 约 1 秒解析不到本地玩家 → 重置重找 */
+                g_localIdx = 0xFFFFFFFFu; s_bad = 0;
+            }
+        } else { static ULONG s_bad2 = 0; s_bad2 = 0; }
+
         if (f.Ok) {
             static float s_ent[FEED_MAX_ENT][3];
             U64 lvt = 0;
