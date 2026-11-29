@@ -11225,3 +11225,72 @@ glowcolor 0 255 255    敌人变青
 ⏳ 倒地颜色待验证
 ❌ 无法穿墙（row 50 的 vis=8，尚未确认穿墙行为）
 ```
+
+---
+
+## 162. 倒地判据确认：hp=0 / lifeState=2，m_bleedoutState 无效（2026-11-29 14:15）
+
+### 162.1 实测数据（真实倒地玩家）
+
+对局中出现倒地敌人时，扫描全部实体得到：
+
+```
+实体 0x12E1A9FD0
+  m_iHealth       (+0x330) = 0        ★
+  m_iTeamNum      (+0x340) = 2        （已被我们伪装）
+  m_bleedoutState (+0x27A8) = 0       ← 倒地时仍然是 0，此字段无效
+  m_lifeState     (+0x698)  = 2       ★ 倒地/死亡的可靠标志
+```
+
+同一时刻其他存活实体全部 `bleed = 0`，唯一一个 `bleed = 2` 的实体（`0xC3117100`）反而 `hp=100, lifeState=0`，是活着的。
+
+⇒ **`m_bleedoutState` 与倒地状态无关，不能用。**
+
+### 162.2 正确的倒地判据
+
+```
+hp == 0         （倒地必然掉血到 0）
+lifeState == 2  （更直接）
+```
+
+驱动已改为：
+
+```c
+static UCHAR SysPickRow(int team, ULONG sysTeam, ULONG bleed, int hp)
+{
+    if ((ULONG)team == sysTeam) return ROW_SKIP;   /* 队友不动 */
+    if (bleed != 0 || hp == 0)  return ROW_DOWN;    /* 倒地 */
+    return ROW_ENEMY;
+}
+```
+
+### 162.3 实体回收速度的又一次印证
+
+```
+14:12  扫描到倒地实体 0x12E1A9FD0（hp=0 lifeState=2）
+14:13  写入前回读 → 已是随机浮点数据，实体已回收
+
+14:15  重新扫描，找到另外两个倒地实体
+       0x12AA04C90 / 0x12AA106B0
+       立即写入 row 70 成功（contexts = 46 46 FF 08）
+       但对局随即结束，未观测到颜色
+```
+
+⇒ **倒地实体存活时间极短，扫描后必须立刻写入，不能有中间步骤。**
+
+### 162.4 本轮已确认的成果
+
+```
+✅ 敌人橙色描边（row 50）
+✅ 橙色描边穿墙（用户截图：岩石内部的敌人仍显示橙色轮廓）
+✅ 倒地判据修正为 hp==0 / lifeState==2
+⏳ 倒地绿色描边（row 70，vis=2 无 postProcess）待验证
+```
+
+### 162.5 待验证
+
+```
+[ ] row 70（vis=2，byte3=0x40）能否渲染模型描边
+    → 若不能，需给 row 70 加 postProcess 位（0x40207992 → 0xC0207992）
+[ ] 倒地描边是否穿墙
+```

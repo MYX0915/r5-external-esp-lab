@@ -3499,10 +3499,12 @@ static VOID GlowSetupOld(PEPROCESS proc)
 #define ROW_DOWN    70   /* 原生红+visibility=2，由 glowsetup 改成金黄 → 穿墙 */
 #define ROW_SKIP    0    /* 队友：完全不碰，保持原生 */
 
-static UCHAR SysPickRow(int team, ULONG sysTeam, ULONG bleed)
+static UCHAR SysPickRow(int team, ULONG sysTeam, ULONG bleed, int hp)
 {
     if ((ULONG)team == sysTeam) return ROW_SKIP;   /* 队友不动 */
-    if (bleed != 0)             return ROW_DOWN;
+    /* 本版本 m_bleedoutState 对倒地玩家恒为 0（实测），
+     * 改用 hp==0 作为倒地判据（倒地掉血到 0，但实体仍在列表里） */
+    if (bleed != 0 || hp == 0)  return ROW_DOWN;
     return ROW_ENEMY;
 }
 
@@ -3613,7 +3615,7 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
                 if ((ULONG)team == g_sysTeam) { mates++; continue; }
                 MemRead(proc, inst + 0x27A8, &bleed, 4);
                 if (bleed > 8) bleed = 0;      /* 异常值忽略 */
-                row = SysPickRow(team, g_sysTeam, bleed);
+                row = SysPickRow(team, g_sysTeam, bleed, hp);
                 if (!row) continue;
             }
 
