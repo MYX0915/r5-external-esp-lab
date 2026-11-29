@@ -1022,7 +1022,7 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                     UCHAR* le = p;
                     while (le < end && *le != '\r' && *le != '\n') le++;
                     if (le > p) {
-                        if ((p[0] == 'g' || p[0] == 'G') && (p[1] == 'l' || p[1] == 'L') && (p[2] == 'o' || p[2] == 'O') && (p[3] == 'w' || p[3] == 'W') && (p[4] == 'a' || p[4] == 'A')) {
+                        if ((p[0] == 'g' || p[0] == 'G') && (p[1] == 'l' || p[1] == 'L') && (p[2] == 'o' || p[2] == 'O') && (p[3] == 'w' || p[3] == 'W') && (p[4] == 'a' || p[4] == 'A') && !(p[5] == 'u' || p[5] == 'U')) {
                             const UCHAR* qg = p + 5;
                             ULONG on = 0, rw = 0; BOOLEAN s1 = FALSE, s2 = FALSE;
                             while (qg < le && *qg == ' ') qg++;
