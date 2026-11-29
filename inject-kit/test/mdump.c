@@ -412,7 +412,9 @@ static U64   g_tabBase = 0;          /* 全局样式表基址 */
 static ULONG g_sysOn   = 0;          /* glowsys 开关 */
 static ULONG g_sysTeam = 0;          /* 我方队伍号（伪装目标） */
 static ULONG g_sysPass = 0;          /* 已执行轮次 */
-static ULONG g_sysSpoof = 1;         /* 1=伪装 m_iTeamNum（可靠，但敌人会进小队面板）
+static ULONG g_sysSpoof = 1;
+static float g_sysMaxDist = 15000.0f;  /* 只伪装这个距离内的敌人（游戏单位，15000≈150米）*/
+static float g_sysSelfPos[3] = {0,0,0};         /* 1=伪装 m_iTeamNum（可靠，但敌人会进小队面板）
                                       * 0=改 m_highlightTeamIndex 试试能不能避开 UI */
 /* 每实体的行号缓存，用于判断是否需要翻 parity */
 #define SYS_MAX 96
@@ -675,6 +677,7 @@ static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
 static BOOLEAN TabValid(PEPROCESS proc);
 static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team);
+static VOID DumpBlk(PEPROCESS proc, U64 addr, ULONG len);
 static VOID GlowColor(PEPROCESS proc, ULONG r, ULONG g, ULONG b);
 static VOID GlowSetup(PEPROCESS proc);
 static VOID GlowSysTick(PEPROCESS proc, U64 modBase);
@@ -1263,6 +1266,20 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
 
 
 
+
+                        else if (PrefixIs(p, le, "dumpblk")) {
+                            const UCHAR* qd = p + 7;
+                            U64 da = 0; ULONG dl = 0;
+                            while (qd < le && *qd == ' ') qd++;
+                            if (qd + 1 < le && qd[0] == '0' && (qd[1] == 'x' || qd[1] == 'X')) qd += 2;
+                            while (qd < le) { UCHAR c = *qd; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; da = da * 16 + d; qd++; }
+                            ParseUOpt(&qd, le, &dl);
+                            if (da && dl) DumpBlk(proc, da, dl);
+                            else K("[mdump] dumpblk: usage dumpblk 0x<addr> <len>\n");
+                        }
                         else if (PrefixIs(p, le, "tabbase")) {
                             const UCHAR* qt = p + 7;
                             U64 tb = 0; BOOLEAN got = FALSE;
@@ -1306,11 +1323,14 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         else if (PrefixIs(p, le, "glowsys")) {
                             if (p[7] == ' ' && p[8] == 'o' && p[9] == 'n') {
                                 const UCHAR* qg = p + 10;
-                                ULONG tm = 0;
+                                ULONG tm = 0, md = 0;
                                 if (ParseUOpt(&qg, le, &tm) && tm > 0 && tm <= 60) {
+                                    if (ParseUOpt(&qg, le, &md) && md >= 10 && md <= 500)
+                                        g_sysMaxDist = (float)md * 100.0f;
                                     g_sysTeam = tm; g_sysOn = 1; g_sysPass = 0;
                                     SysRowClear();
-                                    KF("[mdump] glowsys ON team=%lu\n", tm);
+                                    KF("[mdump] glowsys ON team=%lu maxDist=%lu 米\n",
+                                       tm, (ULONG)(g_sysMaxDist / 100.0f));
                                 } else {
                                     K("[mdump] glowsys on: usage glowsys on <我方队伍号>\n");
                                 }
@@ -3550,13 +3570,21 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
 {
     PUCHAR buf;
     U64 arrVa, localInst = 0, playerVt = 0;
-    ULONG off, written = 0, skipped = 0, mates = 0;
+    ULONG off, written = 0, skipped = 0, mates = 0, far = 0;
 
     if (!g_sysOn) return;
     if (!g_tabBase) { K("[glowsys] 表基址未设置\n"); return; }
     if (g_localIdx == 0xFFFFFFFFu) { K("[glowsys] 本地玩家未确定，先 findlocal\n"); return; }
 
     arrVa = modBase + RVA_ENTITY_ARRAY;
+
+    /* 读本地玩家坐标，用于距离限制 */
+    {
+        U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
+        U64 li = 0;
+        MemRead(proc, entry, &li, 8);
+        if (li) MemRead(proc, li + 0x376C, g_sysSelfPos, sizeof(g_sysSelfPos));
+    }
 
     /* 本地玩家实体 → 玩家 vtable */
     {
@@ -3609,6 +3637,18 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
             MemRead(proc, inst + 0x18C, &sh, 4);
             if (sh < 0 || sh > 200) sh = 0;
 
+            /* ===== 距离过滤：超过阈值不碰，避免小队面板被塞满 ===== */
+            if (g_sysSelfPos[0] != 0.0f || g_sysSelfPos[1] != 0.0f) {
+                float ep[3] = {0,0,0};
+                if (NT_SUCCESS(MemRead(proc, inst + 0x376C, ep, sizeof(ep)))) {
+                    float dx = ep[0] - g_sysSelfPos[0];
+                    float dy = ep[1] - g_sysSelfPos[1];
+                    float dz = ep[2] - g_sysSelfPos[2];
+                    float d2 = dx*dx + dy*dy + dz*dz;
+                    if (d2 > g_sysMaxDist * g_sysMaxDist) { far++; continue; }
+                }
+            }
+
             /* ===== 选行；队友直接跳过，保持原生 ===== */
             {
                 ULONG bleed = 0;
@@ -3659,8 +3699,8 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
     ExFreePoolWithTag(buf, 'sysB');
 
     if ((g_sysPass % 8) == 0)
-        KF("[glowsys] pass=%lu team=%lu 已写=%lu 跳过=%lu 队友=%lu\n",
-           g_sysPass, g_sysTeam, written, skipped, mates);
+        KF("[glowsys] pass=%lu 已写=%lu 队友=%lu 距离外=%lu 跳过=%lu\n",
+           g_sysPass, written, mates, far, skipped);
     g_sysPass++;
     (void)SysRowGet;
 }
@@ -3753,6 +3793,47 @@ static VOID GlowColor(PEPROCESS proc, ULONG r, ULONG g, ULONG b)
     st = MemWrite(proc, g_tabBase + (U64)(70 * 0x34), row, 0x34);
     KF("[glowcolor] row70 = (%.2f,%.2f,%.2f)  status=0x%08X\\n",
        c[0], c[1], c[2], (unsigned)st);
+}
+
+
+/* dumpblk 0x<addr> <len>：把一段内存以 dword 列表写到 sc_dump.txt
+ * 用于离线分析实体内存（例如查找第二份队伍副本） */
+static VOID DumpBlk(PEPROCESS proc, U64 addr, ULONG len)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    ULONG  i;
+
+    if (len == 0 || len > 0x4000) { K("[dumpblk] len 需 1~16384\n"); return; }
+    len &= ~3u;
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, len, 'dmpB');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'dmpO');
+    if (!buf || !out) {
+        if (buf) ExFreePoolWithTag(buf, 'dmpB');
+        if (out) ExFreePoolWithTag(out, 'dmpO');
+        return;
+    }
+    if (!NT_SUCCESS(MemRead(proc, addr, buf, len))) {
+        K("[dumpblk] 读取失败\n");
+        ExFreePoolWithTag(buf, 'dmpB');
+        ExFreePoolWithTag(out, 'dmpO');
+        return;
+    }
+
+    w = out;
+    w = AppendFmt(w, out + 0xF000, "base=0x%llX len=0x%X\n", addr, len);
+    for (i = 0; i + 4 <= len; i += 4) {
+        ULONG v;
+        RtlCopyMemory(&v, buf + i, 4);
+        w = AppendFmt(w, out + 0xF000, "0x%04X 0x%08X %ld\n", i, v, (long)(INT32)v);
+    }
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_dump.txt", out, (ULONG)(w - out) + 1);
+    KF("[dumpblk] done addr=0x%llX len=0x%X\n", addr, len);
+
+    ExFreePoolWithTag(buf, 'dmpB');
+    ExFreePoolWithTag(out, 'dmpO');
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
