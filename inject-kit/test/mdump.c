@@ -413,7 +413,7 @@ static ULONG g_sysOn   = 0;          /* glowsys 开关 */
 static ULONG g_sysTeam = 0;          /* 我方队伍号（伪装目标） */
 static ULONG g_sysPass = 0;          /* 已执行轮次 */
 static ULONG g_sysSpoof = 1;
-static float g_sysMaxDist = 15000.0f;  /* 只伪装这个距离内的敌人（游戏单位，15000≈150米）*/
+static float g_sysMaxDist = 30000.0f;  /* 只伪装这个距离内的敌人（游戏单位，15000≈150米）*/
 static float g_sysSelfPos[3] = {0,0,0};
 static ULONG g_userOff = 0;
 static ULONG g_feedOn  = 0;   /* 默认关闭 feed 文件写入（overlay 已弃用）*/      /* 用户手动关闭（glow off）时置 1，自动初始化会跳过 */
@@ -3119,6 +3119,7 @@ static VOID FindLocal(PEPROCESS proc, U64 arrVa)
     PUCHAR buf;
     const ULONG CHUNK = 0x10000;
     ULONG off, found = 0;
+    ULONG s_slots = 0, s_nonnull = 0;   /* 统计：槽位数 / 非空指针数 */
 
     txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x4000, 'fltx');
     buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, CHUNK, 'flbf');
@@ -3144,6 +3145,8 @@ static VOID FindLocal(PEPROCESS proc, U64 arrVa)
             U64 inst = *(U64*)(buf + k);
             float cam[3], org[3];
             ULONG idx = (off + k) / 0x20;
+            s_slots++;
+            if (inst && inst >= 0x10000 && !(inst >> 47)) s_nonnull++;
             ULONG ser = 0;
             int   hp = 0, team = 0;
             float dz;
@@ -3186,11 +3189,11 @@ done:
         g_localSer = lastSer;
         KF("[mdump] findlocal 无活体候选，退回几何候选 idx=%lu\n", lastIdx);
     }
-    w = AppendFmt(w, txt + 0x4000, "candidates=%lu chosen=%lu good=%lu\n",
-                  found, g_localIdx, (ULONG)(haveGood ? 1 : 0));
+    w = AppendFmt(w, txt + 0x4000, "slots=%lu nonnull=%lu candidates=%lu chosen=%lu good=%lu\n",
+                  s_slots, s_nonnull, found, g_localIdx, (ULONG)(haveGood ? 1 : 0));
     WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findlocal.txt", txt, (ULONG)(w - txt) + 1);
-    KF("[mdump] findlocal done candidates=%lu good=%lu idx=%lu\n",
-       found, (ULONG)(haveGood ? 1 : 0), g_localIdx);
+    KF("[mdump] findlocal slots=%lu nonnull=%lu candidates=%lu good=%lu\n",
+       s_slots, s_nonnull, found, (ULONG)(haveGood ? 1 : 0));
     }
     ExFreePoolWithTag(txt, 'fltx');
     ExFreePoolWithTag(buf, 'flbf');
@@ -3617,7 +3620,7 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
 {
     PUCHAR buf;
     U64 arrVa, localInst = 0, playerVt = 0;
-    ULONG off, written = 0, skipped = 0, mates = 0, far = 0, capped = 0;
+    ULONG off, written = 0, skipped = 0, mates = 0, far = 0, capped = 0, stable_skip = 0;
 
     if (!g_sysOn) return;
     if (!g_tabBase) { K("[glowsys] 表基址未设置\n"); return; }
@@ -3749,11 +3752,32 @@ UCHAR blk[0x18];
                   RtlCopyMemory(blk + 0x0C, &fd, 4);
                   RtlCopyMemory(blk + 0x14, &parity, 4);
 
+                  /* 1) 读当前状态，判断是否需要写 */
                   MemRead(proc, inst + 0x2A0, cur, 4);
-                  if (cur[1] == (UCHAR)row) {
-                      if (NT_SUCCESS(MemRead(proc, inst + 0x2B4, &parity, 4))) {
-                          RtlCopyMemory(blk + 0x14, &parity, 4);
+                  {
+                      ULONG curFoc = 0, pcur = 0;
+                      float curFade = 0.0f;
+                      BOOLEAN needWrite = FALSE;
+
+                      MemRead(proc, inst + 0x2A8, &curFoc, 4);
+                      MemRead(proc, inst + 0x2AC, &curFade, 4);
+                      MemRead(proc, inst + 0x2B4, &pcur, 4);
+
+                      /* contexts 不对 / focused 不对 / fade 不对 → 需要写 */
+                      if (cur[0] != (UCHAR)row || cur[1] != (UCHAR)row) needWrite = TRUE;
+                      if (curFoc != 3) needWrite = TRUE;
+                      if (curFade < 0.99f || curFade > 1.01f) needWrite = TRUE;
+
+                      if (!needWrite) {
+                          /* 状态已正确，本实体本轮跳过，不做任何写入 */
+                          stable_skip++;
+                          SysRowSetEx(inst, (UCHAR)row, (UCHAR)team);
+                          continue;
                       }
+
+                      /* 行号变了才翻转 parity */
+                      if (cur[1] != (UCHAR)row) pcur ^= 1;
+                      RtlCopyMemory(blk + 0x14, &pcur, 4);
                   }
 
                   /* 单轮写入数量限制：超出就跳过，下一轮再处理 */
@@ -3776,8 +3800,8 @@ UCHAR blk[0x18];
     ExFreePoolWithTag(buf, 'sysB');
 
     if ((g_sysPass % 8) == 0)
-        KF("[glowsys] pass=%lu 已写=%lu 队友=%lu 距离外=%lu 限流=%lu 跳过=%lu\n",
-           g_sysPass, written, mates, far, capped, skipped);
+        KF("[glowsys] pass=%lu 已写=%lu 已就绪=%lu 队友=%lu 距离外=%lu 限流=%lu\n",
+           g_sysPass, written, stable_skip, mates, far, capped);
     g_sysPass++;
     (void)SysRowGet;
 }
@@ -3929,7 +3953,7 @@ static VOID GlowAutoTick(PEPROCESS proc, U64 modBase)
         static ULONG s_backoff = 0;
         if (s_backoff > 0) { s_backoff--; return; }
         FindLocal(proc, arrVa);
-        if (g_localIdx == 0xFFFFFFFFu) s_backoff = 5;   /* 失败后等 5 轮（约 10 秒）再试 */
+        if (g_localIdx == 0xFFFFFFFFu) s_backoff = 15;   /* 失败后等 5 轮（约 10 秒）再试 */
         else s_backoff = 0;
         return;
     }
@@ -3958,11 +3982,17 @@ static VOID GlowAutoTick(PEPROCESS proc, U64 modBase)
 
     /* 3) 表基址 */
     if (!TabValid(proc)) {
+        ULONG t0, t1;
         if (g_sysOn) { g_sysOn = 0; K("[auto] 表失效，重新定位\n"); }
-        K("[auto] 扫描高亮表（约 2 分钟，仅一次）...\n");
+        K("[auto] 扫描高亮表（仅一次）...\n");
+        t0 = (ULONG)(KeQueryInterruptTime() / 10000ULL);
         Scan32(proc, 0xC040670F);
-        if (!TabValid(proc)) { K("[auto] 扫描失败，稍后重试\n"); return; }
-        KF("[auto] 表基址 = 0x%llX\n", g_tabBase);
+        t1 = (ULONG)(KeQueryInterruptTime() / 10000ULL);
+        if (!TabValid(proc)) {
+            KF("[auto] 扫描失败（耗时 %lu ms），稍后重试\n", t1 - t0);
+            return;
+        }
+        KF("[auto] 表基址 = 0x%llX  扫描耗时 %lu ms\n", g_tabBase, t1 - t0);
     }
 
     /* 4) 开启 */
@@ -3970,6 +4000,11 @@ static VOID GlowAutoTick(PEPROCESS proc, U64 modBase)
         g_sysOn = 1; g_sysPass = 0; SysRowClear();
         KF("[auto] 已自动开启 team=%lu maxDist=%lu米\n",
            g_sysTeam, (ULONG)(g_sysMaxDist / 100.0f));
+        /* 启动总耗时（从驱动映射到现在） */
+        {
+            ULONG up = (ULONG)(KeQueryInterruptTime() / 10000000ULL);
+            KF("[auto] 系统已运行 %lu 秒时完成初始化\n", up);
+        }
     }
 }
 
@@ -3982,57 +4017,94 @@ static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value)
     PUCHAR buf;
     CHAR*  out;
     CHAR*  w;
-    ULONG  imgSize, off, hits = 0, chunksOk = 0, chunksPartial = 0;
-
-    imgSize = ModImageSize(proc, modBase);
-    if (!imgSize || imgSize > 0x10000000) { K("[findptrs] size error\n"); return; }
+    ULONG  hits = 0, scanned = 0, secs = 0;
+    UCHAR  hdr[0x1000];
+    ULONG  e_lfanew = 0, nsec = 0, i;
+    U64    secTab = 0;
 
     buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'fpBF');
     out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'fpOU');
     if (!buf || !out) { if(buf)ExFreePoolWithTag(buf,'fpBF'); if(out)ExFreePoolWithTag(out,'fpOU'); return; }
 
     w = out;
-    w = AppendFmt(w, out + 0xF000, "module=0x%llX size=0x%X target=0x%llX\n", modBase, imgSize, value);
+    w = AppendFmt(w, out + 0xF000, "module=0x%llX target=0x%llX\n", modBase, value);
 
-    for (off = 0; off + 0x10000 <= imgSize && hits < 400; off += 0x10000) {
-        SIZE_T got = 0;
-        ULONG i;
+    /* 读 PE 头 */
+    if (!NT_SUCCESS(MemRead(proc, modBase, hdr, sizeof(hdr)))) {
+        K("[findptrs] PE 头读取失败\n");
+        ExFreePoolWithTag(buf, 'fpBF'); ExFreePoolWithTag(out, 'fpOU'); return;
+    }
+    if (hdr[0] != 'M' || hdr[1] != 'Z') { K("[findptrs] 不是 MZ\n"); ExFreePoolWithTag(buf, 'fpBF'); ExFreePoolWithTag(out, 'fpOU'); return; }
 
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + off), PsGetCurrentProcess(),
-                                            buf, 0x10000, KernelMode, &got)) || got != 0x10000) {
-            ULONG sub;
-            BOOLEAN any = FALSE;
-            chunksPartial++;
-            RtlZeroMemory(buf, 0x10000);
-            for (sub = 0; sub < 0x10000; sub += 0x1000) {
-                SIZE_T g2 = 0;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + off + sub),
-                                                   PsGetCurrentProcess(), buf + sub, 0x1000, KernelMode, &g2))
-                    && g2 == 0x1000) {
-                    any = TRUE;
+    RtlCopyMemory(&e_lfanew, hdr + 0x3C, 4);
+    if (e_lfanew + 0x18 + 40 * 4 >= 0x1000) { K("[findptrs] PE 头越界\n"); ExFreePoolWithTag(buf, 'fpBF'); ExFreePoolWithTag(out, 'fpOU'); return; }
+
+    /* IMAGE_NT_HEADERS64: Signature(4) + FileHeader(20) + OptionalHeader */
+    {
+        UCHAR* nt = hdr + e_lfanew;
+        USHORT magic = *(USHORT*)(nt + 0x18);
+        ULONG  optSize = *(ULONG*)(nt + 0x14);
+        UCHAR* oh = nt + 0x18;
+        RtlCopyMemory(&nsec, nt + 0x06, 2);                 /* NumberOfSections */
+        if (magic == 0x20B) {
+            RtlCopyMemory(&secTab, (U64*)(0), 0);           /* 占位，下面计算 */
+            secTab = modBase + e_lfanew + 0x18 + optSize;   /* 节表位置 */
+        } else {
+            secTab = modBase + e_lfanew + 0x18 + optSize;
+        }
+        (void)oh;
+    }
+
+    w = AppendFmt(w, out + 0xF000, "numberOfSections=%lu secTab=0x%llX\n", nsec, secTab);
+    if (nsec > 96) nsec = 96;
+
+    /* 遍历节表，只扫「可写 + 已初始化数据」的段 */
+    for (i = 0; i < nsec && hits < 400; i++) {
+        UCHAR sec[40];
+        CHAR  nm[9];
+        ULONG vsize = 0, vaddr = 0, chars = 0, rva, sz;
+        ULONG off;
+
+        if (!NT_SUCCESS(MemRead(proc, secTab + (U64)i * 40, sec, 40))) continue;
+        RtlZeroMemory(nm, sizeof(nm));
+        RtlCopyMemory(nm, sec, 8);
+        RtlCopyMemory(&vsize, sec + 8, 4);
+        RtlCopyMemory(&vaddr, sec + 12, 4);
+        RtlCopyMemory(&chars, sec + 36, 4);
+
+        /* 只要可写(0x80000000) 且 含已初始化数据(0x40) */
+        if (!(chars & 0x80000000u) || !(chars & 0x40u)) continue;
+        if (!vsize || vsize > 0x8000000u) continue;
+
+        w = AppendFmt(w, out + 0xF000, "section %s rva=0x%X size=0x%X chars=0x%X\n",
+                      nm, vaddr, vsize, chars);
+
+        for (off = 0; off + 0x10000 <= vsize && hits < 400; off += 0x10000) {
+            SIZE_T got = 0;
+            ULONG k;
+            rva = vaddr + off;
+            sz = 0x10000;
+            if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + rva), PsGetCurrentProcess(),
+                                                buf, sz, KernelMode, &got)) || got != sz)
+                continue;
+            scanned += sz;
+            for (k = 0; k + 8 <= sz; k += 8) {
+                U64 v;
+                RtlCopyMemory(&v, buf + k, 8);
+                if (v == value) {
+                    w = AppendFmt(w, out + 0xF000, "HIT rva=0x%X addr=0x%llX\n",
+                                  rva + k, modBase + rva + k);
+                    hits++;
+                    if (hits >= 400) break;
                 }
             }
-            if (!any) continue;
-            chunksOk++;
-        } else {
-            chunksOk++;
         }
-
-        for (i = 0; i + 8 <= 0x10000; i += 8) {
-            U64 v;
-            RtlCopyMemory(&v, buf + i, 8);
-            if (v == value) {
-                w = AppendFmt(w, out + 0xF000, "rva=0x%X  addr=0x%llX\n",
-                              off + i, modBase + off + i);
-                hits++;
-                if (hits >= 400) break;
-            }
-        }
+        secs++;
     }
-    w = AppendFmt(w, out + 0xF000, "hits=%lu chunksOk=%lu chunksPartial=%lu total=%lu\n",
-                  hits, chunksOk, chunksPartial, imgSize / 0x10000);
+    w = AppendFmt(w, out + 0xF000, "hits=%lu sectionsScanned=%lu bytesScanned=0x%X\n",
+                  hits, secs, scanned);
     WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findptrs.txt", out, (ULONG)(w - out) + 1);
-    KF("[findptrs] done target=0x%llX hits=%lu ok=%lu partial=%lu\n", value, hits, chunksOk, chunksPartial);
+    KF("[findptrs] done hits=%lu sections=%lu scanned=0x%X\n", hits, secs, scanned);
     ExFreePoolWithTag(buf, 'fpBF');
     ExFreePoolWithTag(out, 'fpOU');
 }
