@@ -412,7 +412,7 @@ static U64   g_tabBase = 0;          /* 全局样式表基址 */
 static ULONG g_sysOn   = 0;          /* glowsys 开关 */
 static ULONG g_sysTeam = 0;          /* 我方队伍号（伪装目标） */
 static ULONG g_sysPass = 0;          /* 已执行轮次 */
-static ULONG g_sysSpoof = 1;         /* 1=伪装 m_iTeamNum（可靠，但敌人会进小队面板）
+static ULONG g_sysSpoof = 0;         /* 1=伪装 m_iTeamNum（可靠，但敌人会进小队面板）
                                       * 0=改 m_highlightTeamIndex 试试能不能避开 UI */
 /* 每实体的行号缓存，用于判断是否需要翻 parity */
 #define SYS_MAX 96
@@ -3598,14 +3598,13 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
                 if (!row) continue;
             }
 
-            /* ===== 伪装：两种模式 ===== */
+            /* ===== 队伍处理 =====
+             * 模式 0（默认）：完全不碰队伍相关字段
+             *   理由：改 m_iTeamNum 会让实体掉进引擎「友方高亮分支」，
+             *        该分支硬编码蓝色描边且忽略 contexts[]，自定义 glow 全部失效
+             * 模式 1：改 m_iTeamNum（高副作用，仅调试用） */
             if (g_sysSpoof) {
-                MemWrite(proc, inst + 0x340, &g_sysTeam, 4);   /* 改 m_iTeamNum */
-            } else {
-                ULONG ti = g_sysTeam;
-                MemWrite(proc, inst + 0x1D4, &ti, 4);          /* 改 teamIndex */
-                ti = 0;
-                MemWrite(proc, inst + 0x1E4, &ti, 4);          /* teamBits = 0 */
+                MemWrite(proc, inst + 0x340, &g_sysTeam, 4);
             }
 
             /* ===== 写高亮字段 ===== */
@@ -3695,7 +3694,7 @@ static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team)
     g_sysOn = 1;
     g_sysPass = 0;
     SysRowClear();
-    KF("[glowauto] 已开启  team=%lu  spoof=%lu（1=改team 0=改teamIndex）\n",
+    KF("[glowauto] 已开启  team=%lu  spoof=%lu（0=不碰队伍字段 1=改team）\n",
        g_sysTeam, g_sysSpoof);
     K("[glowauto] 敌人 row82 红/穿墙  倒地 row43 黄  队友保持原生\n");
 }
