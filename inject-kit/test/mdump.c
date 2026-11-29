@@ -3566,7 +3566,7 @@ static VOID GlowSetupOld(PEPROCESS proc)
  *   row 43  (1,0.8,0.24) vis=0      → 倒地，金黄
  */
 #define ROW_ENEMY   50   /* (1,0,0) 纯红, visibility=2 ALWAYS 穿墙 */  /* 0xC040670F vis=8 模型描边已实测可渲染 */
-#define ROW_DOWN    70   /* 原生红+visibility=2，由 glowsetup 改成金黄 → 穿墙 */
+#define ROW_DOWN    50   /* 与敌人同色：row70 无 postProcess 会回退成蓝色 */   /* 原生红+visibility=2，由 glowsetup 改成金黄 → 穿墙 */
 #define ROW_SKIP    0    /* 队友：完全不碰，保持原生 */
 
 static UCHAR SysPickRow(int team, ULONG sysTeam, ULONG bleed, int hp)
