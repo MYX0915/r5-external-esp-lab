@@ -679,6 +679,8 @@ static float FabsF(float v);
 static BOOLEAN TryPosAt(PEPROCESS proc, U64 inst, ULONG off, float* out);
 static BOOLEAN TabValid(PEPROCESS proc);
 static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team);
+static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters);
+static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value);
 static VOID GlowAutoTick(PEPROCESS proc, U64 modBase);
 static VOID DumpBlk(PEPROCESS proc, U64 addr, ULONG len);
 static VOID GlowColor(PEPROCESS proc, ULONG r, ULONG g, ULONG b);
@@ -1297,6 +1299,27 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         }
 
 
+
+
+                        else if (PrefixIs(p, le, "near")) {
+                            const UCHAR* qn = p + 4;
+                            ULONG nm = 150;
+                            if (ParseUOpt(&qn, le, &nm) && nm >= 5 && nm <= 800)
+                                NearList(proc, modBaseForNpc, nm);
+                            else NearList(proc, modBaseForNpc, 150);
+                        }
+                        else if (PrefixIs(p, le, "findptrs")) {
+                            const UCHAR* qf = p + 8;
+                            U64 fv = 0;
+                            while (qf < le && *qf == ' ') qf++;
+                            if (qf + 1 < le && qf[0] == '0' && (qf[1] == 'x' || qf[1] == 'X')) qf += 2;
+                            while (qf < le) { UCHAR c = *qf; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; fv = fv * 16 + d; qf++; }
+                            if (fv) FindPtrs(proc, modBaseForNpc, fv);
+                            else K("[mdump] findptrs: usage findptrs 0x<value64>\n");
+                        }
                         else if (PrefixIs(p, le, "glowoff")) {
                             g_userOff = 1; g_sysOn = 0;
                             K("[mdump] glow OFF（自动初始化已暂停）\n");
@@ -3597,7 +3620,12 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
         U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
         U64 li = 0;
         MemRead(proc, entry, &li, 8);
-        if (li) MemRead(proc, li + 0x376C, g_sysSelfPos, sizeof(g_sysSelfPos));
+        if (li) {
+            float sp[3] = {0,0,0};
+            if (ReadEntPos(proc, li, sp)) {
+                g_sysSelfPos[0] = sp[0]; g_sysSelfPos[1] = sp[1]; g_sysSelfPos[2] = sp[2];
+            }
+        }
     }
 
     /* 本地玩家实体 → 玩家 vtable */
@@ -3654,12 +3682,21 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
             /* ===== 距离过滤：超过阈值不碰，避免小队面板被塞满 ===== */
             if (g_sysSelfPos[0] != 0.0f || g_sysSelfPos[1] != 0.0f) {
                 float ep[3] = {0,0,0};
-                if (NT_SUCCESS(MemRead(proc, inst + 0x376C, ep, sizeof(ep)))) {
+                if (ReadEntPos(proc, inst, ep)) {
                     float dx = ep[0] - g_sysSelfPos[0];
                     float dy = ep[1] - g_sysSelfPos[1];
                     float dz = ep[2] - g_sysSelfPos[2];
                     float d2 = dx*dx + dy*dy + dz*dz;
-                    if (d2 > g_sysMaxDist * g_sysMaxDist) { far++; continue; }
+                    if (d2 > g_sysMaxDist * g_sysMaxDist) {
+                        /* 走出范围：把队伍号还原，否则它会保持 team=我方 → 被当成队友显示蓝色描边 */
+                        UCHAR orig = SysTeamGet(inst);
+                        if (orig && orig != (UCHAR)g_sysTeam) {
+                            ULONG ot = (ULONG)orig;
+                            MemWrite(proc, inst + 0x340, &ot, 4);
+                        }
+                        far++;
+                        continue;
+                    }
                 }
             }
 
@@ -3684,27 +3721,39 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
 
             /* ===== 写高亮字段 ===== */
             {
-                UCHAR ctx[4];
-                UCHAR cur[4] = {0,0,0,0};
-                ctx[0] = (UCHAR)row;
-                ctx[1] = (UCHAR)row;
-                ctx[2] = 0xFF;
-                ctx[3] = 0x08;
-                MemRead(proc, inst + 0x2A0, cur, 4);
-                if (cur[1] != ctx[1]) {
-                    MemWrite(proc, inst + 0x2A0, ctx, 4);
-                    MemWrite(proc, inst + 0x2A4, ctx, 4);
-                    /* 行号变了才翻 parity */
-                    if (NT_SUCCESS(MemRead(proc, inst + 0x2B4, &parity, 4))) {
-                        parity ^= 1;
-                        MemWrite(proc, inst + 0x2B4, &parity, 4);
-                    }
-                } else {
-                    MemWrite(proc, inst + 0x2A0, ctx, 4);
-                    MemWrite(proc, inst + 0x2A4, ctx, 4);
-                }
-                MemWrite(proc, inst + 0x2A8, &focused, 4);
-                MemWrite(proc, inst + 0x2AC, &fd, 4);
+UCHAR blk[0x18];
+                  UCHAR cur[4] = {0,0,0,0};
+
+                  /* 一次性写 0x2A0~0x2B7 共 0x18 字节，把多步写入压成单次，
+                     大幅缩小「实体中途被回收导致写坏内存」的窗口 */
+                  RtlZeroMemory(blk, sizeof(blk));
+                  blk[0x00] = (UCHAR)row;
+                  blk[0x01] = (UCHAR)row;
+                  blk[0x02] = 0xFF;
+                  blk[0x03] = 0x08;
+                  blk[0x04] = (UCHAR)row;
+                  blk[0x05] = (UCHAR)row;
+                  blk[0x06] = 0xFF;
+                  blk[0x07] = 0x08;
+                  RtlCopyMemory(blk + 0x08, &focused, 4);
+                  RtlCopyMemory(blk + 0x0C, &fd, 4);
+                  RtlCopyMemory(blk + 0x14, &parity, 4);
+
+                  MemRead(proc, inst + 0x2A0, cur, 4);
+                  if (cur[1] == (UCHAR)row) {
+                      if (NT_SUCCESS(MemRead(proc, inst + 0x2B4, &parity, 4))) {
+                          RtlCopyMemory(blk + 0x14, &parity, 4);
+                      }
+                  }
+
+                  /* 写前最后确认 vtable，实体已回收就放弃 */
+                  {
+                      U64 vtNow = 0;
+                      if (!NT_SUCCESS(MemRead(proc, inst, &vtNow, 8)) || vtNow != playerVt) {
+                          far++; continue;
+                      }
+                  }
+                  MemWrite(proc, inst + 0x2A0, blk, sizeof(blk));
             }
             SysRowSetEx(inst, (UCHAR)row, (UCHAR)team);
             written++;
@@ -3904,6 +3953,146 @@ static VOID GlowAutoTick(PEPROCESS proc, U64 modBase)
         KF("[auto] 已自动开启 team=%lu maxDist=%lu米\n",
            g_sysTeam, (ULONG)(g_sysMaxDist / 100.0f));
     }
+}
+
+
+/* findptrs <value64>：在模块镜像里扫「等于 value 的 8 字节指针」
+ * 输出 RVA，用于反查全局指针的 RVA（找到后就能像 DLL 一样一次解引用拿地址）
+ */
+static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    ULONG  imgSize, off, hits = 0, chunksOk = 0;
+
+    imgSize = ModImageSize(proc, modBase);
+    if (!imgSize || imgSize > 0x10000000) { K("[findptrs] 模块大小异常\n"); return; }
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'fpBF');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x8000, 'fpOU');
+    if (!buf || !out) { if(buf)ExFreePoolWithTag(buf,'fpBF'); if(out)ExFreePoolWithTag(out,'fpOU'); return; }
+
+    w = out;
+    w = AppendFmt(w, out + 0x7000, "module=0x%llX size=0x%X value=0x%llX\n", modBase, imgSize, value);
+
+    for (off = 0; off + 0x10000 <= imgSize && hits < 200; off += 0x10000) {
+        SIZE_T got = 0;
+        ULONG i;
+        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + off), PsGetCurrentProcess(),
+                                            buf, 0x10000, KernelMode, &got)) || got != 0x10000)
+            continue;
+        chunksOk++;
+        for (i = 0; i + 8 <= 0x10000; i += 8) {
+            U64 v;
+            RtlCopyMemory(&v, buf + i, 8);
+            /* 范围匹配：模块里存的可能是表起始地址，与我们算出的 row50 基址有偏差 */
+            if (v >= value - 0x20000ULL && v <= value + 0x20000ULL) {
+                w = AppendFmt(w, out + 0x7000, "rva=0x%X  addr=0x%llX  ptr=0x%llX  delta=%ld\n",
+                              off + i, modBase + off + i, v, (long)((INT32)(v - value)));
+                hits++;
+                if (hits >= 200) break;
+            }
+        }
+    }
+    w = AppendFmt(w, out + 0x7000, "hits=%lu chunksRead=%lu\n", hits, chunksOk);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findptrs.txt", out, (ULONG)(w - out) + 1);
+    KF("[findptrs] done value=0x%llX hits=%lu\n", value, hits);
+    ExFreePoolWithTag(buf, 'fpBF');
+    ExFreePoolWithTag(out, 'fpOU');
+}
+
+
+/* near [米]：列出附近敌人（距离 / 高度差 / 水平角），用于高抛雷判断
+ * 坐标单位是游戏单位，100 单位 ≈ 1 米
+ */
+static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    U64 arrVa, localInst = 0, playerVt = 0;
+    float selfP[3] = {0,0,0}, selfCam[3] = {0,0,0};
+    ULONG off, cnt = 0;
+
+    arrVa = modBase + RVA_ENTITY_ARRAY;
+
+    /* 本地玩家 */
+    if (g_localIdx == 0xFFFFFFFFu) {
+        FindLocal(proc, arrVa);
+        if (g_localIdx == 0xFFFFFFFFu) { K("[near] 本地玩家未确定\n"); return; }
+    }
+    {
+        U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
+        U64 ser = 0;
+        if (!NT_SUCCESS(MemRead(proc, entry, &localInst, 8)) || !localInst) {
+            K("[near] 本地实体读取失败\n"); return;
+        }
+        (void)ser;
+        MemRead(proc, localInst, &playerVt, 8);
+        ReadEntPos(proc, localInst, selfP);
+        MemRead(proc, localInst + 0x1F78, selfCam, sizeof(selfCam));
+    }
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'nrBF');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x6000, 'nrOU');
+    if (!buf || !out) { if(buf)ExFreePoolWithTag(buf,'nrBF'); if(out)ExFreePoolWithTag(out,'nrOU'); return; }
+
+    w = out;
+    w = AppendFmt(w, out + 0x5000, "self=(%.0f,%.0f,%.0f) cam=(%.0f,%.0f,%.0f)\n",
+                  selfP[0], selfP[1], selfP[2], selfCam[0], selfCam[1], selfCam[2]);
+
+    for (off = 0; off < 0x200000 && cnt < 40; off += 0x10000) {
+        SIZE_T got = 0;
+        ULONG k;
+        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+                                            buf, 0x10000, KernelMode, &got)) || got != 0x10000)
+            continue;
+        for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
+            U64 inst = *(U64*)(buf + k);
+            U64 vt = 0;
+            float ep[3] = {0,0,0};
+            int hp = 0, team = 0;
+            float dx, dy, dz, dist2, hdist;
+
+            if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+            if (inst == localInst) continue;
+            if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || vt != playerVt) continue;
+            if (!NT_SUCCESS(MemRead(proc, inst + 0x340, &team, 4))) continue;
+            if (team < 1 || team > 60) continue;
+            if (!NT_SUCCESS(MemRead(proc, inst + 0x330, &hp, 4))) continue;
+            if (hp < 0 || hp > 200) continue;
+            if (!ReadEntPos(proc, inst, ep)) continue;
+
+            dx = ep[0] - selfP[0];
+            dy = ep[1] - selfP[1];
+            dz = ep[2] - selfP[2];
+            dist2 = dx*dx + dy*dy;
+            hdist = dist2 > 0.0f ? dist2 : 0.0f;
+            /* 手写开方，避免内核无 sqrtf */
+            {
+                float r = hdist;
+                ULONG it;
+                if (r > 0.0f) {
+                    float x = r * 0.5f + 0.5f;
+                    for (it = 0; it < 20; it++) x = 0.5f * (x + r / x);
+                    hdist = x;
+                }
+            }
+            if (hdist > (float)maxMeters * 100.0f) continue;
+
+            w = AppendFmt(w, out + 0x5000,
+                "dist=%lu m  dh=%lu m  hp=%d team=%d pos=(%.0f,%.0f,%.0f)\n",
+                (ULONG)(hdist / 100.0f), (long)(dz / 100.0f), hp, team,
+                ep[0], ep[1], ep[2]);
+            cnt++;
+        }
+    }
+    w = AppendFmt(w, out + 0x5000, "count=%lu\n", cnt);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_near.txt", out, (ULONG)(w - out) + 1);
+    KF("[near] done count=%lu maxMeters=%lu\n", cnt, maxMeters);
+    ExFreePoolWithTag(buf, 'nrBF');
+    ExFreePoolWithTag(out, 'nrOU');
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
