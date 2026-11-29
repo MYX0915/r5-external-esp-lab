@@ -3059,6 +3059,14 @@ static VOID FindLocal(PEPROCESS proc, U64 arrVa)
     RtlZeroMemory(txt, 0x4000); w = txt; w[0] = 0;
     w = AppendFmt(w, txt + 0x4000, "findlocal arr=0x%llX\n", arrVa);
 
+    /* 采纳策略：
+     *   优先取「hp>0 且 team 合法」的第一个候选（真正在玩的玩家）
+     *   如果都没有，退回最后一个几何候选（兼容旧行为） */
+    {
+    BOOLEAN haveGood = FALSE;
+    ULONG   lastIdx = 0, lastSer = 0;
+    BOOLEAN haveLast = FALSE;
+
     for (off = 0; off < 0x200000; off += CHUNK) {
         SIZE_T got = 0;
         ULONG k;
@@ -3098,14 +3106,25 @@ static VOID FindLocal(PEPROCESS proc, U64 arrVa)
             found++;
             /* 记下第一个命中（dz 最接近 56 的最优，这里取首个） */
             /* 每次都覆盖：换局后 index 会变，旧的必须废弃 */
-            { g_localIdx = idx; g_localSer = ser; }
+            lastIdx = idx; lastSer = ser; haveLast = TRUE;
+              if (!haveGood && hp > 0 && hp <= 200 && team >= 1 && team <= 60) {
+                  g_localIdx = idx; g_localSer = ser; haveGood = TRUE;
+              }
             if (found >= 60) goto done;
         }
     }
 done:
-    w = AppendFmt(w, txt + 0x4000, "candidates=%lu\n", found);
+    if (!haveGood && haveLast) {
+        g_localIdx = lastIdx;
+        g_localSer = lastSer;
+        KF("[mdump] findlocal 无活体候选，退回几何候选 idx=%lu\n", lastIdx);
+    }
+    w = AppendFmt(w, txt + 0x4000, "candidates=%lu chosen=%lu good=%lu\n",
+                  found, g_localIdx, (ULONG)(haveGood ? 1 : 0));
     WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findlocal.txt", txt, (ULONG)(w - txt) + 1);
-    KF("[mdump] findlocal done candidates=%lu\n", found);
+    KF("[mdump] findlocal done candidates=%lu good=%lu idx=%lu\n",
+       found, (ULONG)(haveGood ? 1 : 0), g_localIdx);
+    }
     ExFreePoolWithTag(txt, 'fltx');
     ExFreePoolWithTag(buf, 'flbf');
 }
