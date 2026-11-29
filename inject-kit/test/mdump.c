@@ -3964,44 +3964,60 @@ static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value)
     PUCHAR buf;
     CHAR*  out;
     CHAR*  w;
-    ULONG  imgSize, off, hits = 0, chunksOk = 0;
+    ULONG  imgSize, off, hits = 0, chunksOk = 0, chunksPartial = 0;
 
     imgSize = ModImageSize(proc, modBase);
-    if (!imgSize || imgSize > 0x10000000) { K("[findptrs] 模块大小异常\n"); return; }
+    if (!imgSize || imgSize > 0x10000000) { K("[findptrs] size error\n"); return; }
 
     buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'fpBF');
-    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x8000, 'fpOU');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'fpOU');
     if (!buf || !out) { if(buf)ExFreePoolWithTag(buf,'fpBF'); if(out)ExFreePoolWithTag(out,'fpOU'); return; }
 
     w = out;
-    w = AppendFmt(w, out + 0x7000, "module=0x%llX size=0x%X value=0x%llX\n", modBase, imgSize, value);
+    w = AppendFmt(w, out + 0xF000, "module=0x%llX size=0x%X target=0x%llX\n", modBase, imgSize, value);
 
-    for (off = 0; off + 0x10000 <= imgSize && hits < 200; off += 0x10000) {
+    for (off = 0; off + 0x10000 <= imgSize && hits < 400; off += 0x10000) {
         SIZE_T got = 0;
         ULONG i;
+
         if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + off), PsGetCurrentProcess(),
-                                            buf, 0x10000, KernelMode, &got)) || got != 0x10000)
-            continue;
-        chunksOk++;
+                                            buf, 0x10000, KernelMode, &got)) || got != 0x10000) {
+            ULONG sub;
+            BOOLEAN any = FALSE;
+            chunksPartial++;
+            RtlZeroMemory(buf, 0x10000);
+            for (sub = 0; sub < 0x10000; sub += 0x1000) {
+                SIZE_T g2 = 0;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + off + sub),
+                                                   PsGetCurrentProcess(), buf + sub, 0x1000, KernelMode, &g2))
+                    && g2 == 0x1000) {
+                    any = TRUE;
+                }
+            }
+            if (!any) continue;
+            chunksOk++;
+        } else {
+            chunksOk++;
+        }
+
         for (i = 0; i + 8 <= 0x10000; i += 8) {
             U64 v;
             RtlCopyMemory(&v, buf + i, 8);
-            /* 范围匹配：模块里存的可能是表起始地址，与我们算出的 row50 基址有偏差 */
-            if (v >= value - 0x20000ULL && v <= value + 0x20000ULL) {
-                w = AppendFmt(w, out + 0x7000, "rva=0x%X  addr=0x%llX  ptr=0x%llX  delta=%ld\n",
-                              off + i, modBase + off + i, v, (long)((INT32)(v - value)));
+            if (v == value) {
+                w = AppendFmt(w, out + 0xF000, "rva=0x%X  addr=0x%llX\n",
+                              off + i, modBase + off + i);
                 hits++;
-                if (hits >= 200) break;
+                if (hits >= 400) break;
             }
         }
     }
-    w = AppendFmt(w, out + 0x7000, "hits=%lu chunksRead=%lu\n", hits, chunksOk);
+    w = AppendFmt(w, out + 0xF000, "hits=%lu chunksOk=%lu chunksPartial=%lu total=%lu\n",
+                  hits, chunksOk, chunksPartial, imgSize / 0x10000);
     WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findptrs.txt", out, (ULONG)(w - out) + 1);
-    KF("[findptrs] done value=0x%llX hits=%lu\n", value, hits);
+    KF("[findptrs] done target=0x%llX hits=%lu ok=%lu partial=%lu\n", value, hits, chunksOk, chunksPartial);
     ExFreePoolWithTag(buf, 'fpBF');
     ExFreePoolWithTag(out, 'fpOU');
 }
-
 
 /* near [米]：列出附近敌人（距离 / 高度差 / 水平角），用于高抛雷判断
  * 坐标单位是游戏单位，100 单位 ≈ 1 米
