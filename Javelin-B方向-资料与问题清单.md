@@ -12304,3 +12304,98 @@ outlineRadius        → 0xFF 降到 0xA0（约 63%）
 
 假人是纯几何体（没有复杂外形需要辨认），光晕不会影响识别，
 所以保留 `0xFF` + 高亮外发光，远处也容易发现。
+
+---
+
+## 174. 物品类穿墙：functionBits 的充分条件（2026-12-01 02:00）
+
+### 174.1 实验：只改 byte3（postProcess 位）不够
+
+```
+row 20 原函数 = 0x406081 00  → 改成 0x406081A0 C0（byte3 0x40→0xC0）
+结果：武器描边依然被墙挡住
+⇒ byte3 的 postProcess 位是【必要条件】，不是充分条件
+```
+
+### 174.2 正确配方：整套切到 void_vision 分支
+
+```
+把 row 50（玩家穿墙行）的 functionBits 完整复制到物资行：
+
+  row 50 = 0xC040670F
+          byte0 = 0x0F  (insideFunction = 15)
+          byte1 = 0x67  (outsideFunction = 103)
+          byte2 = 0x40  (outlineRadius)
+          byte3 = 0xC0  (含 postProcess)
+
+实测：武器行写入 0F 67 40 C0 → 立刻穿墙成功
+```
+
+### 174.3 radius 与穿墙互不干扰
+
+```
+在 0F 67 xx C0 里改 byte2：
+  0x40 → 描边细
+  0xA0 → 描边粗，且依然穿墙 ✓
+
+⇒ 半径可以独立调，不影响穿墙
+```
+
+### 174.4 最终穿墙配方
+
+```
+所有物资行统一：functionBits = 0x0F 0x67 0xA0 0xC0
+
+  inside  = 15
+  outside = 103 (0x67)
+  radius  = 160 (0xA0)
+  postProcess 开
+```
+
+### 174.5 路线 1（实体 contexts）不可行
+
+```
+UC 建议：把物资实体的 contexts 改成 row 70（穿墙行）
+实测：给 152 个武器实体写 contexts=16，颜色完全没变
+
+⇒ 引擎按物品类型/稀有度自动绑定行号
+  实体 contexts 字段对物品类完全无效
+  只能通过改全局行的 functionBits 实现穿墙
+```
+
+### 174.6 各行的穿墙状态（当前）
+
+| 行号 | 类型 | functionBits | 穿墙 |
+|---|---|---|---|
+| 20 | 世界武器 | `0F 67 A0 C0` | ✓ |
+| 27 | 金色/五级 | `0F 67 A0 C0` | ✓ |
+| 54 | 空投/四级 | `0F 67 A0 C0` | ✓ |
+| 60 | 三级道具 | `0F 67 A0 C0` | ✓ |
+| 67 | 二级道具 | `0F 67 A0 C0` | ✓ |
+| 71 | 子弹 | `0F 67 A0 C0` | ✓ |
+| 79 | 一级道具 | `0F 67 A0 C0` | ✓ |
+| 80 | 训练场假人 | `0F 67 A0 C0` | ✓ |
+| 50 | 玩家友方 | `0F 67 FF C0` | ✓（原生） |
+
+### 174.7 code 更新
+
+```
+SetRowStyle(proc, row, r,g,b, gr,gg,gb, radius, throughWall)
+
+  throughWall = 1 时自动应用：
+    buf[0x00] = 0x0F
+    buf[0x01] = 0x67
+    buf[0x03] |= 0xC0
+
+lootcolor 默认 radius=0xA0、throughWall=1
+```
+
+### 174.8 踩坑记录
+
+```
+· 只改 byte3 → 不穿墙（最常见误解）
+· 只改 byte2（半径）→ 生效，与穿墙无关
+· 改实体 contexts → 对物品类完全无效
+· functionBits 的 byte0/byte1 决定渲染管线分支
+  必须是 void_vision 系列（0x0F / 0x67）才会走无视深度的路径
+```

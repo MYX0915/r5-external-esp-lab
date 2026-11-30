@@ -698,7 +698,7 @@ static BOOLEAN TabValid(PEPROCESS proc);
 static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team);
 static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value);
-static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb, ULONG radius, ULONG style);
+static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb, ULONG radius, ULONG throughWall);
 static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb);
 static VOID FindWeapon(PEPROCESS proc, U64 modBase);
 static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt);
@@ -4609,7 +4609,7 @@ static VOID FindWeapon(PEPROCESS proc, U64 modBase)
 static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row,
                             ULONG r, ULONG g, ULONG b,
                             ULONG gr, ULONG gg, ULONG gb,
-                            ULONG radius, ULONG style)
+                            ULONG radius, ULONG throughWall)
 {
     float c[3], c2[3];
     UCHAR buf[0x34];
@@ -4641,7 +4641,13 @@ static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row,
     }
 
     if (radius) buf[0x02] = (UCHAR)(radius & 0xFF);
-    if (style)  buf[0x01] = (UCHAR)(style & 0xFF);
+    if (throughWall) {
+        /* 穿墙配方：必须同时满足 inside=0x0F + outside=0x67 + byte3 含 postProcess
+         * 实测：只改 byte3 不够，必须整套切到 void_vision 分支 */
+        buf[0x00] = 0x0F;
+        buf[0x01] = 0x67;
+        buf[0x03] |= 0xC0;
+    }
 
     return MemWrite(proc, g_tabBase + (U64)row * 0x34ULL, buf, 0x34);
 }
@@ -4674,7 +4680,7 @@ static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen,
     }
 
     for (row = lo; row <= hi; row++) {
-        if (NT_SUCCESS(SetRowStyle(proc, row, r, g, b, gr, gg, gb, 0xFF, 0x81))) ok++;
+        if (NT_SUCCESS(SetRowStyle(proc, row, r, g, b, gr, gg, gb, 0xA0, 1))) ok++;
         if ((row % 8) == 0) SleepMs(1);
     }
     KF("[lootcolor] rows %lu~%lu → (%lu,%lu,%lu) glow(%lu,%lu,%lu) 成功 %lu 行\n", lo, hi, r, g, b, gr, gg, gb, ok);
