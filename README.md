@@ -23,6 +23,42 @@ Apex Legends（Steam / `r5apex_dx12.exe`，DX12）**外部内存研究工程**�
 
 ---
 
+## 仓库结构
+
+```
+test-game/
+├── README.md                          本文件
+├── Javelin-B方向-资料与问题清单.md      主体文档（169 节，全部偏移与证伪记录）
+├── inject-kit/                        当前主线：驱动 + 命令脚本
+│   ├── test/mdump.c                   常驻内核驱动源码
+│   ├── bin/mdump.sys                  驱动编译产物
+│   ├── overlay/                       旧版 overlay（保留，默认不启动）
+│   ├── sc-send.ps1                    驱动命令发送
+│   ├── start-all.ps1 / 启动.cmd        一键启动
+│   ├── setup-match.ps1                开局准备
+│   ├── apply-glow.ps1                 全图一次性应用
+│   ├── tabedit.ps1 / readtab.ps1      全局表行编辑
+│   └── build-sc.cmd                   驱动构建
+├── docs/                              文档
+│   ├── GLOW-COMPLETE-GUIDE.md         高亮系统完整实现指南
+│   ├── highlight_reference.md         UC 原文摘录 + 实测对照
+│   ├── uc-question-squad-ui.md        UI 污染问题的英文问询稿
+│   ├── images/                        关键验证截图（4 张）
+│   └── archive/                       历史文档（注入时代 / 反作弊分析）
+├── kdmapper/                          驱动映射器（源码 + 编译产物）
+├── refs/                              参考资料（偏移表、社区文章、Squirrel 脚本）
+│   ├── apex-offsets-latest.txt
+│   ├── haeryz/  echo_apex/  deepwiki-esp/
+│   └── squirrel/                      Squirrel 脚本源码（VPK 数据已清理）
+├── dse-kit/                           阶段一：内核分析脚本（已搁置，历史）
+├── tools/                             杂项 PE / dump 分析工具
+└── r5repo/                            r5flowstate SDK（独立仓库，已被 gitignore）
+```
+
+**体积说明**：清理后约 307 MB，其中 `r5repo/` 占 228 MB（独立仓库，不纳入本仓库版本管理）。
+
+---
+
 ## 架构
 
 ```
@@ -257,5 +293,5 @@ Send-Req "glowoff`r`n"           # 暂停自动初始化
 | [`docs/GLOW-COMPLETE-GUIDE.md`](docs/GLOW-COMPLETE-GUIDE.md) | 高亮系统完整实现指南（十一节） | 11-30 |
 | [`docs/uc-question-squad-ui.md`](docs/uc-question-squad-ui.md) | 小队面板/地图污染问题的英文问询稿 | 11-30 |
 | [`docs/highlight_reference.md`](docs/highlight_reference.md) | UC 原文摘录 + **实测对照（含两处资料纠错）** | 11-30 |
-| [`注入方案-Javelin环境.md`](注入方案-Javelin环境.md) | 早期进程内注入方案（历史） | 11-21 |
-| [`APEX-近期反作弊分析-复现方案.md`](APEX-近期反作弊分析-复现方案.md) | 反作弊分析（历史） | 11-21 |
+| [`docs/archive/注入方案-Javelin环境.md`](docs/archive/注入方案-Javelin环境.md) | 早期进程内注入方案（历史） | 11-21 |
+| [`docs/archive/APEX-近期反作弊分析-复现方案.md`](docs/archive/APEX-近期反作弊分析-复现方案.md) | 反作弊分析（历史） | 11-21 |

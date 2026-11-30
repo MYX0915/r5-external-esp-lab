@@ -7,10 +7,19 @@ sc_feed.bin
 sc_req.txt
 sc_ack.txt
 obj/
+__pycache__/
 
 # 嵌套仓库（各自独立版本管理）
 repo/
 r5repo/
+
+# 大体积参考资料（保留脚本，删除数据）
+refs/squirrel/vpk/
+refs/squirrel/extracted/
+refs/squirrel_main.zip
+refs/*.png
+*.vpk
+*.zip
 
 # 证书与签名私钥
 *.pfx
@@ -19,6 +28,5 @@ r5repo/
 # 编辑器 / 系统
 .vs/
 .vscode/
-__pycache__/
 Thumbs.db
 desktop.ini
