@@ -1,10 +1,9 @@
 # Apex Legends DX12 原生高亮（Glow）完整实现指南
 
 > **本文是本项目对 Apex 引擎高亮系统逆向的最终成果记录。**
-> 包含：完整机制、可复现步骤、全部命令、踩过的所有坑。
 >
-> 最后更新：2026-11-29
-> 验证环境：`R5pc_r5-310_J40_CL11775409_FSv31_0_2026_11_18` / Windows / RTX 3060
+> 最后更新：2026-11-30
+> 验证环境：`R5pc_r5-310_J40_CL11775409_FSv31_0_2026_11_18` / Windows / RTX 3060 / DX12
 
 ---
 
@@ -14,22 +13,30 @@
 
 | 能力 | 状态 | 说明 |
 |---|---|---|
-| 读取/识别本地玩家 | ✅ | 相机 + 脚底坐标空间特征，不依赖全局句柄 |
-| 实体枚举 | ✅ | 60 个类、数百实体 |
-| ESP 框 / 距离 / 血量 / 护盾 | ✅ | 外部 overlay，DirectComposition，63 fps |
-| 全局高亮表定位 | ✅ | 堆内搜 `functionBits` 特征码 |
-| 修改样式行颜色 | ✅ | 实测生效 |
-| 改变队友描边颜色 | ✅ | 蓝 → 橙红，持续存在 |
-| 敌人出描边 | ✅ | 需配合队伍伪装 |
-| 敌方进小队面板 | ✅ | 队伍伪装的副产物 |
+| 全自动初始化 | ✅ | 启动驱动 + 启动游戏，无需任何手动操作 |
+| 敌人橙色模型描边 | ✅ | 300 米内，穿墙可见 |
+| 队友原生蓝色描边 | ✅ | 零干预，保持游戏原生 |
+| 走出范围自动还原 | ✅ | 敌人离开 300 米后恢复真实队伍 |
+| 全局高亮表零污染 | ✅ | 只用原生 row 50，不修改任何行内容 |
 
 ### 1.2 一句话原理
 
 ```
-客户端按 m_iTeamNum 判断一个实体是不是「自己人」
-  → 是自己人才进入高亮采集（gather）
-  → gather 读实体 contexts[1] 指定的样式行
-  → 该行的 color / visibility 决定描边外观
+引擎只对「同队实体」渲染模型描边
+  → 把敌人的 m_iTeamNum 改成我方队伍号
+  → 实体进入「友方高亮管线」
+  → contexts[1] 指向 row 50（唯一有 postProcess 位的原生行）
+  → 模型上出现橙色描边，且穿墙
+```
+
+### 1.3 每局使用流程
+
+```
+① 双击 启动.cmd       （映射驱动，必须在游戏启动前）
+② 启动 Apex → 排一局
+③ 进对局后自动完成：
+     findlocal → 读我方队伍 → 扫描高亮表（约 2 分钟）→ 自动开启
+④ 之后全自动，换局/换队/换角色都自适应
 ```
 
 ---
@@ -40,24 +47,24 @@
 
 ```
 实体 (C_Player)
-  ├─ +0x340  m_iTeamNum          ← 队伍身份的判据（gather 门槛）
+  ├─ +0x340  m_iTeamNum          ← gather 门槛：只有同队才进入高亮采集
   └─ +0x2A0  DT_HighlightSettings
-       ├─ contexts[0]  0x2A0      上下文槽 0（行索引）
-       ├─ contexts[1]  0x2A1      上下文槽 1（行索引）★ 描边用这个
+       ├─ contexts[0]  0x2A0      上下文槽 0
+       ├─ contexts[1]  0x2A1      上下文槽 1  ★ 模型描边用这个
        ├─ contexts[2]  0x2A2
        ├─ contexts[3]  0x2A3
        ├─ focused      0x2A8      位掩码：bit0→槽0，bit1→槽1
        ├─ fadeDuration 0x2AC      float，为 0 则引擎丢弃
-       ├─ parity       0x2B4      翻转才触发刷新
-       ├─ teamIndex    0x1D4      队伍过滤（-1 = 不限）
+       ├─ parity       0x2B4      必须翻转才触发刷新
+       ├─ teamIndex    0x1D4      高亮内部过滤器（不能切换渲染分支）
        └─ teamBits     0x1E4
                     ↓
-        全局高亮表（堆上连续数组，stride 0x34）
+        全局高亮表（堆上连续数组，stride 0x34，实测 0~102 行有效）
           row = contexts[N]
-          row + 0x04 / 0x08 / 0x0C   color RGB (float 0~1)
-          row + 0x10 / 0x14 / 0x18   param1 参数向量
-          row + 0x2C                 flags
-          row + 0x30                 visibility
+          row + 0x00  functionBits（byte3 的 bit31 = postProcess）
+          row + 0x04  color RGB
+          row + 0x10  color2（TingCPP 定义）
+          row + 0x30  visibility / DrawFunc
                     ↓
               后处理描边渲染
 ```
@@ -67,14 +74,32 @@
 **缺一不可：**
 
 ```
-① m_iTeamNum 伪装成我方队伍      否则 gather 阶段直接剔除
-② contexts[1] 指向有效样式行      决定用哪一行的样式
-③ focused 置位                   激活对应槽位
-④ fadeDuration != 0              为 0 引擎丢弃
-⑤ parity 翻转                    通知引擎刷新（不翻则变更不生效）
+① m_iTeamNum(+0x340) = 我方队伍号
+   否则引擎按「敌方」处理，不进入高亮采集，什么都不渲染
+
+② contexts[0]/[1](+0x2A0/+0x2A1) = 50
+   必须指向「有 postProcess 位」的原生行（本版本只有 row 50）
+
+③ focused(+0x2A8) = 3
+
+④ fadeDuration(+0x2AC) = 1.0f
+
+⑤ parity(+0x2B4) ^= 1（行号变化时才翻转）
+   不翻转引擎不会重新读取配置
 ```
 
-**第 ⑤ 条最容易被忽略**，很多人在这一步失败。
+### 2.3 **最关键的一条：postProcess 位**
+
+```
+functionBits 的 byte3（最高字节）：
+  0x40 → 只渲染 UI 标记，模型描边不出现
+  0xC0 → 渲染模型描边（bit31 = postProcess）
+
+本版本 row 0~102 全扫描结果：
+  只有 row 50 的 byte3 == 0xC0
+  row 28 是 0x40，但因为走「友方原生分支」例外，也能渲染
+  row 82 / 70 / 63 全部 0x40，模型描边不出现
+```
 
 ---
 
@@ -84,16 +109,20 @@
 
 | 偏移 | 类型 | 名称 | 备注 |
 |---|---|---|---|
-| `+0x330` | int | `m_iHealth` | |
-| `+0x340` | int | `m_iTeamNum` | **gather 门槛**，NetVar 会被服务器刷回 |
+| `+0x330` | int | `m_iHealth` | 倒地时为 0 |
+| `+0x340` | int | `m_iTeamNum` | **gather 门槛** |
 | `+0x18C` | int | `m_shieldHealth` | |
 | `+0x190` | int | `m_shieldHealthMax` | |
 | `+0x470` | int | `m_iMaxHealth` | |
-| `+0x698` | byte | `m_lifeState` | |
-| `+0x376C` | vec3 | 世界坐标 | ⚠ `0x170` 在本版本无效 |
-| `+0x1F78` | vec3 | 相机位置 | |
+| `+0x698` | byte | `m_lifeState` | 倒地/死亡时读到 2 |
+| `+0x27A8` | byte | `m_bleedoutState` | **实测对倒地恒为 0，不可用** |
+| `+0x1F78` | vec3 | 相机位置 | ⚠ 远程实体读不到 |
 | `+0x1F84` | vec3 | 视角 | |
-| `+0x27A8` | byte | `m_bleedoutState` | 倒地状态 |
+| `+0x376C` | vec3 | 世界坐标 | ⚠ 只对本地玩家有效 |
+| `+0x0978` | vec3 | 世界坐标（候选1） | `ReadEntPos` 优先尝试 |
+| `+0x7830` | vec3 | 世界坐标（候选2） | |
+
+**位置读取必须用 `ReadEntPos()`**：依次尝试 `0x978 → 0x7830 → 0x376C`，每个都做数值合理性校验（非 NaN、坐标范围内、不是接近原点的伪值）。
 
 ### 3.2 高亮结构（`DT_HighlightSettings`）
 
@@ -105,49 +134,50 @@
 | `+0x2A8` | uint | `m_highlightFocused` |
 | `+0x2AC` | float | `m_highlightFadeDuration` |
 | `+0x2B4` | uint | `m_highlightFadeParity` |
-| `+0x2B8` | uint | 未知状态位（队友为 1） |
+| `+0x2B8` | uint | 未知状态位 |
 
 ### 3.3 样式行结构（stride `0x34` = 52 字节）
 
 | 偏移 | 类型 | 名称 | 说明 |
 |---|---|---|---|
-| `+0x00` | uint32 | `functionBits` | byte0=insideFunc, byte1=outsideFunc, byte2=radius, bit30=shouldDraw, bit31=postProcess |
+| `+0x00` | uint32 | `functionBits` | byte0=insideFunc, byte1=outsideFunc, byte2=radius, byte3: bit6=state, bit30=shouldDraw, bit31=postProcess |
 | `+0x04` | float | `color.R` | 0.0~1.0 |
 | `+0x08` | float | `color.G` | |
 | `+0x0C` | float | `color.B` | |
-| `+0x10` | float | `param1[0]` | ⚠ **不是颜色**，效果参数 |
-| `+0x14` | float | `param1[1]` | |
-| `+0x18` | float | `param1[2]` | |
+| `+0x10` | float | `color2.R` | TingCPP 定义为第二组颜色 |
+| `+0x14` | float | `color2.G` | |
+| `+0x18` | float | `color2.B` | |
 | `+0x1C` | float | `nearFade` | |
 | `+0x20` | float | `farFade` | |
-| `+0x24` | uint | `focusedIn` | |
-| `+0x28` | uint | `focusedOut` | |
+| `+0x24` | uint | `focusedInside` | |
+| `+0x28` | uint | `focusedOutside` | |
 | `+0x2C` | uint | `flags` | |
-| `+0x30` | uint | `visibility` | 见 3.4 |
+| `+0x30` | uint | `visibility` / `DrawFunc` | 见 3.4 |
 
-### 3.4 已知样式行（本版本实测）
-
-| 行 | functionBits | color | param1 | visibility | 用途 |
-|---|---|---|---|---|---|
-| **28** | `0x40408C8B` | (0.64, 0.86, 0.69) 浅青 | (0,0,0) | **0** | **队友蓝色描边** |
-| **50** | `0xC040670F` | (1.0, 0.1, 0.0) 橙红 | (0.5, 600, 1000) | **8** | 自视效果（void_vision_self） |
-| 61 | `0xC040670F` | (1.0, 0.1, 0.0) | (1, 3000, 8000) | 8 | void_vision_structure |
-
-**重要**：`functionBits` 相同不代表效果相同，`param1` 才是区分点（行 50 与行 61 就是例子）。
-
-### 3.5 visibility 枚举
+### 3.4 visibility 枚举
 
 ```
 0 = NONE
 1 = FORCE_ON
-2 = ALWAYS          （文档说穿墙，但实测配合 row50 会崩）
+2 = ALWAYS          ← 穿墙
 3 = OCCLUDED
 4 = FULL_VIEW
 5 = LOS
 6 = LOS_ENTSONLYCONTENTSBLOCK
 7 = LOS_ENTSONLY_BLOCKSCAN
-8 = ?               （队友描边行用的值，枚举范围外）
+8 = ?               （row 50 用的值，枚举范围外，实测穿墙）
 ```
+
+### 3.5 关键行数据（本版本实测）
+
+| 行 | functionBits | byte3 | color | visibility | 用途 |
+|---|---|---|---|---|---|
+| **28** | `0x40408C8B` | 0x40 | (0.64, 0.86, 0.69) | 0 | 队友原生蓝色描边 |
+| **50** | `0xC040670F` | **0xC0** | (1.0, 0.1, 0.0) | 8 | **唯一可用于模型描边的行** |
+| 70 | `0x40207992` | 0x40 | (1.0, 0.8, 0.24) | 2 | 只有 UI 标记变色 |
+| 82 | `0x40407992` | 0x40 | (1,0,0) | 2 | 不渲染 |
+
+**穿墙行全表（visibility=2）**：30 / 31 / 32 / 45 / 68 / 70 / 82 —— 全部 byte3 = 0x40，模型描边都渲染不出来。
 
 ---
 
@@ -156,99 +186,54 @@
 ### 4.1 环境准备
 
 ```
-1. kdmapper 映射驱动（必须在游戏启动前，EAC 起来后映射会失败）
-   驱动: bin/mdump.sys
-2. 启动 overlay: bin/overlay.exe
-3. 启动 Apex → 进入对局（靶场不行，见第五节）
+1. kdmapper 映射 bin/mdump.sys（必须在游戏启动前，EAC 起来后映射会失败）
+2. 启动 Apex → 进对局
+3. 不需要启动 overlay（纯内存写入方案）
 ```
 
-### 4.2 每局必做：识别本地玩家
+### 4.2 全自动流程（推荐）
 
 ```
-findlocal
+进对局后驱动自动执行：
+  FindLocal       → 识别本地玩家（相机 + 脚底坐标空间特征）
+  读我方队伍号     → 从本地实体 +0x340
+  Scan32          → 堆内搜 0xC040670F 定位全局表（约 122~134 秒）
+  GlowSysTick     → 每 240ms 刷新一次全部玩家实体
 ```
 
-输出示例：
+日志示例：
 
 ```
-idx=285 inst=0xF0D800A0 ser=1 hp=100 team=2
-cam=(-33138.44, 9064.79, 5366.30)
-org=(-33140.84, 9057.31, 5304.62) dz=61.68
+[mdump] findlocal slots=65536 nonnull=7436 candidates=3 good=1
+[auto] 我方队伍 = 2
+[auto] 扫描高亮表（仅一次）...
+[auto] 表基址 = 0x29496154  扫描耗时 133996 ms
+[auto] 已自动开启 team=2 maxDist=300米
+[glowsys] pass=336 已写=2 已就绪=21 队友=2 距离外=4 限流=0
 ```
 
-**判据**：`cam` 与 `org` 的 XY 几乎相同、Z 差 50~70、hp=100、唯一候选。
+### 4.3 主循环每 240ms 做的事
 
-驱动会自动缓存该索引，ESP 随即恢复（`esp tick ok=1`）。
-
-> ⚠ 每局 `idx` / `ser` 都会变，必须重跑。
-
-### 4.3 枚举玩家实体
-
-```
-ent <玩家vtable>
-```
-
-玩家 vtable = `module_base + 0x30C1150`。
-
-`module_base` 从 `kmaplog.txt` 的 `esp loop start, module=0x...` 取。
-
-### 4.4 区分敌我
-
-```
-hptest 0x<实体>
-```
-
-读 `m_iTeamNum`：与我方相同 = 队友，不同 = 敌人。
-
-### 4.5 应用高亮（单实体）
-
-```
-glowhit 0x<实体> 50
-```
-
-自动完成：备份 → 写 5 个字段 → 回读校验 → 打印提示。
-
-### 4.6 全图应用（推荐）
-
-一次写入 24 字节覆盖全部字段：
-
-```
-w 0x<实体+0x2A0> 3232FF083232FF08030000000000803F0000000001000000
-```
-
-字节分解：
-
-```
-32 32 FF 08    contexts[0]=50, contexts[1]=50, [2]=FF, [3]=08
-32 32 FF 08    （镜像副本，引擎会同步）
-03 00 00 00    focused = 3 (bit0|bit1)
-00 00 80 3F    fadeDuration = 1.0f
-00 00 00 00    （填充）
-01 00 00 00    parity = 1
-```
-
-配合队伍伪装：
-
-```
-w 0x<实体+0x340> 02000000        // m_iTeamNum = 我方队伍号
-```
-
-**顺序**：先写 team，再写高亮。
-
-### 4.7 观察
-
-```
-立即观察即可（本轮实测确认会持续高亮）
-如果没变化：对目标造成伤害触发 gather，等 10 秒
+```c
+枚举 C_Player
+  → 校验 vtable == 玩家类 vtable
+  → 校验 team ∈ 1~60、hp ∈ 0~200
+  → 距离过滤（默认 300 米）
+      超出 → 还原原始队伍号（防止残留蓝色描边）→ 跳过
+  → 队友 → 跳过，保持原生
+  → 读取当前 contexts/focused/fade
+      三项都正确 → 本轮完全不写
+      否则 → 一次性写 0x2A0~0x2B7 共 0x18 字节
+  → 单轮最多写 24 个实体，实体间间隔 2ms
 ```
 
 ---
 
 ## 五、靶场为什么不行
 
-**结论：训练场假人（`CPracticeDummy` / `CTrainingDummy`）无法用于验证。**
+**结论：训练场假人（`CPracticeDummy`）无法用于验证。**
 
-实测数据：
+实测：
 
 | 组 | 配置 | 结果 |
 |---|---|---|
@@ -256,72 +241,86 @@ w 0x<实体+0x340> 02000000        // m_iTeamNum = 我方队伍号
 | B | contexts[1]=28, focused=2 | 无描边 |
 | C | contexts[0]=8, focused=1 | 无描边 |
 
-假人的红色穿墙剪影是 **`CPracticeDummy` 类内置的渲染标记**，与 `DT_HighlightSettings` 无关。写入该结构体不会产生描边，某些情况下还会覆盖掉原有红剪影。
+假人的红色穿墙剪影是 `CPracticeDummy` 类内置的渲染标记，与 `DT_HighlightSettings` 无关。
 
 **→ Glow 只能在正式对局、对真实 `C_Player` 验证。**
 
 ---
 
-## 六、踩过的坑（重要，避免重复）
+## 六、踩过的坑（重要）
 
 ### 6.1 方向性错误
 
-| # | 错误认知 | 实际情况 | 代价 |
-|---|---|---|---|
-| 1 | `contexts[0]` 是描边行 | **`contexts[1]` 才是** | 前几轮全部无效 |
-| 2 | `+0x10~+0x18` 是第二组颜色 color2 | **是 `param1` 效果参数** | 覆盖它会破坏效果 |
-| 3 | 队伍过滤在 `flags` 字段 | `flags=0`，不在那里 | — |
-| 4 | `visibility=2` 可以解除限制 | **配 row50 会触发引擎断言崩溃** | 崩了 3 次 |
-| 5 | 写完立即生效 | **需要事件触发 gather** | 导致第 145 节错误结论 |
-| 6 | 假人被 gather 硬排除 | 部分成立，但其红剪影来自别的系统 | — |
+| # | 错误认知 | 实际情况 |
+|---|---|---|
+| 1 | `contexts[0]` 是描边行 | **`contexts[1]` 才是** |
+| 2 | `+0x10~+0x18` 是 param1 | TingCPP 定义为 **color2** |
+| 3 | 队伍过滤在 `flags` 字段 | `flags=0`，不在那里 |
+| 4 | `visibility=2` 单独改能解除限制 | 会触发引擎断言崩溃 |
+| 5 | 写完立即生效 | 需要 parity 翻转 |
+| 6 | 假人被 gather 硬排除 | 部分成立，但其红剪影来自别的系统 |
+| 7 | 改 m_iTeamNum 会锁死蓝色分支 | **不成立**，row 50 照样能渲染 |
+| 8 | 复制行可以用 | **引擎只认原生 0~102 行** |
+| 9 | row 82 是最好的敌人行（社区资料） | **本版本不渲染，只有 row 50 可以** |
 
-### 6.2 技术性 bug
+### 6.2 技术性 bug（都已修复）
 
-| # | 问题 | 影响 | 修复 |
-|---|---|---|---|
-| 1 | `RtlStringCchVPrintfA` 不支持 `%f` | **所有浮点输出变成字面 `f`**，cam/颜色/param1 全部不可信 | 手写 `F2S()` 转字符串 |
-| 2 | `%lu` 的 `l` 修饰符内核不认 | 计数输出成字面 `u` | 32 位转换时剥离 `l` |
-| 3 | `MemRead` 返回 NTSTATUS 被当布尔 | 校验逻辑恒假，`drawOk` 永远 0 | 用 `NT_SUCCESS()` |
-| 4 | `findlocal` 只在未设置时缓存 idx | 换局后仍用旧 index，ESP `ok=0` | 改为每次覆盖 |
-| 5 | `scan32` 扫到旧进程内存 | 表地址失效 | 游戏重启后必须重跑 scan32 |
+| # | 问题 | 影响 |
+|---|---|---|
+| 1 | `RtlStringCchVPrintfA` 不支持 `%f` | 所有浮点输出变成字面 `f` |
+| 2 | `%lu` 的 `l` 修饰符内核不认 | 计数输出成字面 `u` |
+| 3 | `MemRead` 返回 NTSTATUS 被当布尔 | 校验逻辑恒假 |
+| 4 | `findlocal` 每个候选都覆盖 | 选到最后一个垃圾候选 |
+| 5 | `findlocal` 只在未设置时缓存 idx | 换局后 ESP `ok=0` |
+| 6 | **parity 恒写 0 从不翻转** | **约一半实体不生效** |
+| 7 | **每轮无条件重写 24 个实体** | **约 100 次/秒写入，撞上实体回收导致崩溃** |
+| 8 | **距离计算直接用 `+0x376C`** | **远程玩家读到 (0,0,0)，距离全算错，glow 完全失效** |
+| 9 | **走出范围只停写不还原队伍** | **残留 team=我方 → 显示队友蓝色描边** |
+| 10 | `ROW_DOWN = 70` | **row 70 无 postProcess → 回退成蓝色** |
+| 11 | 驱动等待超时 30 分钟 | 映射后隔太久启动游戏会失效 |
 
 ### 6.3 环境性坑
 
-| # | 问题 | 现象 | 解决 |
-|---|---|---|---|
-| 1 | kmaplog.txt 重启后残留 | `start-all.ps1` 误判「已映射」跳过映射 | 比较日志时间与开机时间 |
-| 2 | overlay 点击穿透失效 | 全屏区域无法点击 | `WS_EX_LAYERED` + `SetLayeredWindowAttributes` |
-| 3 | PSO 缓存只在正常退出时写入 | 每次启动重编译着色器 | 永远用游戏内菜单退出，不要强杀 |
-| 4 | 实体地址churn 快 | 几分钟后就失效 | 枚举后立即操作 |
-
-### 6.4 PowerShell 陷阱
-
-| 陷阱 | 说明 |
-|---|---|
-| `[uint64]0xAD4E5060` | 溢出成负数 → 用 `[Convert]::ToUInt64("AD4E5060",16)` |
-| 函数名 `H` / `RD` | 撞内置别名（`h`=Get-History, `rd`=Remove-Item）→ 换名 |
-| `"{0,-12:X}"` | 格式串非法 → 用 `{0:X}` |
+| # | 问题 | 解决 |
+|---|---|---|
+| 1 | kmaplog.txt 重启后残留 | 比较日志时间与开机时间 |
+| 2 | **kdmapper.exe 被杀软删除** | 重新编译（源码在 `kdmapper/`） |
+| 3 | 实体地址 churn 极快 | 扫到必须立刻写 |
+| 4 | 高亮表只在对局加载时创建 | 大厅 scan32 会 `hits=0` |
+| 5 | `sc_req.txt` 快速连发会丢包 | 每条间隔 2~3 秒并验证日志 |
+| 6 | 驱动映射后等待超时 | 已改为 24 小时 |
 
 ---
 
 ## 七、崩溃模式
 
-### 7.1 两种触发断言的操作
+### 7.1 观测到的崩溃
 
 ```
-1. functionBits=0xC040670F + visibility=2       （非法组合）
-2. contexts[N] = 0xFF                           （非法行号）
+0x80000003  STATUS_BREAKPOINT   Fault offset 0x2ba2f22
+  → 引擎在高亮上下文解析阶段的断言
+  触发条件：
+    · contexts[N] = 0xFF（非法行号）
+    · functionBits 与 visibility 的非法组合
+    · 对已回收的实体写入 → 污染相邻结构
 ```
 
-**崩溃码**：`0x80000003`（STATUS_BREAKPOINT，`int 3` 断言）
-**崩溃偏移**：`0x2ba2f22`（两次崩溃完全相同，说明校验逻辑集中在同一函数）
-
-### 7.2 后果
+### 7.2 稳定性改进（已实测有效）
 
 ```
-· 游戏立即崩溃
-· psoCache.pso 不更新 → 下次启动重新编译着色器（几分钟）
-· 已写入的实体/表改动全部丢失
+① 单次原子写入
+   0x2A0~0x2B7 共 0x18 字节一次写完，替代 5~6 次独立写入
+   窗口从毫秒级降到微秒级
+
+② 写前重新校验 vtable
+   实体已回收（vtable 不匹配）就放弃本次写入
+
+③ 状态未变则完全跳过（最关键）
+   读取当前 contexts/focused/fade，三项都正确就不写
+   ⇒ 稳态写入量接近 0
+   ⇒ 日志从「已写=24」变成「已写=0 已就绪=21」
+
+④ 单轮限流 24 个 + 实体间 2ms 间隔
 ```
 
 ### 7.3 安全规则
@@ -330,188 +329,142 @@ w 0x<实体+0x340> 02000000        // m_iTeamNum = 我方队伍号
 ✓ contexts 只写 0~127 的有效行号
 ✓ 不只改 visibility 或 functionBits
 ✓ 改表前先 bak，改完确认再继续
-✓ 只改连续的数值字段（颜色、fade 距离）
+✓ 只用原生行，不复制
 ```
 
 ---
 
 ## 八、命令参考
 
-### 8.1 本地玩家
+### 8.1 自动 / 开关
 
 ```
-findlocal              # 扫描识别本地玩家（相机+脚底特征），自动缓存
-setlocal <idx> <ser>   # 手动指定（换局后如果自动识别失败）
+glowoff            暂停（停止自动初始化 + 停止写内存）
+glowon             恢复
+glowauto <队伍号>   手动指定队伍并开启
+glowsys on T [米]  手动指定队伍与距离（默认 300 米）
+glowsys off        停止主循环
 ```
 
-### 8.2 实体
+### 8.2 调色与表操作
 
 ```
-ent 0x<vtable>         # 枚举指定类的全部实体 → sc_ents.txt
-cla                    # 类普查：按 vtable 分组统计 → sc_classes.txt
-hptest 0x<实体>         # dump 血量/队伍/位置等字段 → sc_hp.txt
-findteam <team>        # 按团队号扫实体 → sc_findteam.txt
-glowfields 0x<实体>     # dump 高亮结构 0x1C0~0x2C7
+glowcolor <R> <G> <B>   运行时改 row 50 颜色（0~255），立即生效
+glowsetup               把 row 70 改成荧光金（当前 ROW_DOWN 已改 50，此命令基本不用）
+bak 0x<addr> <len>      字节级备份
+restore                 还原字节级备份
 ```
 
-### 8.3 高亮
+### 8.3 诊断
 
 ```
-glowhit 0x<实体> <row>  # 一键应用高亮模板（自动备份+校验）
-restoree                # 还原实体高亮字段
-einfo                   # 查看实体备份内容
-glow <0x实体> <row>     # 简易版，持续每 tick 维持（无备份）
-glowoff                 # 关闭维持
-```
-
-### 8.4 全局表
-
-```
-scan32 0xC040670F          # 堆内搜行 50 特征码 → 表基址
-tabedit.ps1 -Base 0x... -Row 28 -Action dump     # 读整行
-tabedit.ps1 -Base 0x... -Row 28 -Action green    # 备份+改颜色
-tabedit.ps1 -Action restore                      # 还原表
-bak 0x<addr> <len>         # 字节级备份
-restore                    # 还原字节级备份
-```
-
-### 8.5 内存读写
-
-```
-p 0x<addr>             # 探测 64 字节（status + first8）
-w 0x<addr> <hexbytes>  # 写入
-r / q                  # 其它读取
-possel / locsel / glowsel  # 运行时切换偏移
+findlocal                  扫描识别本地玩家 → sc_findlocal.txt
+setlocal <idx> <ser>       手动指定
+ent 0x<vtable>             枚举指定类全部实体 → sc_ents.txt
+hptest 0x<实体>             血量/队伍/位置 → sc_hp.txt
+glowfields 0x<实体>         dump 高亮结构 → sc_glowfields.txt
+near [米]                  列出附近敌人的距离/高度差 → sc_near.txt
+findptrs 0x<值>            在模块 PE 可写段里找指针 → sc_findptrs.txt
+dumpblk 0x<addr> <len>     导出内存块 → sc_dump.txt
+scan32 0xC040670F          堆内搜值定位全局表 → sc_scan32.txt
 ```
 
 ---
 
 ## 九、副作用与风险
 
-### 9.1 队伍伪装的副作用
+### 9.1 小队面板与地图污染（**这套方案的内建代价**）
+
+`m_iTeamNum` 被四个系统共用：高亮管线 / 小队面板 / 小地图 / ReconScan。
+
+**小队面板**：
 
 ```
-1. 敌人被客户端当成队友
-   → 进入小队面板（左侧显示敌人名字）← 意外的好处
-   → ESP 敌我识别失效（全变队友色）
-   → UI 可能异常
-
-2. m_iTeamNum 是 NetVar
-   → 服务器周期性刷回
-   → 需要持续重写才能保持
-
-3. 无法通过 m_iTeamNum 区分敌我
-   → 需在驱动侧缓存一份原始队伍值
+· 每个被伪装的敌人都往面板里加一条（3 条 → 10~30 条）
+· 条目颜色、边框、血条样式与真队友完全一致，无法区分
+· 敌人进出 300 米时条目动态出现/消失
+· 真队友被挤到中间
 ```
+
+**地图**：
+
+```
+· 被伪装的敌人显示为队友标记（小地图 + 按 M 的大地图）
+· 最多同时约 30 个假标记
+· 找不到自己的真队友
+```
+
+**缓解手段**：距离限制（300 米）可减少数量，但无法根治。
+社区确认不存在「只给高亮系统读」的独立队伍字段。
+
+详见 `docs/uc-question-squad-ui.md` 的英文问询稿。
 
 ### 9.2 反作弊风险
 
 ```
 · 实体 RPM 读取（相对低风险）
-· 堆内存写入（中等风险）
-· 全局表写入（较高，共享渲染资源）
+· 堆内存写入（中等）
 · m_iTeamNum 改写（较高，NetVar 异常）
-· 崩溃会留下 dump 文件
+· 全局表写入（高，共享渲染资源）
 ```
 
-### 9.3 稳定性
+### 9.3 性能
 
 ```
-· 每次崩溃丢 psoCache，代价是几分钟重编译
-· 实体地址 churn 快，需即时操作
-· 表地址每次启动变化，需重新 scan32
-```
-
----
-
-## 十、后续优化方向
-
-### 10.1 消除队伍伪装（优先级最高）
-
-**目标**：让敌人出描边但不改 `m_iTeamNum`。
-
-```
-思路：遍历全局表 row 0~127
-     找 visibility != 8 且不需要队伍匹配的行
-     用那种行可能不需要伪装
-```
-
-### 10.2 分离渲染与逻辑的队伍判据
-
-```
-驱动侧缓存每个实体的原始 m_iTeamNum
-ESP 用缓存值判断敌我（准确）
-渲染用伪装值（出描边）
-```
-
-### 10.3 热键控制
-
-```
-F 键：切换「全员伪装 + 描边」开/关
-关闭时还原 m_iTeamNum
-```
-
-### 10.4 自定义颜色
-
-```
-改表的 color 字段（已实测可行）
-或用 contexts[1] 指向自建的绿色/紫色行
-```
-
-### 10.5 稳定性
-
-```
-· 持续重写 m_iTeamNum（因为 NetVar 会被刷回）
-· 检测实体地址失效并自动重新枚举
+· 开局扫描：约 122~134 秒（在 ESP 线程同步执行，期间 ESP 停止）
+· 稳态：写入量接近 0，仅每 240ms 枚举 + 校验
+· 大厅：FindLocal 退避 30 秒一次，非空指针约 319 个，负载可忽略
 ```
 
 ---
 
-## 十一、文件清单
+## 十、已知限制与后续方向
+
+### 10.1 已知限制
 
 ```
-inject-kit/
-  test/mdump.c               驱动源码
-  bin/mdump.sys              编译产物（81920 字节）
-  bin/overlay.exe            DirectComposition overlay
-  overlay/overlay.c          overlay 源码
-  overlay/dc_render.cpp      D3D11 + DComp 渲染
-  build-sc.cmd               驱动编译脚本
-  build-overlay.cmd          overlay 编译脚本
-  start-all.ps1              一键启动（映射驱动 + overlay）
-  sc-send.ps1                驱动请求发送
-  tabedit.ps1                全局表行编辑（带备份）
-  readtab.ps1                表行读取
-  verify.ps1                 一键校验（偏移/骨骼/血量/高亮）
-  quickcheck.ps1             基线采样
+· 开局需等约 2 分钟扫描（在跳伞阶段，不影响游玩）
+· 只有 row 50 一行可用，所有敌人同色
+· 倒地无法用颜色区分（靠姿势判断）
+· 小队面板 / 地图污染无法根治
+· 大厅偶有卡顿（已用数据确认非驱动所致）
+```
 
-refs/
-  apex-offsets-latest.txt    本版本全量偏移表
-  deepwiki-esp/              UC 高亮帖 + 骨骼 Wiki
-  haeryz/                    Haeryz 外部驱动参考
+### 10.2 后续方向
 
-docs/
-  GLOW-COMPLETE-GUIDE.md     本文
-  highlight_reference.md     UC 原文摘录
+```
+[ ] RVA 优化：反查全局指针 RVA，把 2 分钟扫描降到毫秒级
+    已尝试：模块内未找到指向表基址的指针
+    已改进：findptrs 改为只扫 PE 可写数据段
+    下次流程：进对局 → 等自动扫描 → glowoff（确认生效）→ findptrs
+[ ] 小队面板剔除：找 SquadManager 数组，移除伪装的敌人
+[ ] 倒地独立配色：需要找到其他有 postProcess 位的行
+[ ] 血条/护甲显示：走 reconScanRUIs 扫描字典
+[ ] 模型隐藏/白板：需要找 m_fEffects（EF_NODRAW 0x20）
 ```
 
 ---
 
-## 十二、快速上手（TL;DR）
+## 十一、快速上手（TL;DR）
 
 ```
 ① kdmapper 映射 bin/mdump.sys（游戏启动前）
-② 启动 bin/overlay.exe
-③ 启动 Apex，进入对局
-④ cd inject-kit
-⑤ .\sc-send.ps1 后发 findlocal，拿到 idx/ser
-⑥ 发 setlocal <idx> <ser>
-⑦ 算玩家 vtable = module + 0x30C1150
-⑧ 发 ent 0x<vtable>，拿实体列表
-⑨ 对每个实体：
-     w 0x<ent+0x340> 02000000
-     w 0x<ent+0x2A0> 3232FF083232FF08030000000000803F0000000001000000
-⑩ 看画面 → 敌人橙红描边 + 进小队面板
+② 启动 Apex，进对局
+③ 等约 2 分钟（跳伞阶段自动扫描）
+④ 完成。300 米内敌人橙色穿墙描边
 ```
 
-**关键**：第 ⑨ 步的两条写入，缺任何一条都不生效。
+换颜色：
+
+```
+glowcolor 255 0 0       纯红
+glowcolor 255 242 102   荧光金
+glowcolor 0 255 255     青色
+```
+
+调节距离：
+
+```
+glowsys on <队伍号> 200    200 米
+glowsys on <队伍号> 400    400 米
+```
