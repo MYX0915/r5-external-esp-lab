@@ -1,9 +1,10 @@
-﻿# apply-glow.ps1 -- 全图应用：敌人橙(row50) / 倒地绿(row63)
-# 用法: .\apply-glow.ps1 [-EnemyRow 50] [-DownRow 63] [-OurTeam 2]
+﻿# apply-glow.ps1 -- 全图应用：敌人橙(row50) / 倒地橙(row50)
+# 注意：row 63 / row 70 都没有 postProcess 位，模型描边渲染不出来，只能用 row 50
+# 用法: .\apply-glow.ps1 [-EnemyRow 50] [-DownRow 50] [-OurTeam 2]
 
 param(
     [int]$EnemyRow = 50,
-    [int]$DownRow  = 63,
+    [int]$DownRow  = 50,
     [int]$OurTeam  = 2
 )
 

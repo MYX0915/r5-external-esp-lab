@@ -221,13 +221,41 @@ Send-Req "glowoff`r`n"           # 暂停自动初始化
 
 ---
 
+## 脚本说明
+
+### 当前在用
+
+| 脚本 | 用途 |
+|---|---|
+| `inject-kit\启动.cmd` | 一键启动（提权 → 映射驱动） |
+| `inject-kit\start-all.ps1` | 启动逻辑本体；`-WithOverlay` 可启用旧版 2D 方框 |
+| `inject-kit\sc-send.ps1` | 驱动命令发送（原子写入 + ACK 等待 + 重试） |
+| `inject-kit\build-sc.cmd` | 构建内核驱动（VS2022 BuildTools + WDK 26100） |
+| `inject-kit\setup-match.ps1` | 开局准备：智能挑选本地玩家候选 + 校验表基址 + 可选应用行 |
+| `inject-kit\apply-glow.ps1` | 全图一次性应用（不用常驻循环时的备用方案） |
+| `inject-kit\tabedit.ps1` | 全局高亮表行读取 / 备份 / 改色 / 还原 |
+| `inject-kit\readtab.ps1` | 读取表行的 13 个字段 |
+
+### 历史遗留（早期方案，通常不需要）
+
+| 脚本 | 说明 |
+|---|---|
+| `inject-kit\run-apex.ps1` | 早期启动脚本（overlay 时代） |
+| `inject-kit\run-apex-kmap.ps1` | 早期 kdmapper 封装（渲染钩子时代） |
+| `inject-kit\run-sc3.ps1` | 早期第三套启动方案 |
+| `inject-kit\sign.ps1` | 早期驱动签名脚本（当前用 kdmapper，不需要签名） |
+| `inject-kit\verify.ps1` | 早期基线校验（含 overlay、签名检查，已过时） |
+| `inject-kit\quickcheck.ps1` | 早期基线采样 |
+
+---
+
 ## 文档索引
 
-| 文件 | 内容 |
-|---|---|
-| [`Javelin-B方向-资料与问题清单.md`](Javelin-B方向-资料与问题清单.md) | 主体文档，169 节，全部偏移与证伪记录 |
-| [`docs/GLOW-COMPLETE-GUIDE.md`](docs/GLOW-COMPLETE-GUIDE.md) | 高亮系统完整实现指南（十一节） |
-| [`docs/uc-question-squad-ui.md`](docs/uc-question-squad-ui.md) | 小队面板/地图污染问题的英文问询稿 |
-| [`docs/highlight_reference.md`](docs/highlight_reference.md) | UC 原文摘录 |
-| [`注入方案-Javelin环境.md`](注入方案-Javelin环境.md) | 早期进程内注入方案 |
-| [`APEX-近期反作弊分析-复现方案.md`](APEX-近期反作弊分析-复现方案.md) | 反作弊分析 |
+| 文件 | 内容 | 最后更新 |
+|---|---|---|
+| [`Javelin-B方向-资料与问题清单.md`](Javelin-B方向-资料与问题清单.md) | 主体文档，169 节，全部偏移与证伪记录 | 11-30 |
+| [`docs/GLOW-COMPLETE-GUIDE.md`](docs/GLOW-COMPLETE-GUIDE.md) | 高亮系统完整实现指南（十一节） | 11-30 |
+| [`docs/uc-question-squad-ui.md`](docs/uc-question-squad-ui.md) | 小队面板/地图污染问题的英文问询稿 | 11-30 |
+| [`docs/highlight_reference.md`](docs/highlight_reference.md) | UC 原文摘录 + **实测对照（含两处资料纠错）** | 11-30 |
+| [`注入方案-Javelin环境.md`](注入方案-Javelin环境.md) | 早期进程内注入方案（历史） | 11-21 |
+| [`APEX-近期反作弊分析-复现方案.md`](APEX-近期反作弊分析-复现方案.md) | 反作弊分析（历史） | 11-21 |
