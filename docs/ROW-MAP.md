@@ -236,3 +236,24 @@ functionBits = 0x0F 0x67 <radius> 0xC0
 给 152 个武器实体写 contexts=16 → 颜色完全没变
 ⇒ 引擎按类型/稀有度自动绑定行号，实体 contexts 对物品无效
 ```
+---
+
+## 十一、填充模式与穿墙互斥（实测）
+
+```
+outside = 0x67 (103) void_vision_self   → 线框 + 穿墙 ✓
+outside = 0x68 (104) void_vision_solid  → 实体填充 + 失去穿墙 ✗
+```
+
+引擎在 inside=15 分支下，填充着色需要深度测试裁剪模型，
+而穿墙必须跳过深度测试，两者不可兼得。
+
+| 需求 | outside 取值 | 穿墙 | 填充 |
+|---|---|---|---|
+| 透视优先 | 0x67 | ✓ | ✗ |
+| 填充优先 | 0x68 | ✗ | ✓ |
+
+本项目选择 0x67（穿墙）。
+
+想在保留穿墙的前提下增加厚重感，可试调 +0x24/+0x28
+（focusedInside/focusedOutside）或 nearFade/farFade，尚未验证。

@@ -1,4 +1,4 @@
-# r5-external-esp-lab
+﻿# r5-external-esp-lab
 
 Apex Legends（Steam / `r5apex_dx12.exe`，DX12）**外部内存研究工程**。
 
@@ -237,6 +237,7 @@ Send-Req "glowoff`r`n"           # 暂停自动初始化
 - 敌人描边只有 row 50 一行可用，无法按血量分级着色；物资/武器有 9 种类型可独立配色
 - 倒地无法用颜色区分（靠姿势判断）
 - 物资 / 武器 / 假人描边全部穿墙，视野内物品多时可能显得杂乱（可逐行把 byte3 从 0xC0 改回 0x40 恢复遮挡）
+- **填充与穿墙互斥**：outside=0x68 可开启模型实体填充但会失去穿墙（void_vision_solid 需深度测试）；本项目选择穿墙，维持 outside=0x67
 - **小队面板与地图污染**：被伪装的敌人会出现在左侧队友栏和小地图上，且与真队友外观一致，无法区分。这是 `m_iTeamNum` 共用的必然副作用，详见 [`docs/uc-question-squad-ui.md`](docs/uc-question-squad-ui.md)
 - 大厅偶有卡顿（已用数据确认非驱动所致：非空指针仅 319 个）
 
