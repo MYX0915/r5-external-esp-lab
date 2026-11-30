@@ -416,11 +416,26 @@ static ULONG g_sysSpoof = 1;
 static float g_sysMaxDist = 30000.0f;  /* 只伪装这个距离内的敌人（游戏单位，15000≈150米）*/
 static float g_sysSelfPos[3] = {0,0,0};
 static ULONG g_userOff = 0;
-static ULONG g_feedOn  = 0;   /* 默认关闭 feed 文件写入（overlay 已弃用）*/      /* 用户手动关闭（glow off）时置 1，自动初始化会跳过 */
+static ULONG g_feedOn  = 0;
+/* ===== 武器 glow ===== */
+static U64   g_weaponVt      = 0;        /* 武器实体 vtable，用 cla 找到后 weaponvt 设置 */
+static ULONG g_weaponOn      = 0;
+static float g_weaponMaxDist = 15000.0f; /* 武器距离限制，0 表示不限 */
+
+#define WP_MAX_PER_PASS 32
+typedef struct _WPST { U64 Inst; UCHAR Ctx; UCHAR Used; } WPST;
+#define WP_CACHE 192
+static WPST g_wpCache[WP_CACHE];
+static ULONG g_wpPass = 0;   /* 默认关闭 feed 文件写入（overlay 已弃用）*/      /* 用户手动关闭（glow off）时置 1，自动初始化会跳过 */
 static ULONG g_autoTries = 0;         /* 1=伪装 m_iTeamNum（可靠，但敌人会进小队面板）
                                       * 0=改 m_highlightTeamIndex 试试能不能避开 UI */
 /* 每实体的行号缓存，用于判断是否需要翻 parity */
 #define SYS_MAX 96
+/* 高亮行号常量（提前定义，命令处理处也要用）*/
+#define ROW_ENEMY   50   /* (1,0,0) 纯红, visibility=2 ALWAYS 穿墙 */  /* 0xC040670F vis=8 模型描边已实测可渲染 */
+#define ROW_DOWN    50   /* 与敌人同色：row70 无 postProcess 会回退成蓝色 */   /* 原生红+visibility=2，由 glowsetup 改成金黄 → 穿墙 */
+#define ROW_SKIP    0    /* 队友：完全不碰，保持原生 */
+
 #define SYS_MAX_PER_PASS 24   /* 单轮最多写多少个实体，避免跳伞期瞬时压力 */
 typedef struct _SYSROW { U64 Inst; UCHAR Row; UCHAR Used; UCHAR Team; } SYSROW;
 static SYSROW g_sysRow[SYS_MAX];
@@ -683,6 +698,9 @@ static BOOLEAN TabValid(PEPROCESS proc);
 static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team);
 static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value);
+static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt);
+static VOID WeaponTick(PEPROCESS proc, U64 modBase);
+static VOID WpCacheClear(VOID);
 static VOID GlowAutoTick(PEPROCESS proc, U64 modBase);
 static VOID DumpBlk(PEPROCESS proc, U64 addr, ULONG len);
 static VOID GlowColor(PEPROCESS proc, ULONG r, ULONG g, ULONG b);
@@ -1329,6 +1347,55 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 g_feedOn = fv2;
                                 KF("[mdump] feed=%lu (%s)\n", fv2, fv2 ? "写入 sc_feed.bin" : "已关闭");
                             } else K("[mdump] feed: usage feed 0|1\n");
+                        }
+
+                        else if (PrefixIs(p, le, "weaponvt")) {
+                            const UCHAR* qw = p + 8;
+                            U64 wv = 0;
+                            while (qw < le && *qw == ' ') qw++;
+                            if (qw + 1 < le && qw[0] == '0' && (qw[1] == 'x' || qw[1] == 'X')) qw += 2;
+                            while (qw < le) { UCHAR c = *qw; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; wv = wv * 16 + d; qw++; }
+                            if (wv) { g_weaponVt = wv; WpCacheClear(); KF("[mdump] weaponVt = 0x%llX\n", wv); }
+                            else K("[mdump] weaponvt: usage weaponvt 0x<vtable>\n");
+                        }
+                        else if (PrefixIs(p, le, "weaponprobe")) {
+                            /* 对指定 vtable 的实体 dump 高亮结构，用于验证偏移是否一致 */
+                            const UCHAR* qp = p + 11;
+                            U64 pv = g_weaponVt;
+                            while (qp < le && *qp == ' ') qp++;
+                            if (qp + 1 < le && qp[0] == '0' && (qp[1] == 'x' || qp[1] == 'X')) {
+                                qp += 2; pv = 0;
+                                while (qp < le) { UCHAR c = *qp; U64 d;
+                                    if (c >= '0' && c <= '9') d = c - '0';
+                                    else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                    else break; pv = pv * 16 + d; qp++; }
+                            }
+                            if (pv) WeaponProbe(proc, modBaseForNpc, pv);
+                            else K("[mdump] weaponprobe: usage weaponprobe [0x<vtable>]\n");
+                        }
+                        else if (PrefixIs(p, le, "weapon")) {
+                            const UCHAR* qq = p + 6;
+                            ULONG md = 0;
+                            while (qq < le && *qq == ' ') qq++;
+                            if (qq + 1 < le && *qq == 'o' && qq[1] == 'n') {
+                                qq += 2;
+                                if (ParseUOpt(&qq, le, &md) && md >= 10 && md <= 800)
+                                    g_weaponMaxDist = (float)md * 100.0f;
+                                if (!g_weaponVt) {
+                                    K("[mdump] weapon on: 还没设置 vtable，先跑 cla 找到武器类，"
+                                      "再 weaponvt 0x<vtable>\n");
+                                } else {
+                                    g_weaponOn = 1; g_wpPass = 0; WpCacheClear();
+                                    KF("[mdump] weapon ON vt=0x%llX maxDist=%lu米 row=%lu\n",
+                                       g_weaponVt, (ULONG)(g_weaponMaxDist/100.0f), ROW_ENEMY);
+                                }
+                            } else {
+                                g_weaponOn = 0;
+                                K("[mdump] weapon OFF\n");
+                            }
                         }
                         else if (PrefixIs(p, le, "glowoff")) {
                             g_userOff = 1; g_sysOn = 0;
@@ -3565,9 +3632,6 @@ static VOID GlowSetupOld(PEPROCESS proc)
  *   row 63  (0,1,0)   vis=0         → 队友，绿
  *   row 43  (1,0.8,0.24) vis=0      → 倒地，金黄
  */
-#define ROW_ENEMY   50   /* (1,0,0) 纯红, visibility=2 ALWAYS 穿墙 */  /* 0xC040670F vis=8 模型描边已实测可渲染 */
-#define ROW_DOWN    50   /* 与敌人同色：row70 无 postProcess 会回退成蓝色 */   /* 原生红+visibility=2，由 glowsetup 改成金黄 → 穿墙 */
-#define ROW_SKIP    0    /* 队友：完全不碰，保持原生 */
 
 static UCHAR SysPickRow(int team, ULONG sysTeam, ULONG bleed, int hp)
 {
@@ -4201,6 +4265,166 @@ static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters)
     ExFreePoolWithTag(out, 'nrOU');
 }
 
+
+/* 查询/更新武器状态缓存（用于判断是否需要写入） */
+static UCHAR WpCacheGet(U64 inst)
+{
+    ULONG i;
+    for (i = 0; i < WP_CACHE; i++)
+        if (g_wpCache[i].Used && g_wpCache[i].Inst == inst) return g_wpCache[i].Ctx;
+    return 0;
+}
+static VOID WpCacheSet(U64 inst, UCHAR row)
+{
+    ULONG i, slot = WP_CACHE;
+    for (i = 0; i < WP_CACHE; i++) {
+        if (g_wpCache[i].Used && g_wpCache[i].Inst == inst) { g_wpCache[i].Ctx = row; return; }
+        if (!g_wpCache[i].Used && slot == WP_CACHE) slot = i;
+    }
+    if (slot < WP_CACHE) { g_wpCache[slot].Inst = inst; g_wpCache[slot].Ctx = row; g_wpCache[slot].Used = 1; }
+}
+static VOID WpCacheClear(VOID) { RtlZeroMemory(g_wpCache, sizeof(g_wpCache)); }
+
+/* 武器 glow 主循环
+ * 与玩家 glow 的关键差异：不做 m_iTeamNum 伪装
+ * 武器实体不会被注册进 squad 数组，因此没有小队面板 / 地图污染
+ */
+static VOID WeaponTick(PEPROCESS proc, U64 modBase)
+{
+    PUCHAR buf;
+    U64 arrVa;
+    ULONG off, written = 0, ready = 0, far = 0, capped = 0, invalid = 0;
+    UCHAR row = (UCHAR)(ROW_ENEMY & 0xFF);
+
+    if (!g_weaponOn || !g_weaponVt) return;
+    arrVa = modBase + RVA_ENTITY_ARRAY;
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'wpBF');
+    if (!buf) return;
+
+    for (off = 0; off < 0x200000; off += 0x10000) {
+        SIZE_T got = 0;
+        ULONG k;
+        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+                                            buf, 0x10000, KernelMode, &got)) || got != 0x10000)
+            continue;
+        for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
+            U64 inst = *(U64*)(buf + k);
+            U64 vt = 0;
+            UCHAR blk[0x18], cur[4];
+            ULONG focused = 3, parity = 0, curFoc = 0, pcur = 0;
+            float fd = 1.0f, curFade = 0.0f;
+            BOOLEAN needWrite = FALSE;
+
+            if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+            if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || vt != g_weaponVt) continue;
+
+            /* 距离过滤：读不到坐标就不过滤（武器可能没有标准位置字段） */
+            if (g_weaponMaxDist > 0.0f && g_sysSelfPos[0] != 0.0f) {
+                float wp[3] = {0,0,0};
+                if (ReadEntPos(proc, inst, wp)) {
+                    float dx = wp[0]-g_sysSelfPos[0], dy = wp[1]-g_sysSelfPos[1], dz = wp[2]-g_sysSelfPos[2];
+                    if (dx*dx + dy*dy + dz*dz > g_weaponMaxDist * g_weaponMaxDist) { far++; continue; }
+                }
+            }
+
+            if (written >= WP_MAX_PER_PASS) { capped++; continue; }
+
+            MemRead(proc, inst + 0x2A0, cur, 4);
+            MemRead(proc, inst + 0x2A8, &curFoc, 4);
+            MemRead(proc, inst + 0x2AC, &curFade, 4);
+            MemRead(proc, inst + 0x2B4, &pcur, 4);
+
+            if (cur[0] != row || cur[1] != row)     needWrite = TRUE;
+            if (curFoc != 3)                        needWrite = TRUE;
+            if (curFade < 0.99f || curFade > 1.01f) needWrite = TRUE;
+
+            if (!needWrite) { ready++; WpCacheSet(inst, row); continue; }
+
+            if (cur[1] != row) pcur ^= 1;
+
+            RtlZeroMemory(blk, sizeof(blk));
+            blk[0x00] = row; blk[0x01] = row; blk[0x02] = 0xFF; blk[0x03] = 0x08;
+            blk[0x04] = row; blk[0x05] = row; blk[0x06] = 0xFF; blk[0x07] = 0x08;
+            RtlCopyMemory(blk + 0x08, &focused, 4);
+            RtlCopyMemory(blk + 0x0C, &fd, 4);
+            RtlCopyMemory(blk + 0x14, &pcur, 4);
+
+            /* 写前再确认一次 vtable，实体已回收就放弃 */
+            {
+                U64 vtNow = 0;
+                if (!NT_SUCCESS(MemRead(proc, inst, &vtNow, 8)) || vtNow != g_weaponVt) { invalid++; continue; }
+            }
+            MemWrite(proc, inst + 0x2A0, blk, sizeof(blk));
+            SleepMs(1);
+            WpCacheSet(inst, row);
+            written++;
+        }
+    }
+    ExFreePoolWithTag(buf, 'wpBF');
+
+    if ((g_wpPass % 8) == 0)
+        KF("[weapon] pass=%lu 已写=%lu 已就绪=%lu 距离外=%lu 限流=%lu 失效=%lu\n",
+           g_wpPass, written, ready, far, capped, invalid);
+    g_wpPass++;
+}
+
+
+/* weaponprobe：对指定 vtable 的实体 dump 高亮结构 + 位置，验证偏移是否与玩家一致 */
+static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    U64 arrVa;
+    ULONG off, cnt = 0, hit = 0;
+
+    arrVa = modBase + RVA_ENTITY_ARRAY;
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'wpPB');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x8000, 'wpPO');
+    if (!buf || !out) { if(buf)ExFreePoolWithTag(buf,'wpPB'); if(out)ExFreePoolWithTag(out,'wpPO'); return; }
+
+    w = out;
+    w = AppendFmt(w, out + 0x7000, "weaponprobe vt=0x%llX\n", vt);
+
+    for (off = 0; off < 0x200000 && cnt < 24; off += 0x10000) {
+        SIZE_T got = 0;
+        ULONG k;
+        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+                                            buf, 0x10000, KernelMode, &got)) || got != 0x10000)
+            continue;
+        for (k = 0; k + 0x20 <= 0x10000 && cnt < 24; k += 0x20) {
+            U64 inst = *(U64*)(buf + k);
+            U64 v = 0;
+            UCHAR ctx[4] = {0,0,0,0};
+            ULONG foc = 0, par = 0;
+            float fd = 0.0f, pos[3] = {0,0,0};
+            BOOLEAN posOk;
+
+            if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+            if (!NT_SUCCESS(MemRead(proc, inst, &v, 8)) || v != vt) continue;
+            hit++;
+
+            MemRead(proc, inst + 0x2A0, ctx, 4);
+            MemRead(proc, inst + 0x2A8, &foc, 4);
+            MemRead(proc, inst + 0x2AC, &fd, 4);
+            MemRead(proc, inst + 0x2B4, &par, 4);
+            posOk = ReadEntPos(proc, inst, pos);
+
+            w = AppendFmt(w, out + 0x7000,
+                "0x%llX ctx=%02X %02X %02X %02X foc=%lu fade=%.2f par=%lu pos=%s(%.0f,%.0f,%.0f)\n",
+                inst, ctx[0], ctx[1], ctx[2], ctx[3], foc, fd, par,
+                posOk ? "" : "INVALID", pos[0], pos[1], pos[2]);
+            cnt++;
+        }
+    }
+    w = AppendFmt(w, out + 0x7000, "matched=%lu\n", hit);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_weaponprobe.txt", out, (ULONG)(w - out) + 1);
+    KF("[weaponprobe] done vt=0x%llX matched=%lu\n", vt, hit);
+    ExFreePoolWithTag(buf, 'wpPB');
+    ExFreePoolWithTag(out, 'wpPO');
+}
+
 static VOID AutoGlowAll(PEPROCESS proc)
 {
     UCHAR row = (UCHAR)(g_autoRow & 0xFF);
@@ -4344,6 +4568,8 @@ static VOID EspLoop(PEPROCESS proc0, U64 modBase0)
             if ((tick % 15) == 0) AutoGlowAll(proc);
             /* 内存写入型 ESP：每 15 tick（约 240ms）跑一轮 */
             if (g_sysOn && (tick % 15) == 0) GlowSysTick(proc, modBase);
+            /* 武器 glow：每 15 tick 一轮，不做队伍伪装 */
+            if (g_weaponOn && (tick % 15) == 0) WeaponTick(proc, modBase);
             RtlCopyMemory(g_entList, s_ent, sizeof(s_ent));
         }
         f.Count = g_entCount;
