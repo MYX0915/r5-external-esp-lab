@@ -698,6 +698,8 @@ static BOOLEAN TabValid(PEPROCESS proc);
 static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team);
 static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value);
+static NTSTATUS SetRowColor(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b);
+static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r, ULONG g, ULONG b);
 static VOID FindWeapon(PEPROCESS proc, U64 modBase);
 static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt);
 static VOID WeaponTick(PEPROCESS proc, U64 modBase);
@@ -1351,6 +1353,31 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         }
 
 
+
+                        else if (PrefixIs(p, le, "rowcolor")) {
+                            const UCHAR* q = p + 8;
+                            ULONG rw = 999, cr = 999, cg = 999, cb = 999;
+                            if (ParseUOpt(&q, le, &rw) && ParseUOpt(&q, le, &cr) &&
+                                ParseUOpt(&q, le, &cg) && ParseUOpt(&q, le, &cb)) {
+                                NTSTATUS st = SetRowColor(proc, rw, cr, cg, cb);
+                                KF("[mdump] rowcolor row=%lu rgb=(%lu,%lu,%lu) status=0x%08X\n",
+                                   rw, cr, cg, cb, (unsigned)st);
+                            } else K("[mdump] rowcolor: usage rowcolor <row 0-127> <R> <G> <B>\n");
+                        }
+                        else if (PrefixIs(p, le, "lootcolor")) {
+                            const UCHAR* q = p + 9;
+                            const UCHAR* nm; ULONG nl;
+                            ULONG cr = 999, cg = 999, cb = 999;
+                            while (q < le && *q == ' ') q++;
+                            nm = q;
+                            while (q < le && ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
+                                              (*q >= '0' && *q <= '9'))) q++;
+                            nl = (ULONG)(q - nm);
+                            if (nl && ParseUOpt(&q, le, &cr) && ParseUOpt(&q, le, &cg) && ParseUOpt(&q, le, &cb))
+                                LootColor(proc, nm, nl, cr, cg, cb);
+                            else K("[mdump] lootcolor: usage lootcolor <type> <R> <G> <B>\n"
+                                   "  type: weapon dummy tier1 legend airdrop t234 ammo\n");
+                        }
                         else if (PrefixIs(p, le, "findweapon")) {
                             FindWeapon(proc, modBaseForNpc);
                         }
@@ -4559,6 +4586,81 @@ static VOID FindWeapon(PEPROCESS proc, U64 modBase)
     KF("[findweapon] done local=0x%llX hits=%lu\n", localInst, hits);
     ExFreePoolWithTag(lbuf, 'fwLB');
     ExFreePoolWithTag(out, 'fwOU');
+}
+
+
+/* 把表的某一行颜色改成 (r,g,b)，各分量 0~255
+ * 只改 +0x04/+0x08/+0x0C 三个 float，不动 functionBits / visibility */
+static NTSTATUS SetRowColor(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b)
+{
+    float c[3];
+    UCHAR buf[0x34];
+    ULONG fb = 0, vis = 0;
+
+    if (!g_tabBase) return STATUS_UNSUCCESSFUL;
+    if (row > 127) return STATUS_INVALID_PARAMETER;
+
+    if (!NT_SUCCESS(MemRead(proc, g_tabBase + (U64)row * 0x34ULL, buf, 0x34)))
+        return STATUS_UNSUCCESSFUL;
+    RtlCopyMemory(&fb, buf + 0x00, 4);
+    RtlCopyMemory(&vis, buf + 0x30, 4);
+    if (fb == 0) return STATUS_NOT_FOUND;      /* 空行不碰 */
+
+    c[0] = (float)r / 255.0f;
+    c[1] = (float)g / 255.0f;
+    c[2] = (float)b / 255.0f;
+    RtlCopyMemory(buf + 0x04, &c[0], 4);
+    RtlCopyMemory(buf + 0x08, &c[1], 4);
+    RtlCopyMemory(buf + 0x0C, &c[2], 4);
+    return MemWrite(proc, g_tabBase + (U64)row * 0x34ULL, buf, 0x34);
+}
+
+/* lootcolor <类型> <R> <G> <B>
+ * 类型：weapon / dummy / tier1 / legend / airdrop / t234 / ammo
+ * 单行类型直接改；段类型遍历整个区间 */
+static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen,
+                      ULONG r, ULONG g, ULONG b)
+{
+    ULONG lo = 0, hi = 0, row, ok = 0;
+
+    if (!g_tabBase) { K("[lootcolor] 表基址未设置\n"); return; }
+
+    #define NMIS(s) (nameLen == (sizeof(s)-1) && !strnicmp_((const char*)name, (s), sizeof(s)-1))
+
+    /* 本版本实测精确行号映射（2026-12-01 逐行二分确认） */
+    if      (NMIS("weapon"))  { lo = 20; hi = 20; }   /* 世界武器：枪架 / 地上枪 */
+    else if (NMIS("tier5"))   { lo = 27; hi = 27; }   /* 五级：金色光束武器 */
+    else if (NMIS("airdrop")) { lo = 54; hi = 54; }   /* 空投武器（= 四级） */
+    else if (NMIS("tier3"))   { lo = 60; hi = 60; }   /* 三级道具 */
+    else if (NMIS("tier2"))   { lo = 67; hi = 67; }   /* 二级道具 */
+    else if (NMIS("ammo"))    { lo = 71; hi = 71; }   /* 子弹 */
+    else if (NMIS("tier1"))   { lo = 79; hi = 79; }   /* 一级道具 */
+    else if (NMIS("dummy"))   { lo = 80; hi = 80; }   /* 训练场假人 */
+    else if (NMIS("tier4"))   { lo = 54; hi = 54; }   /* 四级 = 空投（同一行） */
+    else {
+        K("[lootcolor] 未知类型。可用: weapon tier1 tier2 tier3 tier4 tier5 ammo airdrop dummy\n");
+        return;
+    }
+
+    for (row = lo; row <= hi; row++) {
+        if (NT_SUCCESS(SetRowColor(proc, row, r, g, b))) ok++;
+        if ((row % 8) == 0) SleepMs(1);
+    }
+    KF("[lootcolor] rows %lu~%lu → (%lu,%lu,%lu)  成功 %lu 行\n", lo, hi, r, g, b, ok);
+}
+
+
+static int strnicmp_(const char* a, const char* b, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + 32);
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + 32);
+        if (ca != cb) return (int)(unsigned char)ca - (int)(unsigned char)cb;
+        if (!ca) return 0;
+    }
+    return 0;
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
