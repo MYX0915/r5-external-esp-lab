@@ -1,144 +1,233 @@
 # r5-external-esp-lab
 
-Apex Legends（Steam / `r5apex_dx12.exe`）**外部 ESP 研究工程**：内核驱动读内存 + 用户态 overlay 绘制。
+Apex Legends（Steam / `r5apex_dx12.exe`，DX12）**外部内存研究工程**。
 
-记录从"进程内注入"到"外部 overlay"的完整技术路线、已验证偏移、以及大量已证伪的尝试。
-所有结论都附实测数据（探针状态码 / 差分采样 / 反汇编引用），不做猜测。
+当前主线是**纯内存写入方案**：通过 kdmapper 映射的内核驱动改写实体高亮字段，让引擎自己渲染敌人描边。
+不使用 overlay，不注入 DLL。
+
+所有结论都附实测数据（探针状态码 / 差分采样 / 逐实体回读），不做猜测；已证伪的路径也完整保留。
 
 ---
 
-## 工程结构
+## 当前能力
 
-```
-inject-kit/
-  test/mdump.c        常驻内核驱动（kdmapper 映射）：ESP 数据 + 按需 dump + 探针
-  overlay/overlay.c   外部 overlay：分层窗口 + GDI 双缓冲 + 投影绘制 + 运动平滑
-  sc-send.ps1         请求客户端（原子写入 + ACK 等待 + 重试）
-  build-sc.cmd        内核驱动构建（VS2022 BuildTools + WDK 26100）
-  analysis/           逆向分析脚本（pdata 反查 / capstone 反汇编 / 差分 / 类普查 / pattern）
-Javelin-B方向-资料与问题清单.md   主体文档（79 节，全部偏移与证伪记录）
-注入方案-Javelin环境.md           早期进程内注入方案
-APEX-近期反作弊分析-复现方案.md    反作弊分析
-```
+| 能力 | 状态 | 说明 |
+|---|---|---|
+| **全自动初始化** | ✅ | 启动驱动 + 启动游戏后全自动，无需任何手动操作 |
+| **敌人橙色模型描边** | ✅ | 300 米内，穿墙可见 |
+| **队友原生蓝色描边** | ✅ | 零干预，保持游戏原生 |
+| **走出范围自动还原** | ✅ | 敌人离开 300 米后恢复真实队伍号 |
+| **全局高亮表零污染** | ✅ | 只用原生 row 50，不修改任何行内容 |
+| 外部 overlay（旧方案） | 可用但已弃用 | 代码保留，默认不启动 |
+| 骨骼 / 血条 / 战利品 | ⏳ 待续 | 见"后续" |
+
+---
 
 ## 架构
 
 ```
-┌──────────────┐   sc_req.txt (按需 dump / 探针)   ┌─────────────────┐
-│  PowerShell  │ ───────────────────────────────► │  mdump.sys      │
-│  sc-send.ps1 │ ◄─────────────────────────────── │  (kdmapper 映射)│
-└──────────────┘   kmaplog.txt / scdump\*.bin     └────────┬────────┘
-                                                            │ MmCopyVirtualMemory
-┌──────────────┐   sc_feed.bin（16ms 刷新）                 ▼
-│ overlay.exe  │ ◄──────────────────────────────   r5apex_dx12.exe
-│ (分层窗口)    │
-└──────────────┘
+┌──────────────┐   sc_req.txt（按需命令）        ┌─────────────────┐
+│  PowerShell  │ ─────────────────────────────► │  mdump.sys      │
+│  sc-send.ps1 │ ◄───────────────────────────── │  (kdmapper 映射)│
+└──────────────┘   kmaplog.txt / sc_*.txt       └────────┬────────┘
+                                                          │ MmCopyVirtualMemory
+                                                          ▼
+                                                 r5apex_dx12.exe
+                                                 引擎自己渲染描边
 ```
 
 驱动无设备对象、无 IOCTL，全部走文件 IPC（`C:\ProgramData\`），减少暴露面。
 
+驱动内部有三个线程：
+
+```
+Waiter     等游戏进程（超时 24 小时）→ 找到后进入常驻
+EspLoop    60fps：定位本地玩家 → 自动初始化 → 每 240ms 跑一轮高亮写入
+ReqLoop    轮询 sc_req.txt，执行调试命令
+```
+
+---
+
+## 核心机制
+
+引擎只对「同队实体」渲染模型描边。所以要让敌人出描边，必须五件事同时成立：
+
+```c
+① m_iTeamNum(+0x340)              = 我方队伍号   // 否则不进高亮采集
+② contexts[0]/[1](+0x2A0/+0x2A1)  = 50          // 必须有 postProcess 位的行
+③ focused(+0x2A8)                 = 3
+④ fadeDuration(+0x2AC)            = 1.0f
+⑤ parity(+0x2B4)                 ^= 1           // 行号变了才翻转
+```
+
+**最关键的一条**：`functionBits` 的最高字节（byte3）的 bit31 = postProcess。
+只有带这一位的行才会渲染模型描边，否则只改 UI 标记颜色。
+
+本版本 row 0~102 全扫描：**只有 row 50（`0xC040670F`，byte3 = 0xC0）符合**。
+
+详细机制见 [`docs/GLOW-COMPLETE-GUIDE.md`](docs/GLOW-COMPLETE-GUIDE.md)。
+
+---
+
 ## 已验证偏移（本版本）
 
-| 项目 | 偏移 | 来源 |
+### 实体侧
+
+| 项目 | 偏移 | 备注 |
 |---|---|---|
-| 本地玩家句柄槽 | `模块 + 0x3D3DCD0` | 实测 |
-| 实体数组（stride 0x20） | `模块 + 0x6B515D8` | 实测 + 社区 pattern 双重验证 |
-| 本地玩家全局指针 | `模块 + 0x3EAC660 + 8` | 社区 pattern |
-| 相机位置 | `实体 + 0x1F78` | 实测 + pattern |
-| 视角角度 | `实体 + 0x1F84` / `m_viewangle 0x25C8` | 实测 + pattern |
-| 本地玩家坐标 | `实体 + 0x376C` | 实测（**仅本地玩家**） |
-| **世界坐标（实体通用）** | **`实体 + 0x978`** | **差分法实测，训练场画框成功** |
-| studioHdr | `实体 + 0xFD0` | pattern |
-| 武器句柄 | `实体 + 0x1958 + 0x58 + slot*4` | 实测 |
-| 弹匣 | `武器 + 0x1600` | 实测 |
-| `m_scriptName` | `+0x590` | 社区 dumper |
-| `m_weaponClassName` | `+0x18C0` | 社区 dumper |
+| 实体数组（stride 0x20） | `模块 + 0x6B515D8` | 实测，census 返回 57~60 个 C_Player |
+| 相机位置 | `实体 + 0x1F78` | 实测 |
+| 视角角度 | `实体 + 0x1F84` | 实测 |
+| 世界坐标（通用） | `实体 + 0x978` | **差分法实测，`ReadEntPos` 优先尝试** |
+| 世界坐标（候选） | `实体 + 0x7830` | 候选 |
+| 本��玩家坐标 | `实体 + 0x376C` | **仅本地玩家，远程读到 (0,0,0)** |
+| `m_shieldHealth` | `+0x18C` | |
+| `m_iHealth` | `+0x330` | 倒地时为 0 |
+| `m_iTeamNum` | `+0x340` | **高亮 gather 门槛** |
+| `m_iMaxHealth` | `+0x470` | |
+| `m_lifeState` | `+0x698` | 倒地/死亡读到 2 |
+| `m_bleedoutState` | `+0x27A8` | **实测对倒地恒为 0，不可用** |
+
+### 高亮结构（`DT_HighlightSettings`）
+
+| 项目 | 偏移 |
+|---|---|
+| `m_highlightTeamIndex` | `+0x1D4` |
+| `m_highlightTeamBits` | `+0x1E4` |
+| `m_highlightGenericContexts[0..3]` | `+0x2A0` |
+| `m_highlightFocused` | `+0x2A8` |
+| `m_highlightFadeDuration` | `+0x2AC` |
+| `m_highlightFadeParity` | `+0x2B4` |
+
+### 全局高亮表
+
+```
+stride = 0x34，实测 0~102 行有效
+表在堆上，地址随游戏进程变化
+模块内找不到指向它的指针（RVA 反查未成功）
+⇒ 每次启动需要全堆扫描（约 122~134 秒）
+```
+
+---
 
 ## 方法论
 
-**差分法定位坐标（本工程最关键的手段）**
+**差分法定位坐标**
 
-对全实体做两轮间隔采样，筛"三轴独立变化 且 属世界坐标量级"的浮点三元组：
-
-```python
-# 两轮 dump 后
-D = |A - B|
-mask = world_scale(A) & world_scale(B) & (D > 0.2).all(axis=1) & independent(D)
-```
-
-训练场 3 个假人（类 `0x7FF779A69330`）由此定位到 `+0x978`。
+对全实体做两轮间隔采样，筛「三轴独立变化 且 属世界坐标量级」的浮点三元组。
+训练场 3 个假人由此定位到 `+0x978`。
 
 **探针判定读失败 vs 真零**
 
-dump 在读取失败时会补零，造成大量误判。驱动新增 `p 0x<va>`，直接返回
-`MmCopyVirtualMemory` 的 NTSTATUS：
+驱动 `p 0x<va>` 直接返回 `MmCopyVirtualMemory` 的 NTSTATUS：
 
 ```
 probe 0x2493C0001F54  status=0x8000000D   ← 无效地址（不是"真零"）
 probe 0x132769820     status=0x00000000   ← 正常
 ```
 
-**社区 pattern 表交叉验证**
+**逐实体回读验证**
 
-`ccdescipline/CApexDumpWasm` 的 pattern 直接跑在本版本 `.text` 上，
-`EntityList` / `camera_origin` 两项与实测完全一致，验证了方法可信。
+任何写入后必须回读确认，并区分「字段没写进去」和「写进去了但渲染不生效」。
+第 168 节的蓝色描边问题就是靠逐实体 dump `team` + `contexts` 定位的。
+
+---
 
 ## 已证伪（避免重复投入）
 
 | 路径 | 结论 |
 |---|---|
 | Present / Present1 vtable 钩子 | 本版本不走 swapchain vtable，含真实渲染态验证 |
-| SDK present pattern | 版本不匹配，0 命中 |
-| 远程 / 假人 `+0x376C` | 仅本地玩家有值 |
-| 对象内联骨骼矩阵（4K/32K/128K） | 全无 |
-| 一级指针目标 / 堆形状搜索 | 假阳性（顶点几何，det≈2e7） |
-| `+0x170`（`m_vecAbsOrigin`） | 池编码句柄，probe 返回无效地址 |
-| 相机全局在 `.text` 的读者 | 0 引用（在其他模块） |
+| 复制样式行到空闲槽（row 100+） | 引擎只认原生 0~102 行，副本完全不渲染 |
+| row 82 作为敌人行（社区常见推荐） | 本版本 byte3=0x40 无 postProcess，模型描边不渲染 |
+| 给 row 70 加 postProcess 位（0x40→0xC0） | 仍不渲染 |
+| `m_highlightTeamIndex` / `TeamBits` 单独改 | 只是内部过滤器，不能切换渲染分支 |
+| 训练场假人做 glow 验证 | `CPracticeDummy` 红剪影是类内置标记，与高亮系统无关 |
+| `m_bleedoutState` 判定倒地 | 对倒地玩家恒为 0 |
+| `+0x376C` 读远程玩家坐标 | 只有本地玩家有值，远程读到 (0,0,0) |
+| 大厅里 scan32 定位高亮表 | `hits=0`，表只在对局加载时创建 |
+| 模块内反查表地址指针 | `hits=0`（仅尝试过整镜像扫描，PE 段限定版未验证） |
+
+---
 
 ## 构建与运行
 
 ```cmd
 :: 驱动（需 VS2022 BuildTools + WDK 26100）
 build-sc.cmd mdump
-
-:: overlay
-cl /O2 /Fe:bin\overlay.exe overlay\overlay.c user32.lib gdi32.lib
 ```
 
 ```powershell
-# 映射（需先关闭游戏并停止 EAAntiCheatService）
-sc.exe stop EAAntiCheatService
-kdmapper_Release.exe bin\mdump.sys
+# 一键启动（映射驱动，不启动 overlay）
+.\启动.cmd
 
-# 请求示例
-.\sc-send.ps1 "mod"                 # 导出模块数据段
-.\sc-send.ps1 "heap"                # 导出堆（最大 320MB）
-.\sc-send.ps1 "0x7FF776A00000 0x4000"  # 按地址 dump
-.\sc-send.ps1 "p 0x13370000"        # 探针：返回读取状态码
+# 需要旧版 2D 方框时
+.\start-all.ps1 -WithOverlay
 ```
 
-配置：`C:\ProgramData\sc_overlay.ini` → `fov / boxH / boxW`（每秒热加载）
+```powershell
+# 手动命令示例
+. .\sc-send.ps1
+Send-Req "near 300`r`n"          # 列出 300 米内敌人的距离
+Send-Req "glowcolor 255 0 0`r`n" # row 50 改成纯红
+Send-Req "glowoff`r`n"           # 暂停自动初始化
+```
 
-## 当前状态
+**注意**：`sc_req.txt` 快速连发会丢包，每条之间间隔 2~3 秒并检查日志确认。
 
-| 能力 | 状态 |
-|---|---|
-| 外部 overlay（绿框 + 距离 + 平滑跟随） | ✅ |
-| 训练场假人红框 + 距离 | ✅（`+0x978`） |
-| 实体链 / 武器链 / 弹匣 / 类普查 | ✅ |
-| 诊断工具链（探针 / 差分 / 反汇编 / pattern） | ✅ |
-| 匹配局寻址（实体列表稳定性、玩家类布局） | ⏳ 待续 |
-| 骨骼 / 插值实时坐标 | ⏳ 待续 |
+---
 
-匹配局已知问题：实体实例地址频繁变化、本地实例不在读到的实体列表中，
-说明固定基址 + 索引映射在匹配状态下不稳，需要静态分析补全。
+## 每局流程
+
+```
+① 双击 启动.cmd        （映射驱动，必须在游戏启动前）
+② 启动 Apex → 排一局
+③ 进对局后自动：
+     FindLocal  → 识别本地玩家
+     读我方队伍  → 从本地实体 +0x340
+     Scan32     → 定位全局高亮表（约 2 分钟）
+     GlowSysTick → 每 240ms 刷新全部玩家实体
+④ 300 米内敌人橙色穿墙描边
+```
+
+大厅里驱动会退避到 30 秒试一次 `FindLocal`（非空指针约 319 个，负载可忽略）。
+
+---
+
+## 已知限制
+
+- 开局需等约 2 分钟扫描（跳伞阶段，不影响游玩）
+- 只有 row 50 一行可用，所有敌人同色，无法按血量分级着色
+- 倒地无法用颜色区分（靠姿势判断）
+- **小队面板与地图污染**：被伪装的敌人会出现在左侧队友栏和小地图上，且与真队友外观一致，无法区分。这是 `m_iTeamNum` 共用的必然副作用，详见 [`docs/uc-question-squad-ui.md`](docs/uc-question-squad-ui.md)
+- 大厅偶有卡顿（已用数据确认非驱动所致：非空指针仅 319 个）
+
+---
 
 ## 后续
 
-1. 对离线 `r5apex_dx12.exe` 做静态分析，确定匹配局下的实体列表与玩家类布局
-2. 解析 DataTable 字段表，拿到插值后的每帧坐标（解决 2~4Hz 的更新率限制）
-3. 把驱动写 feed 的 93ms 间隔降到 1~2ms（去掉每 tick 重开文件）
+1. **RVA 优化**：反查全局指针 RVA，把 2 分钟扫描降到毫秒级
+   （已改进 `findptrs` 为只扫 PE 可写数据段，待验证）
+2. **小队面板剔除**：找 `SquadManager` 成员数组，移除伪装敌人条目
+3. **倒地独立配色**：需要找到其他带 postProcess 位的原生行
+4. **血条 / 护甲**：走 `reconScanRUIs` 侦察扫描字典
+5. **模型隐藏 / 白板**：需要找 `m_fEffects`（`EF_NODRAW` = 0x20）
+
+---
 
 ## 说明
 
-纯技术研究与逆向学习记录，仅用于本地离线环境与自建测试。请遵守游戏服务条款与当地法律。
+纯技术研究与逆向学习记录，仅用于本地离线环境与自建测试。
+
+---
+
+## 文档索引
+
+| 文件 | 内容 |
+|---|---|
+| [`Javelin-B方向-资料与问题清单.md`](Javelin-B方向-资料与问题清单.md) | 主体文档，169 节，全部偏移与证伪记录 |
+| [`docs/GLOW-COMPLETE-GUIDE.md`](docs/GLOW-COMPLETE-GUIDE.md) | 高亮系统完整实现指南（十一节） |
+| [`docs/uc-question-squad-ui.md`](docs/uc-question-squad-ui.md) | 小队面板/地图污染问题的英文问询稿 |
+| [`docs/highlight_reference.md`](docs/highlight_reference.md) | UC 原文摘录 |
+| [`注入方案-Javelin环境.md`](注入方案-Javelin环境.md) | 早期进程内注入方案 |
+| [`APEX-近期反作弊分析-复现方案.md`](APEX-近期反作弊分析-复现方案.md) | 反作弊分析 |
