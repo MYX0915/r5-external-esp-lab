@@ -698,6 +698,7 @@ static BOOLEAN TabValid(PEPROCESS proc);
 static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team);
 static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value);
+static VOID FindWeapon(PEPROCESS proc, U64 modBase);
 static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt);
 static VOID WeaponTick(PEPROCESS proc, U64 modBase);
 static VOID WpCacheClear(VOID);
@@ -1349,6 +1350,10 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             } else K("[mdump] feed: usage feed 0|1\n");
                         }
 
+
+                        else if (PrefixIs(p, le, "findweapon")) {
+                            FindWeapon(proc, modBaseForNpc);
+                        }
                         else if (PrefixIs(p, le, "weaponvt")) {
                             const UCHAR* qw = p + 8;
                             U64 wv = 0;
@@ -4423,6 +4428,137 @@ static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt)
     KF("[weaponprobe] done vt=0x%llX matched=%lu\n", vt, hit);
     ExFreePoolWithTag(buf, 'wpPB');
     ExFreePoolWithTag(out, 'wpPO');
+}
+
+
+/* findweapon：从本地玩家内存里找「实体句柄」，反查目标实体的 vtable
+ * 原理：手里拿着/瞄准的武器必然有一个句柄指向武器实体
+ * 输出 (本地偏移, 句柄, 目标实体, 目标vtable)，vtable 频次最高的就是武器类
+ */
+static VOID FindWeapon(PEPROCESS proc, U64 modBase)
+{
+    U64 arrVa, localInst = 0, playerVt = 0;
+    PUCHAR lbuf;
+    CHAR*  out;
+    CHAR*  w;
+    ULONG  off, hits = 0;
+
+    arrVa = modBase + RVA_ENTITY_ARRAY;
+    if (g_localIdx == 0xFFFFFFFFu) { K("[findweapon] 本地玩家未确定\n"); return; }
+    {
+        U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
+        if (!NT_SUCCESS(MemRead(proc, entry, &localInst, 8)) || !localInst) {
+            K("[findweapon] 本地实体读取失败\n"); return;
+        }
+        MemRead(proc, localInst, &playerVt, 8);
+    }
+
+    lbuf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x4000, 'fwLB');
+    out  = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'fwOU');
+    if (!lbuf || !out) { if(lbuf)ExFreePoolWithTag(lbuf,'fwLB'); if(out)ExFreePoolWithTag(out,'fwOU'); return; }
+
+    w = out;
+    w = AppendFmt(w, out + 0xF000, "local=0x%llX playerVt=0x%llX arr=0x%llX\n",
+                  localInst, playerVt, arrVa);
+
+    if (!NT_SUCCESS(MemRead(proc, localInst, lbuf, 0x4000))) {
+        K("[findweapon] 本地玩家内存读取失败\n");
+        ExFreePoolWithTag(lbuf, 'fwLB'); ExFreePoolWithTag(out, 'fwOU'); return;
+    }
+
+    for (off = 0; off + 4 <= 0x4000 && hits < 400; off += 4) {
+        ULONG h;
+        ULONG idx, ser;
+        U64 entry, inst2 = 0, vt = 0;
+        ULONG ser2 = 0;
+
+        RtlCopyMemory(&h, lbuf + off, 4);
+        idx = h & 0xFFFF;
+        ser = h >> 16;
+        if (idx == 0 || idx > 8192) continue;
+        if (ser == 0) continue;
+
+        entry = arrVa + (U64)idx * ENT_STRIDE;
+        if (!NT_SUCCESS(MemRead(proc, entry, &inst2, 8))) continue;
+        if (!inst2 || inst2 < 0x10000 || (inst2 >> 47)) continue;
+        if (!NT_SUCCESS(MemRead(proc, entry + 8, &ser2, 4))) continue;
+        if (ser2 != ser) continue;
+        if (!NT_SUCCESS(MemRead(proc, inst2, &vt, 8)) || !vt) continue;
+        if (vt == playerVt) continue;
+        /* vtable 应该落在模块镜像范围内 */
+        if (vt < modBase || vt > modBase + 0xE000000ULL) continue;
+
+        w = AppendFmt(w, out + 0xF000, "off=0x%04X h=0x%08X inst=0x%llX vt=0x%llX\n",
+                      off, h, inst2, vt);
+        hits++;
+    }
+    w = AppendFmt(w, out + 0xF000, "hits=%lu\n\n", hits);
+
+    /* vtable 频次统计：出现次数多的才是 CWeaponX，viewmodel 频次低 */
+    {
+        U64  vtList[64];
+        ULONG vtCnt[64];
+        U64  vtPos[64];
+        BOOLEAN vtHasPos[64];
+        ULONG nvt = 0, p;
+        LPSTR p2 = out;
+        ULONG ln;
+
+        RtlZeroMemory(vtList, sizeof(vtList));
+        RtlZeroMemory(vtCnt, sizeof(vtCnt));
+        RtlZeroMemory(vtPos, sizeof(vtPos));
+        RtlZeroMemory(vtHasPos, sizeof(vtHasPos));
+
+        /* 重新走一遍候选，统计 */
+        for (p = 0; p + 4 <= 0x4000; p += 4) {
+            ULONG h, idx, ser, ser2 = 0, i2, slot = 64;
+            U64 entry, inst2 = 0, vt = 0;
+            float pos[3] = {0,0,0};
+            BOOLEAN ok;
+
+            RtlCopyMemory(&h, lbuf + p, 4);
+            idx = h & 0xFFFF; ser = h >> 16;
+            if (idx == 0 || idx > 8192 || ser == 0) continue;
+            entry = arrVa + (U64)idx * ENT_STRIDE;
+            if (!NT_SUCCESS(MemRead(proc, entry, &inst2, 8))) continue;
+            if (!inst2 || inst2 < 0x10000 || (inst2 >> 47)) continue;
+            if (!NT_SUCCESS(MemRead(proc, entry + 8, &ser2, 4)) || ser2 != ser) continue;
+            if (!NT_SUCCESS(MemRead(proc, inst2, &vt, 8)) || !vt) continue;
+            if (vt == playerVt) continue;
+            if (vt < modBase || vt > modBase + 0xE000000ULL) continue;
+
+            for (i2 = 0; i2 < nvt; i2++) if (vtList[i2] == vt) break;
+            if (i2 == nvt) {
+                if (nvt >= 64) continue;
+                vtList[nvt] = vt; vtCnt[nvt] = 0; vtHasPos[nvt] = 0;
+                vtPos[nvt * 3] = 0; vtPos[nvt*3+1] = 0; vtPos[nvt*3+2] = 0;
+                nvt++;
+            }
+            vtCnt[i2]++;
+            ok = ReadEntPos(proc, inst2, pos);
+            if (ok) {
+                vtHasPos[i2] = 1;
+                vtPos[i2 * 3] = (U64)(UINT32)pos[0];
+                vtPos[i2 * 3 + 1] = (U64)(UINT32)pos[1];
+                vtPos[i2 * 3 + 2] = (U64)(UINT32)pos[2];
+            }
+        }
+
+        w = AppendFmt(w, out + 0xF000, "# vtable 频次统计（次数多 = 世界武器类；无坐标 = viewmodel）\n");
+        for (p = 0; p < nvt; p++) {
+            w = AppendFmt(w, out + 0xF000, "vt=0x%llX count=%lu hasWorldPos=%s\n",
+                          vtList[p], vtCnt[p], vtHasPos[p] ? "YES" : "NO");
+        }
+        if (nvt == 0) w = AppendFmt(w, out + 0xF000, "（无候选）\n");
+
+        ln = (ULONG)(w - out);
+        (void)p2; (void)ln;
+    }
+
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findweapon.txt", out, (ULONG)(w - out) + 1);
+    KF("[findweapon] done local=0x%llX hits=%lu\n", localInst, hits);
+    ExFreePoolWithTag(lbuf, 'fwLB');
+    ExFreePoolWithTag(out, 'fwOU');
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
