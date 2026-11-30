@@ -1,0 +1,98 @@
+﻿================================================================
+ UC 提问用：仓库与代码路径说明（可直接复制）
+================================================================
+
+
+----------------------------------------------------------------
+【一】直译
+----------------------------------------------------------------
+
+This is my project repository [ ], and these are the corresponding code files for these issues [ ].
+
+
+----------------------------------------------------------------
+【二】带冒号版本
+----------------------------------------------------------------
+
+This is my project repository: [ ]
+The corresponding code files for these issues are here: [ ]
+
+
+----------------------------------------------------------------
+【三】论坛简短写法
+----------------------------------------------------------------
+
+Repo: [ ]
+Relevant code for the issue described above: [ ]
+
+
+----------------------------------------------------------------
+【四】链接对照表（把 [ ] 替换成实际地址）
+----------------------------------------------------------------
+
+Repo:      [GitHub 仓库地址]
+Code:      [mdump.c 文件地址]
+Question:  [uc-question-squad-ui.md 文件地址]
+
+
+----------------------------------------------------------------
+【五】已填写完整版（推荐直接复制这段发帖）
+----------------------------------------------------------------
+
+This is my project repository: https://github.com/MYX0915/r5-external-esp-lab
+
+The corresponding code files for these issues are here:
+
+- Driver source (highlight write logic, GlowSysTick at line 3619):
+  https://github.com/MYX0915/r5-external-esp-lab/blob/main/inject-kit/test/mdump.c
+
+- Issue write-up:
+  https://github.com/MYX0915/r5-external-esp-lab/blob/main/docs/uc-question-squad-ui.md
+
+- Full highlight implementation guide:
+  https://github.com/MYX0915/r5-external-esp-lab/blob/main/docs/GLOW-COMPLETE-GUIDE.md
+
+- UC reference cross-check:
+  https://github.com/MYX0915/r5-external-esp-lab/blob/main/docs/highlight_reference.md
+
+
+----------------------------------------------------------------
+【六】代码位置索引（对方问细节时附上）
+----------------------------------------------------------------
+
+Key code locations in mdump.c:
+
+L3619   GlowSysTick()         main loop, refreshes all player entities every 240ms
+L3732   MemWrite(+0x340)      writes m_iTeamNum = local team
+L3737   UCHAR blk[0x18]       builds the atomic 0x2A0~0x2B7 write block
+L3793   MemWrite(+0x2A0, blk) writes contexts/focused/fade/parity in one go
+L3703   distance filter       restores team and skips when beyond 300m
+L3708   MemWrite(+0x340)      restore m_iTeamNum when leaving range
+L3572   SysPickRow()          row selection (skip teammates / row 50 for enemies)
+L3568   #define ROW_ENEMY 50
+L3569   #define ROW_DOWN  50
+L682    TabValid()            validates global table (reads row50 functionBits)
+
+
+----------------------------------------------------------------
+【七】注意事项
+----------------------------------------------------------------
+
+1. 仓库必须是 public，否则别人打不开链接
+   如果是 private，改成 public，或者直接把文件发过去
+
+2. 三个核心文件路径（相对仓库根目录）
+   inject-kit/test/mdump.c
+   docs/uc-question-squad-ui.md
+   docs/GLOW-COMPLETE-GUIDE.md
+
+3. 如果对方只想要最小信息，发【三】+ 仓库地址即可
+
+
+----------------------------------------------------------------
+【八】可选：一句话补充说明
+----------------------------------------------------------------
+
+The highlight itself works fine (orange through-wall outline confirmed).
+The only open question is how to stop the spoofed enemies from showing up
+in the squad panel and minimap as friendly markers.
