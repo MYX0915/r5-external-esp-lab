@@ -698,8 +698,8 @@ static BOOLEAN TabValid(PEPROCESS proc);
 static VOID GlowAuto(PEPROCESS proc, U64 modBase, ULONG team);
 static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value);
-static NTSTATUS SetRowColor(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b);
-static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r, ULONG g, ULONG b);
+static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb, ULONG radius, ULONG style);
+static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb);
 static VOID FindWeapon(PEPROCESS proc, U64 modBase);
 static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt);
 static VOID WeaponTick(PEPROCESS proc, U64 modBase);
@@ -1359,7 +1359,7 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             ULONG rw = 999, cr = 999, cg = 999, cb = 999;
                             if (ParseUOpt(&q, le, &rw) && ParseUOpt(&q, le, &cr) &&
                                 ParseUOpt(&q, le, &cg) && ParseUOpt(&q, le, &cb)) {
-                                NTSTATUS st = SetRowColor(proc, rw, cr, cg, cb);
+                                NTSTATUS st = SetRowStyle(proc, rw, cr, cg, cb, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0, 0);
                                 KF("[mdump] rowcolor row=%lu rgb=(%lu,%lu,%lu) status=0x%08X\n",
                                    rw, cr, cg, cb, (unsigned)st);
                             } else K("[mdump] rowcolor: usage rowcolor <row 0-127> <R> <G> <B>\n");
@@ -1373,10 +1373,19 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             while (q < le && ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
                                               (*q >= '0' && *q <= '9'))) q++;
                             nl = (ULONG)(q - nm);
-                            if (nl && ParseUOpt(&q, le, &cr) && ParseUOpt(&q, le, &cg) && ParseUOpt(&q, le, &cb))
-                                LootColor(proc, nm, nl, cr, cg, cb);
-                            else K("[mdump] lootcolor: usage lootcolor <type> <R> <G> <B>\n"
-                                   "  type: weapon dummy tier1 legend airdrop t234 ammo\n");
+                            {
+                                ULONG gr = 0xFFFFFFFFUL, gg = 0xFFFFFFFFUL, gb = 0xFFFFFFFFUL;
+                                if (nl && ParseUOpt(&q, le, &cr) && ParseUOpt(&q, le, &cg) && ParseUOpt(&q, le, &cb)) {
+                                    /* 可选：外发光 R G B */
+                                    if (ParseUOpt(&q, le, &gr) && ParseUOpt(&q, le, &gg) && ParseUOpt(&q, le, &gb)) {
+                                        /* 有外发光 */
+                                    } else {
+                                        gr = 0xFFFFFFFFUL; gg = 0xFFFFFFFFUL; gb = 0xFFFFFFFFUL;
+                                    }
+                                    LootColor(proc, nm, nl, cr, cg, cb, gr, gg, gb);
+                                } else K("[mdump] lootcolor: usage lootcolor <type> <R> <G> <B> [glowR glowG glowB]\n"
+                                         "  type: weapon tier1 tier2 tier3 tier4 tier5 ammo airdrop dummy\n");
+                            }
                         }
                         else if (PrefixIs(p, le, "findweapon")) {
                             FindWeapon(proc, modBaseForNpc);
@@ -4591,11 +4600,21 @@ static VOID FindWeapon(PEPROCESS proc, U64 modBase)
 
 /* 把表的某一行颜色改成 (r,g,b)，各分量 0~255
  * 只改 +0x04/+0x08/+0x0C 三个 float，不动 functionBits / visibility */
-static NTSTATUS SetRowColor(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b)
+/* 设置行外观：主色 + 外发光色 + 描边粗细 + 绘制样式
+ *   r/g/b       主色（内层轮廓）
+ *   gr/gg/gb    外发光色（+0x10/+0x14/+0x18），传 0xFFFFFFFF 表示不改
+ *   radius      描边粗细（functionBits byte2），0 表示不改
+ *   style       functionBits byte1（绘制样式 id），0 表示不改
+ */
+static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row,
+                            ULONG r, ULONG g, ULONG b,
+                            ULONG gr, ULONG gg, ULONG gb,
+                            ULONG radius, ULONG style)
 {
-    float c[3];
+    float c[3], c2[3];
     UCHAR buf[0x34];
-    ULONG fb = 0, vis = 0;
+    ULONG fb = 0;
+    BOOLEAN hasGlow = !(gr == 0xFFFFFFFFUL && gg == 0xFFFFFFFFUL && gb == 0xFFFFFFFFUL);
 
     if (!g_tabBase) return STATUS_UNSUCCESSFUL;
     if (row > 127) return STATUS_INVALID_PARAMETER;
@@ -4603,7 +4622,6 @@ static NTSTATUS SetRowColor(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b
     if (!NT_SUCCESS(MemRead(proc, g_tabBase + (U64)row * 0x34ULL, buf, 0x34)))
         return STATUS_UNSUCCESSFUL;
     RtlCopyMemory(&fb, buf + 0x00, 4);
-    RtlCopyMemory(&vis, buf + 0x30, 4);
     if (fb == 0) return STATUS_NOT_FOUND;      /* 空行不碰 */
 
     c[0] = (float)r / 255.0f;
@@ -4612,6 +4630,19 @@ static NTSTATUS SetRowColor(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b
     RtlCopyMemory(buf + 0x04, &c[0], 4);
     RtlCopyMemory(buf + 0x08, &c[1], 4);
     RtlCopyMemory(buf + 0x0C, &c[2], 4);
+
+    if (hasGlow) {
+        c2[0] = (float)gr / 255.0f;
+        c2[1] = (float)gg / 255.0f;
+        c2[2] = (float)gb / 255.0f;
+        RtlCopyMemory(buf + 0x10, &c2[0], 4);
+        RtlCopyMemory(buf + 0x14, &c2[1], 4);
+        RtlCopyMemory(buf + 0x18, &c2[2], 4);
+    }
+
+    if (radius) buf[0x02] = (UCHAR)(radius & 0xFF);
+    if (style)  buf[0x01] = (UCHAR)(style & 0xFF);
+
     return MemWrite(proc, g_tabBase + (U64)row * 0x34ULL, buf, 0x34);
 }
 
@@ -4619,7 +4650,7 @@ static NTSTATUS SetRowColor(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b
  * 类型：weapon / dummy / tier1 / legend / airdrop / t234 / ammo
  * 单行类型直接改；段类型遍历整个区间 */
 static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen,
-                      ULONG r, ULONG g, ULONG b)
+                      ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb)
 {
     ULONG lo = 0, hi = 0, row, ok = 0;
 
@@ -4643,10 +4674,10 @@ static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen,
     }
 
     for (row = lo; row <= hi; row++) {
-        if (NT_SUCCESS(SetRowColor(proc, row, r, g, b))) ok++;
+        if (NT_SUCCESS(SetRowStyle(proc, row, r, g, b, gr, gg, gb, 0xFF, 0x81))) ok++;
         if ((row % 8) == 0) SleepMs(1);
     }
-    KF("[lootcolor] rows %lu~%lu → (%lu,%lu,%lu)  成功 %lu 行\n", lo, hi, r, g, b, ok);
+    KF("[lootcolor] rows %lu~%lu → (%lu,%lu,%lu) glow(%lu,%lu,%lu) 成功 %lu 行\n", lo, hi, r, g, b, gr, gg, gb, ok);
 }
 
 
