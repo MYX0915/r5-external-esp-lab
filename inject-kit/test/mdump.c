@@ -709,6 +709,7 @@ static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value);
 static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb, ULONG radius, ULONG throughWall);
 static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb);
 static VOID GrenadeReport(float d2, float h, U64 target);
+static VOID NearAll(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx);
 static VOID FindWeapon(PEPROCESS proc, U64 modBase);
 static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt);
@@ -742,6 +743,7 @@ static VOID GlowFields(PEPROCESS proc, U64 ent);
 static VOID BoneScan(PEPROCESS proc, U64 ent);
 static VOID BoneDump(PEPROCESS proc, U64 base, ULONG stride, ULONG idx);
 static BOOLEAN BoneChainSig(PEPROCESS proc, U64 base, ULONG stride, float* headOut, float* originOut);
+static BOOLEAN ParseIOpt(const UCHAR** pp, const UCHAR* end, int* out);
 static BOOLEAN ParseUOpt(const UCHAR** pp, const UCHAR* end, ULONG* out);
 static BOOLEAN GlowRowAddr(PEPROCESS proc, U64 globalVa, ULONG row, U64* entry);
 static VOID GlowSetupRow(PEPROCESS proc, U64 globalVa, ULONG row,
@@ -1367,6 +1369,14 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
 
 
 
+
+                        else if (PrefixIs(p, le, "nearall")) {
+                            const UCHAR* q = p + 7;
+                            ULONG mm = 100;
+                            while (q < le && *q == ' ') q++;
+                            if (!ParseUOpt(&q, le, &mm) || mm < 1) mm = 100;
+                            NearAll(proc, modBaseForNpc, mm);
+                        }
                         else if (PrefixIs(p, le, "grenaded")) {
                             /* 直接按距离测试：grenaded <水平距离u> [高度差u] */
                             const UCHAR* q = p + 8;
@@ -1374,8 +1384,10 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             ULONG hu = 0;
                             while (q < le && *q == ' ') q++;
                             if (ParseUOpt(&q, le, &du) && du > 0) {
-                                ParseUOpt(&q, le, &hu);
-                                GrenadeReport((float)du, (float)hu, 0);
+                                int hs = 0;
+                                if (!ParseIOpt(&q, le, &hs)) hs = 0;
+                                /* 直接传 int 转 float，避免 (ULONG)(-200) 溢出成 42 亿 */
+                                GrenadeReport((float)du, (float)hs, 0);
                             } else K("[mdump] grenaded: usage grenaded <distU> [heightU] e.g. grenaded 1541\n");
                         }
                         else if (PrefixIs(p, le, "grenadecfg")) {
@@ -2546,6 +2558,28 @@ static BOOLEAN ParseUOpt(const UCHAR** pp, const UCHAR* end, ULONG* out)
     }
     *pp = p;
     if (seen) *out = v;
+    return seen;
+}
+
+
+/* 带符号整数解析（支持前导负号），用于高度差等可负参数 */
+static BOOLEAN ParseIOpt(const UCHAR** pp, const UCHAR* end, int* out)
+{
+    const UCHAR* p = *pp;
+    BOOLEAN neg = FALSE, seen = FALSE;
+    int v = 0;
+    while (p < end && *p == ' ') p++;
+    if (p < end && *p == '-') { neg = TRUE; p++; }
+    else if (p < end && *p == '+') { p++; }
+    while (p < end) {
+        UCHAR c = *p;
+        if (c >= '0' && c <= '9') {
+            if (v < 100000) v = v * 10 + (int)(c - '0');
+            seen = TRUE; p++;
+        } else break;
+    }
+    *pp = p;
+    if (seen) *out = neg ? -v : v;
     return seen;
 }
 
@@ -4936,6 +4970,90 @@ static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx)
         if (!best) { K("[grenade] 附近没有可用目标\n"); return; }
         GrenadeReport(SqrtF(bestD2), bestH, best);
     }
+}
+
+
+/* nearall <米>：列出半径内【所有类】的实体及距离（不按玩家 vtable 过滤）
+ * 用于训练场假人等非玩家类的距离测量
+ */
+static VOID NearAll(PEPROCESS proc, U64 modBase, ULONG maxMeters)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    U64 arrVa, localInst = 0;
+    float lp[3];
+    ULONG off, cnt = 0;
+    float maxU = (float)maxMeters * 100.0f;
+
+    arrVa = modBase + RVA_ENTITY_ARRAY;
+    if (g_localIdx == 0xFFFFFFFFu) { K("[nearall] local player unknown, run findlocal\n"); return; }
+
+    {
+        U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
+        if (!NT_SUCCESS(MemRead(proc, entry, &localInst, 8)) || !localInst) {
+            K("[nearall] local entity read failed\n"); return;
+        }
+        if (!ReadEntPos(proc, localInst, lp) && g_sysSelfPos[0] == 0.0f) {
+            K("[nearall] local position unavailable\n"); return;
+        }
+        if (ReadEntPos(proc, localInst, lp) == FALSE) {
+            lp[0] = g_sysSelfPos[0]; lp[1] = g_sysSelfPos[1]; lp[2] = g_sysSelfPos[2];
+        }
+    }
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'naBF');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'naOU');
+    if (!buf || !out) { if(buf)ExFreePoolWithTag(buf,'naBF'); if(out)ExFreePoolWithTag(out,'naOU'); return; }
+
+    w = out;
+    {
+        CHAR sx[20], sy[20], sz[20];
+        F2S(lp[0], 0, sx, sizeof(sx));
+        F2S(lp[1], 0, sy, sizeof(sy));
+        F2S(lp[2], 0, sz, sizeof(sz));
+        w = AppendFmt(w, out + 0xF000, "# self=(%s,%s,%s)\n", sx, sy, sz);
+    }
+
+    for (off = 0; off < 0x200000; off += 0x10000) {
+        SIZE_T got = 0;
+        ULONG k;
+        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+                                            buf, 0x10000, KernelMode, &got)) || got != 0x10000)
+            continue;
+        for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
+            U64 inst = *(U64*)(buf + k);
+            U64 vt = 0;
+            float p[3], dx, dy, dz2, d2;
+            ULONG arrIdx;
+            if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+            if (inst == localInst) continue;
+            if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || !vt) continue;
+            if (vt < modBase || vt > modBase + 0xE000000ULL) continue;
+            if (!ReadEntPos(proc, inst, p)) continue;
+            dx = p[0]-lp[0]; dy = p[1]-lp[1]; dz2 = p[2]-lp[2];
+            d2 = dx*dx + dy*dy + dz2*dz2;
+            if (d2 > maxU * maxU) continue;
+            arrIdx = (ULONG)(off / ENT_STRIDE + k / ENT_STRIDE);
+            {
+                CHAR bd[20], bx[20], by[20], bz[20];
+                F2S(SqrtF(d2), 0, bd, sizeof(bd));
+                F2S(p[0], 0, bx, sizeof(bx));
+                F2S(p[1], 0, by, sizeof(by));
+                F2S(p[2], 0, bz, sizeof(bz));
+                w = AppendFmt(w, out + 0xF000, "idx=%-6lu vt=0x%llX d=%su pos=(%s,%s,%s) inst=0x%llX\n",
+                              arrIdx, vt, bd, bx, by, bz, inst);
+            }
+            cnt++;
+            if (cnt >= 120) goto done;
+        }
+    }
+done:
+    w = AppendFmt(w, out + 0xF000, "count=%lu\n", cnt);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_nearall.txt", out, (ULONG)(w - out) + 1);
+    KF("[nearall] done count=%lu\n", cnt);
+    ExFreePoolWithTag(buf, 'naBF');
+    ExFreePoolWithTag(out, 'naOU');
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
