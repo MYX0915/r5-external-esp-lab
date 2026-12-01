@@ -1214,7 +1214,7 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 if (c >= '0' && c <= '9') d = c - '0';
                                 else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
                                 else break; bv = bv * 16 + d; qx++; }
-                            { ULONG t; if (ParseUOpt(&qx, le, &t)) sz = t; }
+                            { ULONG t; const UCHAR* qsp = qx; while (qsp < le && *qsp == ' ') qsp++; if (ParseUOpt(&qsp, le, &t) && t) { sz = t; qx = qsp; } }
                             while (qx < le && *qx == ' ') qx++;
                             if (qx + 1 < le && qx[0] == '0' && (qx[1] == 'x' || qx[1] == 'X')) qx += 2;
                             while (qx < le) { UCHAR c = *qx; U64 d;
@@ -3621,7 +3621,7 @@ static VOID FindVal(PEPROCESS proc, U64 value, int bits)
     RtlZeroMemory(out, 0x8000); w = out;
     w = AppendFmt(w, out + 0x7000, "findval bits=%d value=0x%llX\n", bits, value);
 
-    while (addr < 0x00007FFFFFFF0000ULL && hits < 256) {
+    while (addr < 0x1000000000ULL && hits < 256) {
         MBINF m; SIZE_T rr = 0;
         U64 base, sz, off;
         RtlZeroMemory(&m, sizeof(m));
