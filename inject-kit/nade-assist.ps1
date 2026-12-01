@@ -70,25 +70,25 @@ $VK_LBUTTON = 0x01
 
 # ---------------- feed 读取（4.5ms，60Hz 数据）----------------
 function Read-Feed {
-    for ($try = 0; $try -lt 4; $try++) {
+    $script:feedErr = ''
+    for ($attempt = 0; $attempt -lt 4; $attempt++) {
         try {
-            $fs = [System.IO.File]::Open($script:FEED, [System.IO.FileMode]::Open,
-                                         [System.IO.FileAccess]::Read,
-                                         [System.IO.FileShare]::ReadWrite)
+            $fs = [System.IO.File]::Open('C:\ProgramData\sc_feed.bin', 'Open', 'Read', 'ReadWrite')
             try {
-                $b = New-Object byte[] 64
-                [void]$fs.Read($b, 0, 64)
+                $buf = New-Object byte[] 64
+                [void]$fs.Read($buf, 0, 64)
             } finally { $fs.Dispose() }
-            $ok = [BitConverter]::ToUInt32($b, 48)
-            if ($ok -eq 0) { return $null }
+            $okv = [BitConverter]::ToUInt32($buf, 48)
+            if ($okv -eq 0) { $script:feedErr = 'ok=0'; return $null }
             return [PSCustomObject]@{
-                CamX  = [BitConverter]::ToSingle($b, 8)
-                CamY  = [BitConverter]::ToSingle($b, 12)
-                CamZ  = [BitConverter]::ToSingle($b, 16)
-                Pitch = [BitConverter]::ToSingle($b, 20)
-                Yaw   = [BitConverter]::ToSingle($b, 24)
+                CamX  = [BitConverter]::ToSingle($buf, 8)
+                CamY  = [BitConverter]::ToSingle($buf, 12)
+                CamZ  = [BitConverter]::ToSingle($buf, 16)
+                Pitch = [BitConverter]::ToSingle($buf, 20)
+                Yaw   = [BitConverter]::ToSingle($buf, 24)
             }
         } catch {
+            $script:feedErr = 'FEEDVAR[' + $script:FEED + '] ' + $_.Exception.Message
             Start-Sleep -Milliseconds 2
         }
     }
@@ -110,7 +110,7 @@ function Read-FloatAt([uint64]$inst, [uint64]$offset) {
     for ($i = 0; $i -lt 40; $i++) {
         Start-Sleep -Milliseconds 8
         try {
-            $fs = [System.IO.File]::Open($script:LOG, 'Open', 'Read', 'ReadWrite')
+            $fs = [System.IO.File]::Open('C:\ProgramData\kmaplog.txt', 'Open', 'Read', 'ReadWrite')
             try {
                 $len = $fs.Length
                 if ($len -le $pos) { continue }
@@ -248,6 +248,7 @@ $lockedName = ''
 $lastRefresh = Get-Date
 $startAt = Get-Date
 $script:hbAt = Get-Date
+$script:lastFeed = $null
 $loopCount = 0
 
 while ($true) {
@@ -260,6 +261,16 @@ while ($true) {
     if (-not $fixedTarget -and ((Get-Date) - $lastRefresh).TotalSeconds -ge $RefreshSec) {
         $dummies = Get-Dummies
         $lastRefresh = Get-Date
+    }
+
+    $script:lastFeed = Read-Feed
+    if ($null -eq $script:lastFeed) {
+        if (((Get-Date) - $script:hbAt).TotalSeconds -ge 1.5) {
+            $script:hbAt = Get-Date
+            Set-Status ("HB loop=" + $loopCount + " FEED=NULL " + $script:feedErr)
+        }
+        Start-Sleep -Milliseconds 20
+        continue
     }
 
     $Shift = [NadeAim3]::Down($VK_SHIFT)
@@ -281,8 +292,8 @@ while ($true) {
     if (-not $active) {
         $active = $true
         $justActivated = $true
-        $f0 = Read-Feed
-        if (-not $f0) { $active = $false; Start-Sleep -Milliseconds 20; continue }
+        $f0 = $script:lastFeed
+        if (-not $f0) { Write-Host "  ⚠ feed 无数据" -ForegroundColor DarkYellow; Set-Status "FAIL feed 无数据"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 40; continue }
 
         # 手持检查默认关闭（曾因 p 命令偶发失败而永久封锁，导致热键静默失效）
         $heldOk = $true
@@ -332,9 +343,7 @@ while ($true) {
 
     if ($null -eq $lockedPitch) { Start-Sleep -Milliseconds 20; continue }
 
-    $f = Read-Feed
-    if (-not $f) { Start-Sleep -Milliseconds 20; continue }
-
+    $f = $script:lastFeed
     $pitch = $f.Pitch
     $diff = $lockedPitch - $pitch
     if ([math]::Abs($diff) -le $ToleranceDeg) { Start-Sleep -Milliseconds 4; continue }
