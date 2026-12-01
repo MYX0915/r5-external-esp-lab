@@ -26,7 +26,7 @@ param(
     [int]$RefreshSec       = 15,
     [int]$DurationSec      = 0,
     [ValidateSet('low','high','fuse')]
-    [string]$Arc = 'low',
+    [string]$Arc = 'fuse',
     [switch]$CheckHeld,
 
     [double]$FixedTargetX = 0,
@@ -230,9 +230,7 @@ Write-Host ""
 Send-Fast "feed 1`r`n"
 Start-Sleep -Milliseconds 600
 
-$feed = Read-Feed
-if (-not $feed) { Write-Host "✗ feed 无数据（游戏可能不在对局中）" -ForegroundColor Red; exit 1 }
-Write-Host ("feed 正常: cam=({0:N0},{1:N0},{2:N0})  pitch={3:N1}  yaw={4:N1}" -f $feed.CamX, $feed.CamY, $feed.CamZ, $feed.Pitch, $feed.Yaw) -ForegroundColor Green
+# feed 仅用于启动时的位置参考，不可用时不影响（改用 findlocal + p 命令）
 
 $localInst = Get-LocalInst
 if ($localInst -eq 0) { Write-Host "✗ 找不到本地玩家实体" -ForegroundColor Red; exit 1 }
@@ -280,15 +278,6 @@ while ($true) {
         $lastRefresh = Get-Date
     }
 
-    $script:lastFeed = Read-Feed
-    if ($null -eq $script:lastFeed) {
-        if (((Get-Date) - $script:hbAt).TotalSeconds -ge 1.5) {
-            $script:hbAt = Get-Date
-            Set-Status ("HB loop=" + $loopCount + " FEED=NULL " + $script:feedErr)
-        }
-        Start-Sleep -Milliseconds 20
-        continue
-    }
 
     $Shift = [NadeAim3]::Down($VK_SHIFT)
     $Lmb   = [NadeAim3]::Down($VK_LBUTTON)
@@ -309,8 +298,9 @@ while ($true) {
     if (-not $active) {
         $active = $true
         $justActivated = $true
-        $f0 = $script:lastFeed
-        if (-not $f0) { Write-Host "  ⚠ feed 无数据" -ForegroundColor DarkYellow; Set-Status "FAIL feed 无数据"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 40; continue }
+        $pitch0 = Read-FloatAt $localInst 0x1F84
+        if ($null -eq $pitch0) { Set-Status "FAIL 读不到 pitch"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 40; continue }
+        $f0 = [PSCustomObject]@{ Pitch = $pitch0; Yaw = 0.0 }
 
         # 手持检查默认关闭（曾因 p 命令偶发失败而永久封锁，导致热键静默失效）
         $heldOk = $true
@@ -360,8 +350,8 @@ while ($true) {
 
     if ($null -eq $lockedPitch) { Start-Sleep -Milliseconds 20; continue }
 
-    $f = $script:lastFeed
-    $pitch = $f.Pitch
+    $pitch = Read-FloatAt $localInst 0x1F84
+    if ($null -eq $pitch) { Start-Sleep -Milliseconds 15; continue }
     $diff = $lockedPitch - $pitch
     if ([math]::Abs($diff) -le $ToleranceDeg) { Start-Sleep -Milliseconds 4; continue }
 
@@ -380,6 +370,17 @@ while ($true) {
     $pxInt = [int][math]::Round($px)
 
     [NadeAim3]::Move($pxInt)
+
+    # 轨迹记录（环形，最多 300 行）
+    try {
+        $line = ("{0:HH:mm:ss.fff} pitch={1:N2} target={2:N2} diff={3:N2} px={4} ppd={5:N1}" -f (Get-Date), $pitch, $lockedPitch, $diff, $pxInt, $pxPerDeg)
+        Add-Content -Path 'C:\ProgramData\nade_trace.log' -Value $line -Encoding UTF8
+        $cnt = (Get-Content 'C:\ProgramData\nade_trace.log' -EA SilentlyContinue).Count
+        if ($cnt -gt 300) {
+            $keep = Get-Content 'C:\ProgramData\nade_trace.log' -Tail 150
+            Set-Content -Path 'C:\ProgramData\nade_trace.log' -Value $keep -Encoding UTF8
+        }
+    } catch {}
 
     $prevPitch = $pitch
     $prevPx = $pxInt
