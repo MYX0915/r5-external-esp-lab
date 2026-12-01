@@ -178,6 +178,13 @@ function Refresh-Dummies {
     return (Get-Dummies)
 }
 
+$script:STATUS = 'C:\ProgramData\nade_assist_status.txt'
+function Set-Status([string]$msg) {
+    try { [IO.File]::WriteAllText($script:STATUS, ("{0:HH:mm:ss.fff}  {1}" -f (Get-Date), $msg)) } catch {}
+}
+function Beep-OK   { try { [console]::Beep(880, 60) } catch {} }
+function Beep-Fail { try { [console]::Beep(300, 120); [console]::Beep(280, 120) } catch {} }
+
 function Norm180([double]$a) {
     while ($a -gt 180)  { $a -= 360 }
     while ($a -lt -180) { $a += 360 }
@@ -227,6 +234,7 @@ if ($fixedTarget) {
 Write-Host ""
 Write-Host "就绪。准星对准目标 → 按住 Shift+左键自动抬角 → 松手投掷。" -ForegroundColor Yellow
 Write-Host "Ctrl+C 退出。" -ForegroundColor DarkGray
+Set-Status ("READY dummies=" + $dummies.Count + " v0=" + $V0)
 Write-Host ""
 
 $pxPerDeg = 18.2
@@ -255,9 +263,10 @@ while ($true) {
 
     $Shift = [NadeAim3]::Down($VK_SHIFT)
     $Lmb   = [NadeAim3]::Down($VK_LBUTTON)
+    $script:lastLoop = Get-Date
 
     if (-not ($Shift -and $Lmb)) {
-        if ($active) { Write-Host "  松开" -ForegroundColor DarkGray; $active = $false }
+        if ($active) { Write-Host "  松开" -ForegroundColor DarkGray; Set-Status "RELEASE"; $active = $false }
         $heldChecked = $false; $prevPitch = $null; $prevPx = 0; $lockedPitch = $null
         Start-Sleep -Milliseconds 25
         continue
@@ -274,7 +283,7 @@ while ($true) {
             if (-not $SkipHeldCheck) {
                 $cat = Read-IntAt $localInst 0x19D4
                 $heldOk = ($null -ne $cat -and (($cat -band 0xFF) -eq 5))
-                if (-not $heldOk) { Write-Host "  ⚠ 手持的不是投掷物" -ForegroundColor DarkYellow }
+                if (-not $heldOk) { Write-Host "  ⚠ 手持的不是投掷物" -ForegroundColor DarkYellow; Set-Status "FAIL 手持不是投掷物"; Beep-Fail }
             } else { $heldOk = $true }
         }
         if (-not $heldOk) { Start-Sleep -Milliseconds 50; continue }
@@ -291,19 +300,23 @@ while ($true) {
                 $off = [math]::Abs((Norm180 ($brg - $f0.Yaw)))
                 if ($off -lt $bestOff) { $bestOff = $off; $best = [PSCustomObject]@{ D=$d; S=$s; Off=$off } }
             }
-            if (-not $best) { Write-Host "  ⚠ 没有可达目标" -ForegroundColor DarkYellow; $active = $false; Start-Sleep -Milliseconds 50; continue }
+            if (-not $best) { Write-Host "  ⚠ 没有可达目标" -ForegroundColor DarkYellow; Set-Status "FAIL 没有可达目标"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 50; continue }
             if ($best.Off -gt $MaxAimOffsetDeg) {
                 Write-Host ("  ⚠ 准星未对准（最近偏差 {0:N0}°）" -f $best.Off) -ForegroundColor DarkYellow
+                Set-Status ("FAIL 准星未对准 最近偏差 " + [math]::Round($best.Off,0) + "deg")
+                Beep-Fail
                 $active = $false; Start-Sleep -Milliseconds 50; continue
             }
             $sol = $best.S
             $lockedName = ("idx={0} 偏差{1:N0}° {2:N1}m" -f $best.D.Idx, $best.Off, ($best.S.Dist / 39.37))
         }
 
-        if (-not $sol) { Write-Host "  ⚠ 超出射程" -ForegroundColor DarkYellow; $active = $false; Start-Sleep -Milliseconds 50; continue }
+        if (-not $sol) { Write-Host "  ⚠ 超出射程" -ForegroundColor DarkYellow; Set-Status "FAIL 超出射程"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 50; continue }
         $lockedPitch = $sol.Pitch
         $prevPitch = $null; $prevPx = 0
         Write-Host ("  锁定 {0}  →  目标 pitch {1:N1}°" -f $lockedName, $lockedPitch) -ForegroundColor Cyan
+        Set-Status ("LOCK " + $lockedName + " pitch=" + [math]::Round($lockedPitch,1))
+        Beep-OK
     }
 
     if ($null -eq $lockedPitch) { Start-Sleep -Milliseconds 20; continue }
