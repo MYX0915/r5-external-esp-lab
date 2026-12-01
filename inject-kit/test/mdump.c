@@ -709,6 +709,7 @@ static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value);
 static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb, ULONG radius, ULONG throughWall);
 static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb);
 static VOID GrenadeReport(float d2, float h, U64 target);
+static VOID HeldItem(PEPROCESS proc, U64 modBase);
 static VOID NearAll(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx);
 static VOID FindWeapon(PEPROCESS proc, U64 modBase);
@@ -1370,6 +1371,10 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
 
 
 
+
+                        else if (PrefixIs(p, le, "held")) {
+                            HeldItem(proc, modBaseForNpc);
+                        }
                         else if (PrefixIs(p, le, "nearall")) {
                             const UCHAR* q = p + 7;
                             ULONG mm = 100;
@@ -5054,6 +5059,52 @@ done:
     KF("[nearall] done count=%lu\n", cnt);
     ExFreePoolWithTag(buf, 'naBF');
     ExFreePoolWithTag(out, 'naOU');
+}
+
+
+/* 手持物品识别
+ *   localPlayer + 0x19D4 低字节 = 大类 (0 = 枪械, 5 = 投掷物)
+ *   localPlayer + 0x0E30        = 物品定义 ID (1770 = 步枪, 329 = 破片雷, 332 = 铝热剂)
+ * 全部由差分实验确认（枪 / 破片雷 / 铝热剂 三态对比）
+ */
+static VOID HeldItem(PEPROCESS proc, U64 modBase)
+{
+    U64 arrVa, localInst = 0;
+    ULONG cat = 0, defId = 0;
+    const CHAR* catName;
+
+    arrVa = modBase + RVA_ENTITY_ARRAY;
+    if (g_localIdx == 0xFFFFFFFFu) { K("[held] local player unknown, run findlocal\n"); return; }
+
+    {
+        U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
+        if (!NT_SUCCESS(MemRead(proc, entry, &localInst, 8)) || !localInst) {
+            K("[held] local entity read failed\n"); return;
+        }
+    }
+    if (!NT_SUCCESS(MemRead(proc, localInst + 0x19D4, &cat, 4))) {
+        K("[held] read +0x19D4 failed\n"); return;
+    }
+    if (!NT_SUCCESS(MemRead(proc, localInst + 0x0E30, &defId, 4))) {
+        K("[held] read +0x0E30 failed\n"); return;
+    }
+    cat &= 0xFF;
+
+    switch (cat) {
+        case 0:  catName = "FIREARM";   break;
+        case 5:  catName = "THROWABLE"; break;
+        default: catName = "UNKNOWN";   break;
+    }
+
+    KF("[held] category=%lu (%s)  defId=%lu\n", cat, catName, defId);
+
+    if (cat == 5) {
+        if (defId == 329)      K("[held]   -> frag grenade    (v0=1100)\n");
+        else if (defId == 332) K("[held]   -> thermite        (v0 unknown, use grenadecfg)\n");
+        else if (defId >= 326 && defId <= 340)
+                               K("[held]   -> throwable family (v0 unknown, use grenadecfg)\n");
+        else                   K("[held]   -> throwable (unmapped defId)\n");
+    }
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
