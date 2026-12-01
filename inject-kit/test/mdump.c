@@ -1333,6 +1333,14 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             if (got && tb) { g_tabBase = tb; KF("[mdump] tabbase=0x%llX\n", tb); }
                             else K("[mdump] tabbase: usage tabbase 0x<addr>\n");
                         }
+                        else if (PrefixIs(p, le, "nearall")) {
+                            const UCHAR* q = p + 7;
+                            ULONG mm = 100;
+                            while (q < le && *q == ' ') q++;
+                            if (!ParseUOpt(&q, le, &mm) || mm < 1) mm = 100;
+                            NearAll(proc, modBaseForNpc, mm);
+                        }
+
 
 
 
@@ -1374,13 +1382,6 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
 
                         else if (PrefixIs(p, le, "held")) {
                             HeldItem(proc, modBaseForNpc);
-                        }
-                        else if (PrefixIs(p, le, "nearall")) {
-                            const UCHAR* q = p + 7;
-                            ULONG mm = 100;
-                            while (q < le && *q == ' ') q++;
-                            if (!ParseUOpt(&q, le, &mm) || mm < 1) mm = 100;
-                            NearAll(proc, modBaseForNpc, mm);
                         }
                         else if (PrefixIs(p, le, "grenaded")) {
                             /* 直接按距离测试：grenaded <水平距离u> [高度差u] */
