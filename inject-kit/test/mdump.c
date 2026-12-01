@@ -729,6 +729,7 @@ static VOID ByteBackup(PEPROCESS proc, U64 addr, ULONG len);
 static VOID ByteRestore(PEPROCESS proc);
 static VOID ByteBackupInfo(VOID);
 static VOID Scan32(PEPROCESS proc, ULONG value);
+static VOID FindVal(PEPROCESS proc, U64 value, int bits);
 static VOID FindTeam(PEPROCESS proc, U64 arrVa, int wantTeam);
 static VOID FindLocal(PEPROCESS proc, U64 arrVa);
 static VOID GlowSearch(PEPROCESS proc, U64 modBase);
@@ -1614,6 +1615,19 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 else break; v = v * 16 + d; qs++; got = TRUE; }
                             if (got) Scan32(proc, (ULONG)v);
                             else K("[mdump] scan32: usage scan32 0x<value32>\n");
+                        }
+                        else if (PrefixIs(p, le, "find64") || PrefixIs(p, le, "find32")) {
+                            int is64 = (p[4] == '6');
+                            const UCHAR* qv = p + 6;
+                            U64 v = 0; BOOLEAN got = FALSE;
+                            while (qv < le && *qv == ' ') qv++;
+                            if (qv + 1 < le && qv[0] == '0' && (qv[1] == 'x' || qv[1] == 'X')) qv += 2;
+                            while (qv < le) { UCHAR c = *qv; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; v = v * 16 + d; qv++; got = TRUE; }
+                            if (got) FindVal(proc, v, is64 ? 64 : 32);
+                            else K("[mdump] find32/find64: usage find32 0x<value>\n");
                         }
                         else if (PrefixIs(p, le, "findteam")) {
                             const UCHAR* qt = p + 8;
@@ -3537,6 +3551,84 @@ static VOID Scan32(PEPROCESS proc, ULONG value)
     ExFreePoolWithTag(out, 's32O');
 }
 
+
+/* ================= generic value scan =================
+ * find32 0x<val>  /  find64 0x<val>
+ * scan all committed private memory, report raw hit addresses
+ * output: C:\ProgramData\sc_findval.txt
+ */
+static VOID FindVal(PEPROCESS proc, U64 value, int bits)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    U64 addr = 0x10000;
+    ULONG hits = 0;
+    KAPC_STATE apc;
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 'fvBF');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x8000, 'fvOU');
+    if (!buf || !out) { if (buf) ExFreePoolWithTag(buf,'fvBF'); if (out) ExFreePoolWithTag(out,'fvOU'); return; }
+    RtlZeroMemory(out, 0x8000); w = out;
+    w = AppendFmt(w, out + 0x7000, "findval bits=%d value=0x%llX\n", bits, value);
+
+    while (addr < 0x00007FFFFFFF0000ULL && hits < 256) {
+        MBINF m; SIZE_T rr = 0;
+        U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc);
+            addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = m.Size;
+        KeUnstackDetachProcess(&apc);
+
+        if (m.State == 0x1000 && (m.Protect & 0xFF) == 0x04) {
+            off = 0;
+            while (off < sz && hits < 256) {
+                SIZE_T got = 0;
+                ULONG chunk = 0x100000;
+                ULONG i;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < 8) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    if (bits == 32) {
+                        for (i = 0; i + 4 <= chunk; i += 4) {
+                            ULONG v;
+                            RtlCopyMemory(&v, buf + i, 4);
+                            if ((U64)v == value) {
+                                w = AppendFmt(w, out + 0x7000, "hit32 0x%llX\n", base + off + i);
+                                hits++;
+                                if (hits >= 256) break;
+                            }
+                        }
+                    } else {
+                        for (i = 0; i + 8 <= chunk; i += 4) {
+                            U64 v;
+                            RtlCopyMemory(&v, buf + i, 8);
+                            if (v > 0x00007FF000000000ULL && v < 0x0000800000000000ULL) {
+                                if (v == value) {
+                                    w = AppendFmt(w, out + 0x7000, "hit64 0x%llX\n", base + off + i);
+                                    hits++;
+                                    if (hits >= 256) break;
+                                }
+                            }
+                        }
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+    }
+    w = AppendFmt(w, out + 0x7000, "hits=%lu\n", hits);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findval.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] findval done bits=%d hits=%lu\n", bits, hits);
+    ExFreePoolWithTag(buf, 'fvBF');
+    ExFreePoolWithTag(out, 'fvOU');
+}
 
 /* 字节级备份/回滚：写全局表前先备份，出问题立刻还原 */
 #define BAK_MAX 0x200
