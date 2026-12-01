@@ -406,6 +406,7 @@ static U64 g_localHandleRva = 0x3D3DCD0ULL;
  * offsets 表给的是 m_vecAbsOrigin = 0x170（正统世界坐标字段） */
 /* findlocal / setlocal 得到的本地玩家索引；0xFFFFFFFF = 未设置 */
 static ULONG g_localIdx = 0xFFFFFFFFu;
+static volatile U64 g_angInst = 0;   /* ang 推送线程用的本地玩家实例 */
 
 /* ===== 内存写入型 ESP 状态 ===== */
 static U64   g_tabBase = 0;          /* 全局样式表基址 */
@@ -435,6 +436,14 @@ static ULONG g_autoTries = 0;         /* 1=伪装 m_iTeamNum（可靠，但敌�
 #define ROW_ENEMY   50   /* (1,0,0) 纯红, visibility=2 ALWAYS 穿墙 */  /* 0xC040670F vis=8 模型描边已实测可渲染 */
 #define ROW_DOWN    50   /* 与敌人同色：row70 无 postProcess 会回退成蓝色 */   /* 原生红+visibility=2，由 glowsetup 改成金黄 → 穿墙 */
 #define ROW_SKIP    0    /* 队友：完全不碰，保持原生 */
+
+/* 可运行时调整，用于靶场校准 */
+static float g_grenV0    = 1100.0f;   /* 初速 u/s */
+static float g_grenG     = 785.0f;    /* 重力 u/s^2 */
+static float g_grenFuse  = 3.0f;      /* 引信秒数 */
+#define GREN_U_PER_M 39.37f
+#define GREN_SAFE_M  45.0f            /* 推荐距离上限（米） */
+#define GREN_EDGE_M  56.0f            /* 极限距离上限（米） */
 
 #define SYS_MAX_PER_PASS 24   /* 单轮最多写多少个实体，避免跳伞期瞬时压力 */
 typedef struct _SYSROW { U64 Inst; UCHAR Row; UCHAR Used; UCHAR Team; } SYSROW;
@@ -700,6 +709,10 @@ static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value);
 static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb, ULONG radius, ULONG throughWall);
 static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb);
+static VOID GrenadeReport(float d2, float h, U64 target);
+static VOID HeldItem(PEPROCESS proc, U64 modBase);
+static VOID NearAll(PEPROCESS proc, U64 modBase, ULONG maxMeters);
+static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx);
 static VOID FindWeapon(PEPROCESS proc, U64 modBase);
 static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt);
 static VOID WeaponTick(PEPROCESS proc, U64 modBase);
@@ -717,6 +730,8 @@ static VOID ByteBackup(PEPROCESS proc, U64 addr, ULONG len);
 static VOID ByteRestore(PEPROCESS proc);
 static VOID ByteBackupInfo(VOID);
 static VOID Scan32(PEPROCESS proc, ULONG value);
+static VOID FindVal(PEPROCESS proc, U64 value, int bits);
+static VOID AngFast(PEPROCESS proc, ULONG nonce, U64 inst);
 static VOID FindTeam(PEPROCESS proc, U64 arrVa, int wantTeam);
 static VOID FindLocal(PEPROCESS proc, U64 arrVa);
 static VOID GlowSearch(PEPROCESS proc, U64 modBase);
@@ -732,6 +747,7 @@ static VOID GlowFields(PEPROCESS proc, U64 ent);
 static VOID BoneScan(PEPROCESS proc, U64 ent);
 static VOID BoneDump(PEPROCESS proc, U64 base, ULONG stride, ULONG idx);
 static BOOLEAN BoneChainSig(PEPROCESS proc, U64 base, ULONG stride, float* headOut, float* originOut);
+static BOOLEAN ParseIOpt(const UCHAR** pp, const UCHAR* end, int* out);
 static BOOLEAN ParseUOpt(const UCHAR** pp, const UCHAR* end, ULONG* out);
 static BOOLEAN GlowRowAddr(PEPROCESS proc, U64 globalVa, ULONG row, U64* entry);
 static VOID GlowSetupRow(PEPROCESS proc, U64 globalVa, ULONG row,
@@ -1199,7 +1215,7 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 if (c >= '0' && c <= '9') d = c - '0';
                                 else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
                                 else break; bv = bv * 16 + d; qx++; }
-                            { ULONG t; if (ParseUOpt(&qx, le, &t)) sz = t; }
+                            { ULONG t; const UCHAR* qsp = qx; while (qsp < le && *qsp == ' ') qsp++; if (ParseUOpt(&qsp, le, &t) && t) { sz = t; qx = qsp; } }
                             while (qx < le && *qx == ' ') qx++;
                             if (qx + 1 < le && qx[0] == '0' && (qx[1] == 'x' || qx[1] == 'X')) qx += 2;
                             while (qx < le) { UCHAR c = *qx; U64 d;
@@ -1320,6 +1336,14 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             if (got && tb) { g_tabBase = tb; KF("[mdump] tabbase=0x%llX\n", tb); }
                             else K("[mdump] tabbase: usage tabbase 0x<addr>\n");
                         }
+                        else if (PrefixIs(p, le, "nearall")) {
+                            const UCHAR* q = p + 7;
+                            ULONG mm = 100;
+                            while (q < le && *q == ' ') q++;
+                            if (!ParseUOpt(&q, le, &mm) || mm < 1) mm = 100;
+                            NearAll(proc, modBaseForNpc, mm);
+                        }
+
 
 
 
@@ -1354,6 +1378,56 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
 
 
 
+
+
+
+
+
+                        else if (PrefixIs(p, le, "held")) {
+                            HeldItem(proc, modBaseForNpc);
+                        }
+                        else if (PrefixIs(p, le, "grenaded")) {
+                            /* 直接按距离测试：grenaded <水平距离u> [高度差u] */
+                            const UCHAR* q = p + 8;
+                            ULONG du = 0;
+                            ULONG hu = 0;
+                            while (q < le && *q == ' ') q++;
+                            if (ParseUOpt(&q, le, &du) && du > 0) {
+                                int hs = 0;
+                                if (!ParseIOpt(&q, le, &hs)) hs = 0;
+                                /* 直接传 int 转 float，避免 (ULONG)(-200) 溢出成 42 亿 */
+                                GrenadeReport((float)du, (float)hs, 0);
+                            } else K("[mdump] grenaded: usage grenaded <distU> [heightU] e.g. grenaded 1541\n");
+                        }
+                        else if (PrefixIs(p, le, "grenadecfg")) {
+                            const UCHAR* q = p + 10;
+                            ULONG v0 = 0, gg = 0, fu = 0;
+                            while (q < le && *q == ' ') q++;
+                            if (ParseUOpt(&q, le, &v0) && ParseUOpt(&q, le, &gg)) {
+                                if (v0 >= 100 && v0 <= 5000) g_grenV0 = (float)v0;
+                                if (gg >= 100 && gg <= 3000) g_grenG  = (float)gg;
+                                if (ParseUOpt(&q, le, &fu) && fu >= 1 && fu <= 10)
+                                    g_grenFuse = (float)fu;
+                                KF("[mdump] grenadecfg v0=%s g=%s fuse=%s  maxRange=%s m\n",
+                                   "", "", "", "");
+                                {
+                                    CHAR b1[20], b2[20], b3[20], b4[20];
+                                    F2S(g_grenV0, 0, b1, sizeof(b1));
+                                    F2S(g_grenG,  0, b2, sizeof(b2));
+                                    F2S(g_grenFuse, 1, b3, sizeof(b3));
+                                    F2S(g_grenV0*g_grenV0/g_grenG/GREN_U_PER_M, 1, b4, sizeof(b4));
+                                    KF("[mdump] 生效: v0=%s g=%s fuse=%s 平地最大射程=%s m\n",
+                                       b1, b2, b3, b4);
+                                }
+                            } else K("[mdump] grenadecfg: usage grenadecfg <v0> <g> [fuse]  例: grenadecfg 1315 785 3\n");
+                        }
+                        else if (PrefixIs(p, le, "grenade")) {
+                            const UCHAR* q = p + 7;
+                            ULONG ti = 0xFFFFFFFFu;
+                            while (q < le && *q == ' ') q++;
+                            if (q < le) ParseUOpt(&q, le, &ti);
+                            GrenadeCalc(proc, modBaseForNpc, ti);
+                        }
                         else if (PrefixIs(p, le, "rowcolor")) {
                             const UCHAR* q = p + 8;
                             ULONG rw = 999, cr = 999, cg = 999, cb = 999;
@@ -1458,11 +1532,11 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         else if (PrefixIs(p, le, "glowspoof")) {
                             const UCHAR* qg = p + 9;
                             ULONG v = 9;
-                            if (ParseUOpt(&qg, le, &v) && v <= 1) {
+                            if (ParseUOpt(&qg, le, &v) && v <= 2) {
                                 g_sysSpoof = v; SysRowClear();
                                 KF("[mdump] glowspoof=%lu (%s)\n", v,
                                    v ? "改 m_iTeamNum" : "改 teamIndex，不污染 UI");
-                            } else K("[mdump] glowspoof: usage glowspoof 0|1\n");
+                            } else K("[mdump] glowspoof: usage glowspoof 0|1|2\n");
                         }
 
                         else if (PrefixIs(p, le, "glowcolor")) {
@@ -1543,6 +1617,33 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 else break; v = v * 16 + d; qs++; got = TRUE; }
                             if (got) Scan32(proc, (ULONG)v);
                             else K("[mdump] scan32: usage scan32 0x<value32>\n");
+                        }
+                        else if (PrefixIs(p, le, "find64") || PrefixIs(p, le, "find32")) {
+                            int is64 = (p[4] == '6');
+                            const UCHAR* qv = p + 6;
+                            U64 v = 0; BOOLEAN got = FALSE;
+                            while (qv < le && *qv == ' ') qv++;
+                            if (qv + 1 < le && qv[0] == '0' && (qv[1] == 'x' || qv[1] == 'X')) qv += 2;
+                            while (qv < le) { UCHAR c = *qv; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; v = v * 16 + d; qv++; got = TRUE; }
+                            if (got) FindVal(proc, v, is64 ? 64 : 32);
+                            else K("[mdump] find32/find64: usage find32 0x<value>\n");
+                        }
+                        else if (PrefixIs(p, le, "ang ")) {
+                            const UCHAR* qa = p + 4;
+                            ULONG nonce = 0; BOOLEAN gn = FALSE;
+                            U64 ai = 0; BOOLEAN gi = FALSE;
+                            while (qa < le && *qa == ' ') qa++;
+                            while (qa < le && *qa >= '0' && *qa <= '9') { nonce = nonce * 10 + (*qa - '0'); qa++; gn = TRUE; }
+                            while (qa < le && *qa == ' ') qa++;
+                            if (qa + 1 < le && qa[0] == '0' && (qa[1] == 'x' || qa[1] == 'X')) qa += 2;
+                            while (qa < le) { UCHAR c = *qa; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; ai = ai * 16 + d; qa++; gi = TRUE; }
+                            if (gn && gi) AngFast(proc, nonce, ai);
                         }
                         else if (PrefixIs(p, le, "findteam")) {
                             const UCHAR* qt = p + 8;
@@ -1851,7 +1952,7 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                 K("[mdump] req: read/deleted failed\n");
             }
         }
-        SleepMs(100);
+        SleepMs(8);
         if ((++hb % 600) == 0) K("[mdump] req loop alive\n");
     }
 }
@@ -2493,6 +2594,28 @@ static BOOLEAN ParseUOpt(const UCHAR** pp, const UCHAR* end, ULONG* out)
     }
     *pp = p;
     if (seen) *out = v;
+    return seen;
+}
+
+
+/* 带符号整数解析（支持前导负号），用于高度差等可负参数 */
+static BOOLEAN ParseIOpt(const UCHAR** pp, const UCHAR* end, int* out)
+{
+    const UCHAR* p = *pp;
+    BOOLEAN neg = FALSE, seen = FALSE;
+    int v = 0;
+    while (p < end && *p == ' ') p++;
+    if (p < end && *p == '-') { neg = TRUE; p++; }
+    else if (p < end && *p == '+') { p++; }
+    while (p < end) {
+        UCHAR c = *p;
+        if (c >= '0' && c <= '9') {
+            if (v < 100000) v = v * 10 + (int)(c - '0');
+            seen = TRUE; p++;
+        } else break;
+    }
+    *pp = p;
+    if (seen) *out = neg ? -v : v;
     return seen;
 }
 
@@ -3286,7 +3409,7 @@ static VOID FindLocal(PEPROCESS proc, U64 arrVa)
             /* 每次都覆盖：换局后 index 会变，旧的必须废弃 */
             lastIdx = idx; lastSer = ser; haveLast = TRUE;
               if (!haveGood && hp > 0 && hp <= 200 && team >= 1 && team <= 60) {
-                  g_localIdx = idx; g_localSer = ser; haveGood = TRUE;
+                  g_localIdx = idx; g_localSer = ser; g_angInst = inst; haveGood = TRUE;
               }
             if (found >= 60) goto done;
         }
@@ -3444,6 +3567,118 @@ static VOID Scan32(PEPROCESS proc, ULONG value)
     ExFreePoolWithTag(out, 's32O');
 }
 
+
+/* ================= fast angle read =================
+ * ang <nonce> 0x<inst>
+ * read pitch(+0x1F84) + yaw(+0x1F88)
+ * persistent handle, write 12 bytes: [nonce][pitch][yaw]
+ */
+static VOID AngFast(PEPROCESS proc, ULONG nonce, U64 inst)
+{
+    static HANDLE hAng = NULL;
+    UCHAR rec[12];
+    float pitch = 0.0f, yaw = 0.0f;
+    NTSTATUS st1, st2, st;
+    IO_STATUS_BLOCK io;
+    LARGE_INTEGER off;
+
+    st1 = MemRead(proc, inst + 0x1F84ULL, &pitch, 4);
+    st2 = MemRead(proc, inst + 0x1F88ULL, &yaw, 4);
+    RtlCopyMemory(rec + 0, &nonce, 4);
+    if (NT_SUCCESS(st1)) RtlCopyMemory(rec + 4, &pitch, 4); else RtlZeroMemory(rec + 4, 4);
+    if (NT_SUCCESS(st2)) RtlCopyMemory(rec + 8, &yaw, 4);   else RtlZeroMemory(rec + 8, 4);
+
+    if (!hAng) {
+        UNICODE_STRING up; OBJECT_ATTRIBUTES oa;
+        RtlInitUnicodeString(&up, L"\\??\\C:\\ProgramData\\sc_ang.bin");
+        InitializeObjectAttributes(&oa, &up, OBJ_CASE_INSENSITIVE|OBJ_KERNEL_HANDLE, NULL, NULL);
+        st = ZwCreateFile(&hAng, GENERIC_WRITE|SYNCHRONIZE, &oa, &io, NULL,
+                          FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ|FILE_SHARE_WRITE,
+                          FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+        if (!NT_SUCCESS(st)) { hAng = NULL; return; }
+    }
+    off.QuadPart = 0;
+    st = ZwWriteFile(hAng, NULL, NULL, NULL, &io, rec, 12, &off, NULL);
+    if (!NT_SUCCESS(st)) { ZwClose(hAng); hAng = NULL; }
+}
+
+/* ================= generic value scan =================
+ * find32 0x<val>  /  find64 0x<val>
+ * scan all committed private memory, report raw hit addresses
+ * output: C:\ProgramData\sc_findval.txt
+ */
+static VOID FindVal(PEPROCESS proc, U64 value, int bits)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    U64 addr = 0x10000;
+    ULONG hits = 0;
+    KAPC_STATE apc;
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 'fvBF');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x8000, 'fvOU');
+    if (!buf || !out) { if (buf) ExFreePoolWithTag(buf,'fvBF'); if (out) ExFreePoolWithTag(out,'fvOU'); return; }
+    RtlZeroMemory(out, 0x8000); w = out;
+    w = AppendFmt(w, out + 0x7000, "findval bits=%d value=0x%llX\n", bits, value);
+
+    while (addr < 0x1000000000ULL && hits < 256) {
+        MBINF m; SIZE_T rr = 0;
+        U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc);
+            addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = m.Size;
+        KeUnstackDetachProcess(&apc);
+
+        if (m.State == 0x1000 && (m.Protect & 0xFF) == 0x04) {
+            off = 0;
+            while (off < sz && hits < 256) {
+                SIZE_T got = 0;
+                ULONG chunk = 0x100000;
+                ULONG i;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < 8) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    if (bits == 32) {
+                        for (i = 0; i + 4 <= chunk; i += 4) {
+                            ULONG v;
+                            RtlCopyMemory(&v, buf + i, 4);
+                            if ((U64)v == value) {
+                                w = AppendFmt(w, out + 0x7000, "hit32 0x%llX\n", base + off + i);
+                                hits++;
+                                if (hits >= 256) break;
+                            }
+                        }
+                    } else {
+                        for (i = 0; i + 8 <= chunk; i += 4) {
+                            U64 v;
+                            RtlCopyMemory(&v, buf + i, 8);
+                            if (v > 0x00007FF000000000ULL && v < 0x0000800000000000ULL) {
+                                if (v == value) {
+                                    w = AppendFmt(w, out + 0x7000, "hit64 0x%llX\n", base + off + i);
+                                    hits++;
+                                    if (hits >= 256) break;
+                                }
+                            }
+                        }
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+    }
+    w = AppendFmt(w, out + 0x7000, "hits=%lu\n", hits);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findval.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] findval done bits=%d hits=%lu\n", bits, hits);
+    ExFreePoolWithTag(buf, 'fvBF');
+    ExFreePoolWithTag(out, 'fvOU');
+}
 
 /* 字节级备份/回滚：写全局表前先备份，出问题立刻还原 */
 #define BAK_MAX 0x200
@@ -3833,7 +4068,8 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
              *   理由：改 m_iTeamNum 会让实体掉进引擎「友方高亮分支」，
              *        该分支硬编码蓝色描边且忽略 contexts[]，自定义 glow 全部失效
              * 模式 1：改 m_iTeamNum（高副作用，仅调试用） */
-            if (g_sysSpoof) {
+            if (g_sysSpoof == 1) {
+                /* 模式 1：改实体 m_iTeamNum，会污染小队面板 / 地图 */
                 MemWrite(proc, inst + 0x340, &g_sysTeam, 4);
             }
 
@@ -3896,6 +4132,19 @@ UCHAR blk[0x18];
                       }
                   }
                   MemWrite(proc, inst + 0x2A0, blk, sizeof(blk));
+
+                  /* 模式 2：复制本地玩家的 m_highlightTeamIndex(+0x1D4)
+                   * / m_highlightTeamBits(+0x1E4) 到目标实体
+                   * 这两个字段属于 DT_HighlightSettings，只被高亮 selector 读，
+                   * 不影响小队面板 / 小地图 / 大地图（它们读 m_iTeamNum） */
+                  if (g_sysSpoof == 2) {
+                      ULONG ltIdx = 0, ltBits = 0;
+                      if (NT_SUCCESS(MemRead(proc, localInst + 0x1D4, &ltIdx, 4)) &&
+                          NT_SUCCESS(MemRead(proc, localInst + 0x1E4, &ltBits, 4))) {
+                          MemWrite(proc, inst + 0x1D4, &ltIdx, 4);
+                          MemWrite(proc, inst + 0x1E4, &ltBits, 4);
+                      }
+                  }
                   SleepMs(2);   /* 实体之间留间隔，降低瞬时压力 */
             }
             SysRowSetEx(inst, (UCHAR)row, (UCHAR)team);
@@ -4700,6 +4949,331 @@ static int strnicmp_(const char* a, const char* b, size_t n)
     return 0;
 }
 
+
+/* ===== 手雷弹道计算（纯读取 + 数学，无 overlay） =====
+ * 物理量全部用引擎单位：v0=1100 u/s, g=785 u/s^2
+ * 显示时同时给出 meter@39.37（标准）与 meter@100（本项目既有约定）
+ */
+
+
+/* ===== 内核无数学库，自行实现 ===== */
+
+/* 牛顿迭代开方 */
+static float SqrtF(float x)
+{
+    float r;
+    int i;
+    if (x <= 0.0f) return 0.0f;
+    r = x * 0.5f + 0.5f;
+    if (r < 0.001f) r = 0.001f;
+    for (i = 0; i < 24; i++) r = 0.5f * (r + x / r);
+    return r;
+}
+
+/* 反正切（多项式近似 + 范围归约），返回弧度 */
+static float AtanF(float x)
+{
+    float sign = 1.0f, inv = 0.0f, x2, r;
+    const float PI_2 = 1.5707963f;
+    if (x < 0.0f) { x = -x; sign = -1.0f; }
+    if (x > 1.0f) { x = 1.0f / x; inv = 1.0f; }
+    x2 = x * x;
+    r = x * (0.9998660f - 0.3302995f * x2 + 0.1801410f * x2 * x2
+             - 0.0851330f * x2 * x2 * x2 + 0.0208351f * x2 * x2 * x2 * x2);
+    if (inv) r = PI_2 - r;
+    return r * sign;
+}
+
+/* 弧度 → 角度 */
+static float AtanDeg(float u)
+{
+    return AtanF(u) * 57.2957795f;
+}
+
+static VOID GrenadeReport(float d2, float h, U64 target)
+{
+    float v02 = g_grenV0 * g_grenV0;
+    float disc = v02 * v02 - g_grenG * (g_grenG * d2 * d2 + 2.0f * h * v02);
+    float maxR = v02 / g_grenG;
+    float d2m  = d2 / GREN_U_PER_M;
+    CHAR bs[24], bt[24], bd[24], bm[24], bh[24], bmax[24], bmaxm[24], bf[24];
+
+    F2S(d2, 1, bd, sizeof(bd));
+    F2S(d2m, 1, bm, sizeof(bm));
+    F2S(h, 1, bh, sizeof(bh));
+    F2S(maxR, 1, bmax, sizeof(bmax));
+    F2S(maxR / GREN_U_PER_M, 1, bmaxm, sizeof(bmaxm));
+    F2S(g_grenFuse, 1, bf, sizeof(bf));
+
+    KF("[grenade] target=0x%llX horiz=%s u (%s m) height=%s u %s\n",
+       target, bd, bm, bh,
+       (d2m <= GREN_SAFE_M) ? "[OK]" :
+       (d2m <= GREN_EDGE_M) ? "[EDGE]" : "[OUT]");
+
+    if (d2 < 1.0f) { K("[grenade] distance too small\n"); return; }
+
+    /* float32 的 v02*v02 量级约 1e12，绝对误差约 1e5
+     * d 恰好等于 R_max 时 disc 可能算成微小负数，用相对容限归零 */
+    {
+        float eps = v02 * v02 * 1.0e-6f;
+        if (disc < 0.0f) {
+            if (disc > -eps) {
+                disc = 0.0f;
+            } else {
+                KF("[grenade] NO SOLUTION: max flat range %s u (%s m), now %s m\n",
+                   bmax, bmaxm, bm);
+                return;
+            }
+        }
+    }
+
+    {
+        float root = SqrtF(disc);
+        float uLow  = (v02 - root) / (g_grenG * d2);
+        float uHigh = (v02 + root) / (g_grenG * d2);
+        float tLow, tHigh;
+
+        tLow  = d2 * SqrtF(1.0f + uLow  * uLow ) / g_grenV0;
+        tHigh = d2 * SqrtF(1.0f + uHigh * uHigh) / g_grenV0;
+
+        F2S(AtanDeg(uLow),  1, bs, sizeof(bs));
+        F2S(tLow, 2, bt, sizeof(bt));
+        KF("[grenade]   LOW  arc pitch=%s deg  t=%s s %s\n",
+           bs, bt, (tLow <= g_grenFuse) ? "" : "(exceeds fuse)");
+
+        F2S(AtanDeg(uHigh), 1, bs, sizeof(bs));
+        F2S(tHigh, 2, bt, sizeof(bt));
+        if (tHigh > g_grenFuse) {
+            KF("[grenade]   HIGH arc pitch=%s deg  t=%s s  INVALID: exceeds fuse %s s\n",
+               bs, bt, bf);
+        } else {
+            KF("[grenade]   HIGH arc pitch=%s deg  t=%s s  * usable\n", bs, bt);
+        }
+
+        if (v02 > 0.0f) {
+            F2S(AtanDeg(root / (g_grenG * d2)), 1, bs, sizeof(bs));
+        }
+    }
+}
+
+
+/* 手雷计算主入口：targetIdx = 0xFFFFFFFF 表示自动选最近的敌人 */
+static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx)
+{
+    U64 arrVa, localInst = 0, playerVt = 0;
+    float lp[3], tp[3];
+    BOOLEAN haveLocal = FALSE;
+
+    arrVa = modBase + RVA_ENTITY_ARRAY;
+    if (g_localIdx == 0xFFFFFFFFu) { K("[grenade] 本地玩家未确定，先 findlocal\n"); return; }
+
+    {
+        U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
+        if (!NT_SUCCESS(MemRead(proc, entry, &localInst, 8)) || !localInst) {
+            K("[grenade] 本地实体读取失败\n"); return;
+        }
+        MemRead(proc, localInst, &playerVt, 8);
+        if (ReadEntPos(proc, localInst, lp)) haveLocal = TRUE;
+        else if (g_sysSelfPos[0] != 0.0f || g_sysSelfPos[1] != 0.0f) {
+            lp[0] = g_sysSelfPos[0]; lp[1] = g_sysSelfPos[1]; lp[2] = g_sysSelfPos[2];
+            haveLocal = TRUE;
+        }
+    }
+    if (!haveLocal) { K("[grenade] 本地玩家坐标读取失败\n"); return; }
+
+    if (targetIdx != 0xFFFFFFFFu) {
+        U64 entry = arrVa + (U64)(targetIdx & 0xFFFF) * ENT_STRIDE;
+        U64 inst = 0;
+        if (!NT_SUCCESS(MemRead(proc, entry, &inst, 8)) || !inst) {
+            K("[grenade] 目标实体为空\n"); return;
+        }
+        if (!ReadEntPos(proc, inst, tp)) { K("[grenade] 目标坐标读取失败\n"); return; }
+        {
+            float dx = tp[0]-lp[0], dy = tp[1]-lp[1], dz = tp[2]-lp[2];
+            GrenadeReport(SqrtF(dx*dx+dy*dy), dz, inst);
+        }
+        return;
+    }
+
+    /* 自动选最近的敌人 */
+    {
+        PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'gdB');
+        ULONG off;
+        U64   best = 0;
+        float bestD2 = 1.0e30f, bestH = 0.0f;
+        if (!buf) return;
+
+        for (off = 0; off < 0x200000; off += 0x10000) {
+            SIZE_T got = 0;
+            ULONG k;
+            if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+                                                buf, 0x10000, KernelMode, &got)) || got != 0x10000)
+                continue;
+            for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
+                U64 inst = *(U64*)(buf + k);
+                U64 vt = 0;
+                int team = 0, hp = 0;
+                float p[3], dx, dy, d2;
+                if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+                if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || vt != playerVt) continue;
+                if (inst == localInst) continue;
+                if (!NT_SUCCESS(MemRead(proc, inst + 0x340, &team, 4))) continue;
+                if (!NT_SUCCESS(MemRead(proc, inst + 0x330, &hp, 4))) continue;
+                if (team < 1 || team > 60 || hp <= 0 || hp > 200) continue;
+                if ((ULONG)team == g_sysTeam) continue;     /* 跳过队友 */
+                if (!ReadEntPos(proc, inst, p)) continue;
+                dx = p[0]-lp[0]; dy = p[1]-lp[1];
+                d2 = dx*dx + dy*dy;
+                if (d2 < bestD2) { bestD2 = d2; best = inst; bestH = p[2]-lp[2]; }
+            }
+        }
+        ExFreePoolWithTag(buf, 'gdB');
+
+        if (!best) { K("[grenade] 附近没有可用目标\n"); return; }
+        GrenadeReport(SqrtF(bestD2), bestH, best);
+    }
+}
+
+
+/* nearall <米>：列出半径内【所有类】的实体及距离（不按玩家 vtable 过滤）
+ * 用于训练场假人等非玩家类的距离测量
+ */
+static VOID NearAll(PEPROCESS proc, U64 modBase, ULONG maxMeters)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    U64 arrVa, localInst = 0;
+    float lp[3];
+    ULONG off, cnt = 0;
+    float maxU = (float)maxMeters * 100.0f;
+
+    arrVa = modBase + RVA_ENTITY_ARRAY;
+    if (g_localIdx == 0xFFFFFFFFu) { K("[nearall] local player unknown, run findlocal\n"); return; }
+
+    {
+        U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
+        if (!NT_SUCCESS(MemRead(proc, entry, &localInst, 8)) || !localInst) {
+            K("[nearall] local entity read failed\n"); return;
+        }
+        if (!ReadEntPos(proc, localInst, lp) && g_sysSelfPos[0] == 0.0f) {
+            K("[nearall] local position unavailable\n"); return;
+        }
+        if (ReadEntPos(proc, localInst, lp) == FALSE) {
+            lp[0] = g_sysSelfPos[0]; lp[1] = g_sysSelfPos[1]; lp[2] = g_sysSelfPos[2];
+        }
+    }
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'naBF');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'naOU');
+    if (!buf || !out) { if(buf)ExFreePoolWithTag(buf,'naBF'); if(out)ExFreePoolWithTag(out,'naOU'); return; }
+
+    w = out;
+    {
+        CHAR sx[20], sy[20], sz[20];
+        F2S(lp[0], 0, sx, sizeof(sx));
+        F2S(lp[1], 0, sy, sizeof(sy));
+        F2S(lp[2], 0, sz, sizeof(sz));
+        w = AppendFmt(w, out + 0xF000, "# self=(%s,%s,%s)\n", sx, sy, sz);
+    }
+
+    for (off = 0; off < 0x200000; off += 0x10000) {
+        SIZE_T got = 0;
+        ULONG k;
+        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+                                            buf, 0x10000, KernelMode, &got)) || got != 0x10000)
+            continue;
+        for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
+            U64 inst = *(U64*)(buf + k);
+            U64 vt = 0;
+            float p[3], dx, dy, dz2, d2;
+            ULONG arrIdx;
+            if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+            if (inst == localInst) continue;
+            if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || !vt) continue;
+            if (vt < modBase || vt > modBase + 0xE000000ULL) continue;
+            if (!ReadEntPos(proc, inst, p)) continue;
+            dx = p[0]-lp[0]; dy = p[1]-lp[1]; dz2 = p[2]-lp[2];
+            d2 = dx*dx + dy*dy + dz2*dz2;
+            if (d2 > maxU * maxU) continue;
+            arrIdx = (ULONG)(off / ENT_STRIDE + k / ENT_STRIDE);
+            {
+                CHAR bd[20], bx[20], by[20], bz[20];
+                F2S(SqrtF(d2), 0, bd, sizeof(bd));
+                F2S(p[0], 0, bx, sizeof(bx));
+                F2S(p[1], 0, by, sizeof(by));
+                F2S(p[2], 0, bz, sizeof(bz));
+                w = AppendFmt(w, out + 0xF000, "idx=%-6lu vt=0x%llX d=%su pos=(%s,%s,%s) inst=0x%llX\n",
+                              arrIdx, vt, bd, bx, by, bz, inst);
+            }
+            cnt++;
+            if (cnt >= 120) goto done;
+        }
+    }
+done:
+    w = AppendFmt(w, out + 0xF000, "count=%lu\n", cnt);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_nearall.txt", out, (ULONG)(w - out) + 1);
+    KF("[nearall] done count=%lu\n", cnt);
+    ExFreePoolWithTag(buf, 'naBF');
+    ExFreePoolWithTag(out, 'naOU');
+}
+
+
+/* 手持物品识别
+ *   localPlayer + 0x19D4 低字节 = 大类 (0 = 枪械, 5 = 投掷物)
+ *   localPlayer + 0x0E30        = 物品定义 ID
+ *     1770 = 步枪   329 = 破片手雷   331 = 电弧星   332 = 铝热剂
+ *     329/331/332 连续编号，确认为物品表相邻条目
+ * 全部由差分实验确认（枪 / 破片雷 / 铝热剂 三态对比）
+ */
+static VOID HeldItem(PEPROCESS proc, U64 modBase)
+{
+    U64 arrVa, localInst = 0;
+    ULONG cat = 0, defId = 0;
+    const CHAR* catName;
+
+    arrVa = modBase + RVA_ENTITY_ARRAY;
+    if (g_localIdx == 0xFFFFFFFFu) { K("[held] local player unknown, run findlocal\n"); return; }
+
+    {
+        U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
+        if (!NT_SUCCESS(MemRead(proc, entry, &localInst, 8)) || !localInst) {
+            K("[held] local entity read failed\n"); return;
+        }
+    }
+    if (!NT_SUCCESS(MemRead(proc, localInst + 0x19D4, &cat, 4))) {
+        K("[held] read +0x19D4 failed\n"); return;
+    }
+    if (!NT_SUCCESS(MemRead(proc, localInst + 0x0E30, &defId, 4))) {
+        K("[held] read +0x0E30 failed\n"); return;
+    }
+    cat &= 0xFF;
+
+    switch (cat) {
+        case 0:  catName = "FIREARM";   break;
+        case 5:  catName = "THROWABLE"; break;
+        default: catName = "UNKNOWN";   break;
+    }
+
+    KF("[held] category=%lu (%s)  defId=%lu\n", cat, catName, defId);
+
+    if (cat == 5) {
+        /* 投掷物 defId 表（32x 连续段，实测确认） */
+        switch (defId) {
+            case 329: K("[held]   -> frag grenade  defId=329  (v0=1100 known)\n"); break;
+            case 330: K("[held]   -> throwable     defId=330  (unmapped slot)\n");  break;
+            case 331: K("[held]   -> arc star      defId=331  (v0 unknown)\n");     break;
+            case 332: K("[held]   -> thermite      defId=332  (v0 unknown)\n");     break;
+            default:
+                if (defId >= 320 && defId <= 345)
+                    KF("[held]   -> throwable     defId=%lu (32x family)\n", defId);
+                else
+                    KF("[held]   -> throwable     defId=%lu (unmapped)\n", defId);
+                break;
+        }
+    }
+}
+
 static VOID AutoGlowAll(PEPROCESS proc)
 {
     UCHAR row = (UCHAR)(g_autoRow & 0xFF);
@@ -4776,6 +5350,52 @@ static VOID AutoGlowAll(PEPROCESS proc)
 }
 
 static VOID EspLoop(PEPROCESS proc, U64 modBase);
+/* ================= 视角推送线程 =================
+ * 独立线程每 8ms 读本地玩家的 pitch/yaw 并写 sc_ang.bin
+ * PowerShell 只需读文件，无需请求往返
+ */
+static VOID AngPushThread(PVOID ctx)
+{
+    static HANDLE hAng = NULL;
+    ULONG nonce = 0;
+    UNREFERENCED_PARAMETER(ctx);
+
+    for (;;) {
+        U64 inst = g_angInst;
+        PEPROCESS proc = g_espProc;
+        if (inst && proc) {
+            float pitch = 0.0f, yaw = 0.0f;
+            if (NT_SUCCESS(MemRead(proc, inst + 0x1F84ULL, &pitch, 4)) &&
+                NT_SUCCESS(MemRead(proc, inst + 0x1F88ULL, &yaw, 4))) {
+                UCHAR rec[12];
+                IO_STATUS_BLOCK io;
+                LARGE_INTEGER off;
+                nonce++;
+                RtlCopyMemory(rec + 0, &nonce, 4);
+                RtlCopyMemory(rec + 4, &pitch, 4);
+                RtlCopyMemory(rec + 8, &yaw, 4);
+                if (!hAng) {
+                    UNICODE_STRING up; OBJECT_ATTRIBUTES oa;
+                    NTSTATUS st;
+                    RtlInitUnicodeString(&up, L"\\??\\C:\\ProgramData\\sc_ang.bin");
+                    InitializeObjectAttributes(&oa, &up, OBJ_CASE_INSENSITIVE|OBJ_KERNEL_HANDLE, NULL, NULL);
+                    st = ZwCreateFile(&hAng, GENERIC_WRITE|SYNCHRONIZE, &oa, &io, NULL,
+                                      FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ|FILE_SHARE_WRITE,
+                                      FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+                    if (!NT_SUCCESS(st)) { hAng = NULL; }
+                }
+                if (hAng) {
+                    off.QuadPart = 0;
+                    if (!NT_SUCCESS(ZwWriteFile(hAng, NULL, NULL, NULL, &io, rec, 12, &off, NULL))) {
+                        ZwClose(hAng); hAng = NULL;
+                    }
+                }
+            }
+        }
+        SleepMs(8);
+    }
+}
+
 static VOID EspThread(PVOID ctx)
 {
     EspLoop(g_espProc, (U64)(ULONG_PTR)ctx);
@@ -4944,6 +5564,12 @@ static VOID Waiter(PVOID ctx)
                                                 EspThread, (PVOID)(ULONG_PTR)modBase);
             KF("[mdump] esp thread=0x%X\n", est);
             if (NT_SUCCESS(est) && eh) ZwClose(eh);
+        }
+        {   HANDLE ah = NULL;
+            NTSTATUS ast = PsCreateSystemThread(&ah, THREAD_ALL_ACCESS, NULL, NULL, NULL,
+                                                AngPushThread, NULL);
+            KF("[mdump] ang push thread=0x%X\n", ast);
+            if (NT_SUCCESS(ast) && ah) ZwClose(ah);
         }
         ServeRequests(proc, modData, modSz, modN);
     }

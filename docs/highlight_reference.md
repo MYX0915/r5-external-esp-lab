@@ -261,3 +261,99 @@ L4（字段能影响行为）≠ L5（机制已证明）
 
 完整实现见 docs/GLOW-COMPLETE-GUIDE.md
 ```
+
+---
+
+# 敌人头顶血条（EnemyHealthBar RUI）调研结论
+
+> 记录时间：2026-12-02 03:20
+> 对齐 UC 论坛逆向共识 + 本项目实测
+
+## 一、两套 HUD 必须分开看
+
+| 类型 | 控制者 | 能否用 netvar 触发 |
+|---|---|---|
+| 名字 / 小队标签 HUD | `m_nameVisibilityFlags` (+0x868) | 部分（只控制文本标签） |
+| EnemyHealthBar 命中血条 | RUI 脚本实例 | ❌ 不能 |
+| ReconScan（希尔 Q）血条 | RUI 脚本实例 + `IsPlayer()` 校验 | ❌ 不能 |
+
+**关键**：EnemyHealthBar 和 ReconScan 血条都是 **RUI 脚本实例**，
+实例创建不在 netvar 控制范围内。
+
+## 二、实体 netvar 测试记录（全部失败）
+
+| 字段 | 偏移 | 所属类 | 结果 |
+|---|---|---|---|
+| `m_iHealth` | +0x330 | DT_BaseEntity | 改数值生效，但不触发血条 |
+| `m_shieldHealth` | +0x18C | DT_BaseEntity | 同上 |
+| `m_damageComboLatestUpdateTime` | +0x2964 | — | 同上 |
+| `m_hudInfo_visibilityTestAlwaysPasses` | +0x1A6A | DT_BaseCombatCharacter | 置 1 后血条不出现 |
+
+**结论**：实体侧 netvar 全部试完，无法新建任何 RUI 实例。
+
+## 三、各字段的真实作用
+
+### `m_hudInfo_visibilityTestAlwaysPasses` (+0x1A6A)
+
+```
+作用：绕过 HUD 的可见性遮挡校验
+范围：只影响「已经创建好的 RUI 能否渲染」
+限制：不负责新建 RUI 实例
+价值：等成功创建 RUI 之后，用它实现穿墙显示
+```
+
+### `m_nameVisibilityFlags` (+0x868)
+
+```
+作用：实体名字、小队标签这类基础文本 HUD 的可见性
+限制：与 EnemyHealthBar 无关
+```
+
+## 四、`reconScanRUIs` 为什么在偏移表里找不到
+
+```
+它是 Squirrel 脚本层数组，挂在本地玩家实体的脚本实例上
+不属于 datamap / netvar 结构体
+→ 任何偏移表都不会列出它
+→ 读写 BaseCombatCharacter 的 netvar 无法触及它
+```
+
+这也是靶场 Dummy 无法用希尔 Q 血条的根因之一。
+
+## 五、四条路线难度对照
+
+| 路线 | 对象 | 难度 | 说明 |
+|---|---|---|---|
+| ① netvar 开关 | Netvar 布尔 | ⭐ | 只能控制已有 RUI 渲染，**不能创建 RUI** |
+| ② 名字标志 | Netvar 标志 | ⭐ | 只控制文本标签，对血条无效 |
+| ③ 访问 Squirrel script instance | Squirrel VM | ⭐⭐⭐⭐ | 需逆向 VM，遍历脚本对象数组找 `reconScanRUIs` |
+| ④ 调用 `ReconScan_ShowHudForTarget` | 进程内调用 | ⭐⭐⭐⭐ | 需在游戏进程上下文执行；靶场 Dummy 有 `IsPlayer()` 拦截 |
+
+## 六、当前唯一可行路线
+
+```
+RUI 实例指针快照差分
+  ① 开枪触发血条
+  ② 【血条显示】和【血条消失】各做一次内存快照
+  ③ 差分定位 RUI 实例指针
+  ④ 对候选做结构探测，找 vtable / isVisible / lifetime
+```
+
+工具：`inject-kit/rui-find.ps1`
+
+### 已有障碍
+
+```
+· find32 扫描 46~97 秒，而血条只存活 3 秒
+· findptrs 损坏（sections=0）
+· xref 单次上限 64MB
+· 全内存命中含大量空间网格噪音（0x482B8B08 起步长 0x20F80 的数组）
+```
+
+### 下一轮前置工作
+
+```
+① 修 findptrs 的 PE 节表解析
+② find32 扫描跳过未提交区域，提速到 1 秒内
+③ 或找到 RUI 实例的 lifetime 字段延长存活
+```
