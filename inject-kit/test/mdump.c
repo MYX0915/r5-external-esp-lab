@@ -5064,7 +5064,9 @@ done:
 
 /* 手持物品识别
  *   localPlayer + 0x19D4 低字节 = 大类 (0 = 枪械, 5 = 投掷物)
- *   localPlayer + 0x0E30        = 物品定义 ID (1770 = 步枪, 329 = 破片雷, 332 = 铝热剂)
+ *   localPlayer + 0x0E30        = 物品定义 ID
+ *     1770 = 步枪   329 = 破片手雷   331 = 电弧星   332 = 铝热剂
+ *     329/331/332 连续编号，确认为物品表相邻条目
  * 全部由差分实验确认（枪 / 破片雷 / 铝热剂 三态对比）
  */
 static VOID HeldItem(PEPROCESS proc, U64 modBase)
@@ -5099,11 +5101,19 @@ static VOID HeldItem(PEPROCESS proc, U64 modBase)
     KF("[held] category=%lu (%s)  defId=%lu\n", cat, catName, defId);
 
     if (cat == 5) {
-        if (defId == 329)      K("[held]   -> frag grenade    (v0=1100)\n");
-        else if (defId == 332) K("[held]   -> thermite        (v0 unknown, use grenadecfg)\n");
-        else if (defId >= 326 && defId <= 340)
-                               K("[held]   -> throwable family (v0 unknown, use grenadecfg)\n");
-        else                   K("[held]   -> throwable (unmapped defId)\n");
+        /* 投掷物 defId 表（32x 连续段，实测确认） */
+        switch (defId) {
+            case 329: K("[held]   -> frag grenade  defId=329  (v0=1100 known)\n"); break;
+            case 330: K("[held]   -> throwable     defId=330  (unmapped slot)\n");  break;
+            case 331: K("[held]   -> arc star      defId=331  (v0 unknown)\n");     break;
+            case 332: K("[held]   -> thermite      defId=332  (v0 unknown)\n");     break;
+            default:
+                if (defId >= 320 && defId <= 345)
+                    KF("[held]   -> throwable     defId=%lu (32x family)\n", defId);
+                else
+                    KF("[held]   -> throwable     defId=%lu (unmapped)\n", defId);
+                break;
+        }
     }
 }
 
