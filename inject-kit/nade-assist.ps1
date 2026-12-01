@@ -25,6 +25,8 @@ param(
     [double]$MaxPxPerTick  = 80.0,
     [int]$RefreshSec       = 15,
     [int]$DurationSec      = 0,
+    [ValidateSet('low','high','fuse')]
+    [string]$Arc = 'low',
     [switch]$CheckHeld,
 
     [double]$FixedTargetX = 0,
@@ -196,17 +198,32 @@ function Solve-Nade([double]$camX, [double]$camY, [double]$camZ,
     $dx = $tx - $camX; $dy = $ty - $camY; $dz = $tz - $camZ
     $D = [math]::Sqrt($dx * $dx + $dy * $dy)
     if ($D -lt 1) { return $null }
-    $A = $D / $Fuse
-    $B = ($dz + 0.5 * $G * $Fuse * $Fuse) / $Fuse
-    $reqV = [math]::Sqrt($A * $A + $B * $B)
-    if ($reqV -gt ($V0 + 0.1)) { return $null }
-    $base = [math]::Atan2($B, $A) * 180.0 / [math]::PI
-    return [PSCustomObject]@{ Pitch = -$base; Dist = $D; Dz = $dz; ReqV = $reqV }
+
+    if ($Arc -eq 'fuse') {
+        # 按引信时间反解（天降雷）：强制在引信到期瞬间落地
+        $A = $D / $Fuse
+        $B = ($dz + 0.5 * $G * $Fuse * $Fuse) / $Fuse
+        $reqV = [math]::Sqrt($A * $A + $B * $B)
+        if ($reqV -gt ($V0 + 0.1)) { return $null }
+        $base = [math]::Atan2($B, $A) * 180.0 / [math]::PI
+        return [PSCustomObject]@{ Pitch = -$base; Dist = $D; Dz = $dz; ReqV = $reqV }
+    }
+
+    # 弹道解：给定初速求仰角
+    $v02 = $V0 * $V0
+    $disc = $v02 * $v02 - $G * ($G * $D * $D + 2.0 * $dz * $v02)
+    if ($disc -lt 0) { return $null }
+    $root = [math]::Sqrt($disc)
+    if ($Arc -eq 'high') { $u = ($v02 + $root) / ($G * $D) }
+    else                 { $u = ($v02 - $root) / ($G * $D) }
+    $deg = [math]::Atan($u) * 180.0 / [math]::PI
+    $t = $D / ($V0 * [math]::Cos($deg * [math]::PI / 180.0))
+    return [PSCustomObject]@{ Pitch = -$deg; Dist = $D; Dz = $dz; ReqV = $V0; Flight = $t }
 }
 
 # ================= 主流程 =================
 Write-Host "===== 手雷高抛辅助 · 60Hz 版 =====" -ForegroundColor Cyan
-Write-Host ("v0={0}  g={1}  fuse={2}s  容差={3}deg  水平容差={4}deg" -f $V0, $G, $Fuse, $ToleranceDeg, $MaxAimOffsetDeg)
+Write-Host ("v0={0}  g={1}  arc={2}  容差={3}deg  水平容差={4}deg" -f $V0, $G, $Arc, $ToleranceDeg, $MaxAimOffsetDeg)
 Write-Host ""
 
 # 确保 feed 开启
