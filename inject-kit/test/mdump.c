@@ -1922,7 +1922,7 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                 K("[mdump] req: read/deleted failed\n");
             }
         }
-        SleepMs(100);
+        SleepMs(8);
         if ((++hb % 600) == 0) K("[mdump] req loop alive\n");
     }
 }

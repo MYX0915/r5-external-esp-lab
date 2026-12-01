@@ -107,24 +107,32 @@ function Send-Fast([string]$text) {
 function Read-FloatAt([uint64]$inst, [uint64]$offset) {
     $addr = ($inst + $offset).ToString('X')
     $pat = 'probe 0x' + $addr + ' '
+    $LOG = 'C:\ProgramData\kmaplog.txt'
+
+    # 记录当前文件长度（不读内容）
     $pos = 0
-    try { $pos = (Get-Item $script:LOG).Length } catch { $pos = 0 }
+    try { $pos = (Get-Item $LOG).Length } catch { $pos = 0 }
+
     Send-Fast ("p 0x" + $addr + "`r`n")
-    for ($i = 0; $i -lt 40; $i++) {
-        Start-Sleep -Milliseconds 8
+
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Milliseconds 5
+        $chunk = ''
         try {
-            $fs = [System.IO.File]::Open('C:\ProgramData\kmaplog.txt', 'Open', 'Read', 'ReadWrite')
+            $fs = [System.IO.File]::Open($LOG, 'Open', 'Read', 'ReadWrite')
             try {
                 $len = $fs.Length
-                if ($len -le $pos) { continue }
-                [void]$fs.Seek($pos, 'Begin')
-                $n = [int]($len - $pos)
-                $b = New-Object byte[] $n
-                [void]$fs.Read($b, 0, $n)
-                $pos = $len
-                $chunk = [System.Text.Encoding]::UTF8.GetString($b)
+                if ($len -gt $pos) {
+                    [void]$fs.Seek($pos, 'Begin')
+                    $n = [int]($len - $pos)
+                    $buf = New-Object byte[] $n
+                    [void]$fs.Read($buf, 0, $n)
+                    $pos = $len
+                    $chunk = [System.Text.Encoding]::UTF8.GetString($buf)
+                }
             } finally { $fs.Dispose() }
         } catch { continue }
+
         if ($chunk -and $chunk.Contains($pat)) {
             $lines = $chunk -split "`r?`n"
             for ($k = $lines.Count - 1; $k -ge 0; $k--) {
