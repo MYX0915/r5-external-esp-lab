@@ -708,6 +708,7 @@ static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value);
 static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb, ULONG radius, ULONG throughWall);
 static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb);
+static VOID GrenadeReport(float d2, float h, U64 target);
 static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx);
 static VOID FindWeapon(PEPROCESS proc, U64 modBase);
 static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt);
@@ -1365,6 +1366,18 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
 
 
 
+
+                        else if (PrefixIs(p, le, "grenaded")) {
+                            /* 直接按距离测试：grenaded <水平距离u> [高度差u] */
+                            const UCHAR* q = p + 8;
+                            ULONG du = 0;
+                            ULONG hu = 0;
+                            while (q < le && *q == ' ') q++;
+                            if (ParseUOpt(&q, le, &du) && du > 0) {
+                                ParseUOpt(&q, le, &hu);
+                                GrenadeReport((float)du, (float)hu, 0);
+                            } else K("[mdump] grenaded: usage grenaded <distU> [heightU] e.g. grenaded 1541\n");
+                        }
                         else if (PrefixIs(p, le, "grenadecfg")) {
                             const UCHAR* q = p + 10;
                             ULONG v0 = 0, gg = 0, fu = 0;
