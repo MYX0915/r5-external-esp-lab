@@ -1532,11 +1532,11 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         else if (PrefixIs(p, le, "glowspoof")) {
                             const UCHAR* qg = p + 9;
                             ULONG v = 9;
-                            if (ParseUOpt(&qg, le, &v) && v <= 1) {
+                            if (ParseUOpt(&qg, le, &v) && v <= 2) {
                                 g_sysSpoof = v; SysRowClear();
                                 KF("[mdump] glowspoof=%lu (%s)\n", v,
                                    v ? "改 m_iTeamNum" : "改 teamIndex，不污染 UI");
-                            } else K("[mdump] glowspoof: usage glowspoof 0|1\n");
+                            } else K("[mdump] glowspoof: usage glowspoof 0|1|2\n");
                         }
 
                         else if (PrefixIs(p, le, "glowcolor")) {
@@ -4068,7 +4068,8 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
              *   理由：改 m_iTeamNum 会让实体掉进引擎「友方高亮分支」，
              *        该分支硬编码蓝色描边且忽略 contexts[]，自定义 glow 全部失效
              * 模式 1：改 m_iTeamNum（高副作用，仅调试用） */
-            if (g_sysSpoof) {
+            if (g_sysSpoof == 1) {
+                /* 模式 1：改实体 m_iTeamNum，会污染小队面板 / 地图 */
                 MemWrite(proc, inst + 0x340, &g_sysTeam, 4);
             }
 
@@ -4131,6 +4132,14 @@ UCHAR blk[0x18];
                       }
                   }
                   MemWrite(proc, inst + 0x2A0, blk, sizeof(blk));
+
+                  /* 模式 2：只写高亮条目自己的 teamIndex(+0x1D4) / teamBits(+0x1E4)
+                   * 这两个字段只有高亮 selector 读，不影响小队面板和地图 */
+                  if (g_sysSpoof == 2) {
+                      ULONG tz = 0;
+                      MemWrite(proc, inst + 0x1D4, &tz, 4);
+                      MemWrite(proc, inst + 0x1E4, &tz, 4);
+                  }
                   SleepMs(2);   /* 实体之间留间隔，降低瞬时压力 */
             }
             SysRowSetEx(inst, (UCHAR)row, (UCHAR)team);
