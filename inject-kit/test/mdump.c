@@ -4798,27 +4798,37 @@ static VOID GrenadeReport(float d2, float h, U64 target)
 {
     float v02 = g_grenV0 * g_grenV0;
     float disc = v02 * v02 - g_grenG * (g_grenG * d2 * d2 + 2.0f * h * v02);
-    float maxR = v02 / g_grenG;                /* 平地最大射程 */
+    float maxR = v02 / g_grenG;
     float d2m  = d2 / GREN_U_PER_M;
-    CHAR bs[24], bt[24], bd[24], bm[24], bh[24], bmax[24], bmaxm[24];
+    CHAR bs[24], bt[24], bd[24], bm[24], bh[24], bmax[24], bmaxm[24], bf[24];
 
     F2S(d2, 1, bd, sizeof(bd));
-    F2S(d2 / GREN_U_PER_M, 1, bm, sizeof(bm));
+    F2S(d2m, 1, bm, sizeof(bm));
     F2S(h, 1, bh, sizeof(bh));
     F2S(maxR, 1, bmax, sizeof(bmax));
     F2S(maxR / GREN_U_PER_M, 1, bmaxm, sizeof(bmaxm));
+    F2S(g_grenFuse, 1, bf, sizeof(bf));
 
-    KF("[grenade] target=0x%llX horiz=%s u (%s m)  height=%s u  %s\n",
+    KF("[grenade] target=0x%llX horiz=%s u (%s m) height=%s u %s\n",
        target, bd, bm, bh,
-       (d2m <= GREN_SAFE_M) ? "[推荐]" :
-       (d2m <= GREN_EDGE_M) ? "[极限-谨慎]" : "[超出射程]");
+       (d2m <= GREN_SAFE_M) ? "[OK]" :
+       (d2m <= GREN_EDGE_M) ? "[EDGE]" : "[OUT]");
 
-    if (d2 < 1.0f) { K("[grenade] 目标距离过近，无法计算\n"); return; }
+    if (d2 < 1.0f) { K("[grenade] distance too small\n"); return; }
 
-    if (disc < 0.0f) {
-        KF("[grenade] 无解（根号内为负）：平地最大 %s u (%s m)，当前 %s m\n",
-           bmax, bmaxm, bm);
-        return;
+    /* float32 的 v02*v02 量级约 1e12，绝对误差约 1e5
+     * d 恰好等于 R_max 时 disc 可能算成微小负数，用相对容限归零 */
+    {
+        float eps = v02 * v02 * 1.0e-6f;
+        if (disc < 0.0f) {
+            if (disc > -eps) {
+                disc = 0.0f;
+            } else {
+                KF("[grenade] NO SOLUTION: max flat range %s u (%s m), now %s m\n",
+                   bmax, bmaxm, bm);
+                return;
+            }
+        }
     }
 
     {
@@ -4827,25 +4837,29 @@ static VOID GrenadeReport(float d2, float h, U64 target)
         float uHigh = (v02 + root) / (g_grenG * d2);
         float tLow, tHigh;
 
-        /* 飞行时间 t = d2 * sqrt(1+u^2) / v0 */
         tLow  = d2 * SqrtF(1.0f + uLow  * uLow ) / g_grenV0;
         tHigh = d2 * SqrtF(1.0f + uHigh * uHigh) / g_grenV0;
 
         F2S(AtanDeg(uLow),  1, bs, sizeof(bs));
         F2S(tLow, 2, bt, sizeof(bt));
-        KF("[grenade]   低抛 pitch=%s 度  t=%s s %s\n",
-           bs, bt, (tLow <= g_grenFuse) ? "" : "(超过引信)");
+        KF("[grenade]   LOW  arc pitch=%s deg  t=%s s %s\n",
+           bs, bt, (tLow <= g_grenFuse) ? "" : "(exceeds fuse)");
 
         F2S(AtanDeg(uHigh), 1, bs, sizeof(bs));
         F2S(tHigh, 2, bt, sizeof(bt));
         if (tHigh > g_grenFuse) {
-            KF("[grenade]   高抛 pitch=%s 度  t=%s s  无效：超过引信 %s0 秒，空中爆炸\n",
-               bs, bt, "");
+            KF("[grenade]   HIGH arc pitch=%s deg  t=%s s  INVALID: exceeds fuse %s s\n",
+               bs, bt, bf);
         } else {
-            KF("[grenade]   高抛 pitch=%s 度  t=%s s  ★ 可用\n", bs, bt);
+            KF("[grenade]   HIGH arc pitch=%s deg  t=%s s  * usable\n", bs, bt);
+        }
+
+        if (v02 > 0.0f) {
+            F2S(AtanDeg(root / (g_grenG * d2)), 1, bs, sizeof(bs));
         }
     }
 }
+
 
 /* 手雷计算主入口：targetIdx = 0xFFFFFFFF 表示自动选最近的敌人 */
 static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx)
