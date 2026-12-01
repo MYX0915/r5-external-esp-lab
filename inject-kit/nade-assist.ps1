@@ -20,6 +20,7 @@ param(
     [double]$G    = 785,
     [double]$Fuse = 3.0,
 
+    [double]$LaunchOffset  = 40.0,   # 手雷出手点相对相机的水平前移（单位，40u≈1m）
     [double]$ToleranceDeg  = 0.35,
     [double]$MaxAimOffsetDeg = 35.0,
     [double]$MaxPxPerTick  = 80.0,
@@ -208,8 +209,8 @@ function Norm180([double]$a) {
 function Solve-Nade([double]$camX, [double]$camY, [double]$camZ,
                     [double]$tx, [double]$ty, [double]$tz) {
     $dx = $tx - $camX; $dy = $ty - $camY; $dz = $tz - $camZ
-    $D = [math]::Sqrt($dx * $dx + $dy * $dy)
-    if ($D -lt 1) { return $null }
+    $D = [math]::Sqrt($dx * $dx + $dy * $dy) - $LaunchOffset
+    if ($D -lt 1) { $D = 1 }
 
     if ($Arc -eq 'fuse') {
         # 按引信时间反解（天降雷）：强制在引信到期瞬间落地
@@ -235,7 +236,7 @@ function Solve-Nade([double]$camX, [double]$camY, [double]$camZ,
 
 # ================= 主流程 =================
 Write-Host "===== 手雷高抛辅助 · 60Hz 版 =====" -ForegroundColor Cyan
-Write-Host ("v0={0}  g={1}  arc={2}  容差={3}deg  水平容差={4}deg" -f $V0, $G, $Arc, $ToleranceDeg, $MaxAimOffsetDeg)
+Write-Host ("v0={0}  g={1}  arc={2}  出手偏移={3}u  容差={4}deg  水平容差={5}deg" -f $V0, $G, $Arc, $LaunchOffset, $ToleranceDeg, $MaxAimOffsetDeg)
 Write-Host ""
 
 # 确保 feed 开启
