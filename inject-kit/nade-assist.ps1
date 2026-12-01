@@ -25,7 +25,7 @@ param(
     [double]$MaxPxPerTick  = 80.0,
     [int]$RefreshSec       = 15,
     [int]$DurationSec      = 0,
-    [switch]$SkipHeldCheck,
+    [switch]$CheckHeld,
 
     [double]$FixedTargetX = 0,
     [double]$FixedTargetY = 0,
@@ -247,6 +247,7 @@ $lockedPitch = $null
 $lockedName = ''
 $lastRefresh = Get-Date
 $startAt = Get-Date
+$script:hbAt = Get-Date
 $loopCount = 0
 
 while ($true) {
@@ -263,11 +264,16 @@ while ($true) {
 
     $Shift = [NadeAim3]::Down($VK_SHIFT)
     $Lmb   = [NadeAim3]::Down($VK_LBUTTON)
+
+    if (((Get-Date) - $script:hbAt).TotalSeconds -ge 1.5) {
+        $script:hbAt = Get-Date
+        Set-Status ("HB loop=" + $loopCount + " Shift=" + $Shift + " LMB=" + $Lmb + " active=" + $active)
+    }
     $script:lastLoop = Get-Date
 
     if (-not ($Shift -and $Lmb)) {
         if ($active) { Write-Host "  松开" -ForegroundColor DarkGray; Set-Status "RELEASE"; $active = $false }
-        $heldChecked = $false; $prevPitch = $null; $prevPx = 0; $lockedPitch = $null
+        $prevPitch = $null; $prevPx = 0; $lockedPitch = $null
         Start-Sleep -Milliseconds 25
         continue
     }
@@ -278,15 +284,20 @@ while ($true) {
         $f0 = Read-Feed
         if (-not $f0) { $active = $false; Start-Sleep -Milliseconds 20; continue }
 
-        if (-not $heldChecked) {
-            $heldChecked = $true
-            if (-not $SkipHeldCheck) {
-                $cat = Read-IntAt $localInst 0x19D4
-                $heldOk = ($null -ne $cat -and (($cat -band 0xFF) -eq 5))
-                if (-not $heldOk) { Write-Host "  ⚠ 手持的不是投掷物" -ForegroundColor DarkYellow; Set-Status "FAIL 手持不是投掷物"; Beep-Fail }
-            } else { $heldOk = $true }
+        # 手持检查默认关闭（曾因 p 命令偶发失败而永久封锁，导致热键静默失效）
+        $heldOk = $true
+        if ($CheckHeld) {
+            $cat = Read-IntAt $localInst 0x19D4
+            if ($null -ne $cat -and (($cat -band 0xFF) -eq 5)) {
+                $heldOk = $true
+            } else {
+                $heldOk = $false
+                Write-Host "  ⚠ 手持的不是投掷物（或读取失败）" -ForegroundColor DarkYellow
+                Set-Status "FAIL 手持不是投掷物"
+                Beep-Fail
+            }
         }
-        if (-not $heldOk) { Start-Sleep -Milliseconds 50; continue }
+        if (-not $heldOk) { $active = $false; Start-Sleep -Milliseconds 60; continue }
 
         if ($fixedTarget) {
             $sol = Solve-Nade $f0.CamX $f0.CamY $f0.CamZ $FixedTargetX $FixedTargetY $FixedTargetZ
