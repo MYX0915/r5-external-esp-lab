@@ -4133,12 +4133,17 @@ UCHAR blk[0x18];
                   }
                   MemWrite(proc, inst + 0x2A0, blk, sizeof(blk));
 
-                  /* 模式 2：只写高亮条目自己的 teamIndex(+0x1D4) / teamBits(+0x1E4)
-                   * 这两个字段只有高亮 selector 读，不影响小队面板和地图 */
+                  /* 模式 2：复制本地玩家的 m_highlightTeamIndex(+0x1D4)
+                   * / m_highlightTeamBits(+0x1E4) 到目标实体
+                   * 这两个字段属于 DT_HighlightSettings，只被高亮 selector 读，
+                   * 不影响小队面板 / 小地图 / 大地图（它们读 m_iTeamNum） */
                   if (g_sysSpoof == 2) {
-                      ULONG tz = 0;
-                      MemWrite(proc, inst + 0x1D4, &tz, 4);
-                      MemWrite(proc, inst + 0x1E4, &tz, 4);
+                      ULONG ltIdx = 0, ltBits = 0;
+                      if (NT_SUCCESS(MemRead(proc, localInst + 0x1D4, &ltIdx, 4)) &&
+                          NT_SUCCESS(MemRead(proc, localInst + 0x1E4, &ltBits, 4))) {
+                          MemWrite(proc, inst + 0x1D4, &ltIdx, 4);
+                          MemWrite(proc, inst + 0x1E4, &ltBits, 4);
+                      }
                   }
                   SleepMs(2);   /* 实体之间留间隔，降低瞬时压力 */
             }
