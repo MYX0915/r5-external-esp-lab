@@ -156,6 +156,18 @@ function Get-LocalInst {
     return [uint64]0
 }
 
+# 实时读相机坐标（+0x1F78 CamX / +0x1F7C CamY / +0x1F80 CamZ）
+function Get-CamLive([uint64]$inst) {
+    $x = Read-FloatAt $inst 0x1F78
+    if ($null -eq $x) { return $null }
+    $y = Read-FloatAt $inst 0x1F7C
+    if ($null -eq $y) { return $null }
+    $z = Read-FloatAt $inst 0x1F80
+    if ($null -eq $z) { return $null }
+    if ($x -eq 0 -and $y -eq 0 -and $z -eq 0) { return $null }
+    return @($x, $y, $z)
+}
+
 function Get-Dummies {
     $list = @()
     $p = 'C:\ProgramData\sc_findteam.txt'
@@ -274,7 +286,8 @@ while ($true) {
     $loopCount++
 
     if (-not $fixedTarget -and ((Get-Date) - $lastRefresh).TotalSeconds -ge $RefreshSec) {
-        $dummies = Get-Dummies
+        $fresh = Get-Dummies
+        if ($fresh.Count -gt 0) { $dummies = $fresh }
         $lastRefresh = Get-Date
     }
 
@@ -300,7 +313,18 @@ while ($true) {
         $justActivated = $true
         $pitch0 = Read-FloatAt $localInst 0x1F84
         if ($null -eq $pitch0) { Set-Status "FAIL 读不到 pitch"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 40; continue }
-        $f0 = [PSCustomObject]@{ Pitch = $pitch0; Yaw = 0.0 }
+        $camLive = Get-CamLive $localInst
+        if (-not $camLive) { Set-Status "FAIL 读不到相机坐标"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 40; continue }
+        $yawLive = Read-FloatAt $localInst 0x1F88
+        if ($null -eq $yawLive) { $yawLive = 0.0 }
+        $f0 = [PSCustomObject]@{
+            Pitch = $pitch0
+            Yaw   = $yawLive
+            CamX  = [double]$camLive[0]
+            CamY  = [double]$camLive[1]
+            CamZ  = [double]$camLive[2]
+        }
+        Set-Status ("CAM cam=(" + [math]::Round($f0.CamX) + "," + [math]::Round($f0.CamY) + "," + [math]::Round($f0.CamZ) + ") yaw=" + [math]::Round($f0.Yaw,1) + " pitch=" + [math]::Round($f0.Pitch,1))
 
         # 手持检查默认关闭（曾因 p 命令偶发失败而永久封锁，导致热键静默失效）
         $heldOk = $true
@@ -329,7 +353,23 @@ while ($true) {
                 $off = [math]::Abs((Norm180 ($brg - $f0.Yaw)))
                 if ($off -lt $bestOff) { $bestOff = $off; $best = [PSCustomObject]@{ D=$d; S=$s; Off=$off } }
             }
-            if (-not $best) { Write-Host "  ⚠ 没有可达目标" -ForegroundColor DarkYellow; Set-Status "FAIL 没有可达目标"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 50; continue }
+            if (-not $best) {
+                $why = "候选数=" + $dummies.Count
+                if ($dummies.Count -gt 0) {
+                    $vmin = 1e9
+                    foreach ($d in $dummies) {
+                        $sx = $cam[0]; $sy = $cam[1]; $sz = $cam[2]
+                        $dd = [math]::Sqrt(($d.X-$sx)*($d.X-$sx)+($d.Y-$sy)*($d.Y-$sy))
+                        $rv = [math]::Sqrt(($dd/$Fuse)*($dd/$Fuse) + ((($d.Z-$sz)+0.5*$G*$Fuse*$Fuse)/$Fuse)*(($d.Z-$sz)+0.5*$G*$Fuse*$Fuse)/$Fuse)
+                        if ($rv -lt $vmin) { $vmin = $rv }
+                    }
+                    $why = "候选数=" + $dummies.Count + " 最近需求V=" + [math]::Round($vmin)
+                }
+                Write-Host ("  ⚠ 没有可达目标（" + $why + "）") -ForegroundColor DarkYellow
+                Set-Status ("FAIL 没有可达目标 " + $why)
+                Beep-Fail
+                $active = $false; Start-Sleep -Milliseconds 50; continue
+            }
             if ($best.Off -gt $MaxAimOffsetDeg) {
                 Write-Host ("  ⚠ 准星未对准（最近偏差 {0:N0}°）" -f $best.Off) -ForegroundColor DarkYellow
                 Set-Status ("FAIL 准星未对准 最近偏差 " + [math]::Round($best.Off,0) + "deg")
