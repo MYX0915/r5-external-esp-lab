@@ -12939,3 +12939,121 @@ w <isVisible地址> 01      →  看血条是否常驻
 □ nade-assist.cmd 抬角刷新率明显变顺（目标 40Hz+）
 □ 手雷命中验证一发
 ```
+
+---
+
+## 183. EnemyHealthBar RUI 调研定稿（对齐 UC 社区资料，2026-12-02）
+
+### 183.1 实测结论（与 UC 资料一致）
+
+```
+1. EnemyHealthBar（开枪命中血条）和 Seer ReconScan 是两套独立 RUI 管线
+2. C_Dummy 靶场假人：
+     · 支持 EnemyHealthBar（开枪命中即生成）
+     · 不支持 ReconScan 血条（IsPlayer() 校验拦截，只有 glow 轮廓）
+3. 修改实体 m_iHealth / m_shieldHealth / damageCombo 字段：
+     仅修改数据，无法创建 RUI 实例（本次实验已证实）
+```
+
+### 183.2 为什么改字段无效
+
+```
+RUI 渲染时会读取实体血量字段作为数据源，
+但「实例创建开关」不在实体结构体内，
+而由独立的 RUI 管理器维护实例数组：
+
+  RUI 管理器数组
+    └─ RUI 实例 { targetEntityPtr, bVisible, lifetime }
+         ↑
+    只在客户端命中事件时创建，约 3 秒后销毁
+    （失去视野也会强制销毁）
+```
+
+所以要让血条出现，必须动 RUI 实例，不是动实体。
+
+### 183.3 已确认偏移（可直接用于 ESP 读取血量）
+
+```
++0x0330  m_iHealth
++0x0470  m_iMaxHealth
++0x018C  m_shieldHealth
++0x0190  m_shieldHealthMax
++0x2964  m_damageComboLatestUpdateTime
++0x3034  m_tempShieldHealth
++0x3038  m_extraShieldHealth
++0x303C  m_extraShieldTier
++0x0698  m_lifeState
++0x27A8  m_bleedoutState
+```
+
+**注意：这组偏移只能读，不能用来触发 RUI 渲染。**
+
+### 183.4 方案优先级
+
+#### 路线 A：RUI 实例指针差分（推荐）
+
+```
+低副作用、复用引擎原生渲染、不需要伪造伤害事件
+```
+
+#### 路线 B：找 CreateEnemyHealthBarRUI 调用（备选）
+
+```
+需要函数签名和调用约定，版本更新易失效，社区复现率低
+```
+
+#### 废弃：伪造完整 DamageEvent
+
+```
+会写入本地命中日志、触发 hitmarker 和音效，
+副作用大，检测风险显著高于 RUI 指针操作
+```
+
+### 183.5 工具
+
+`inject-kit/rui-find.ps1` —— 完整差分实验工具
+
+```powershell
+# 1. 血条消失状态拍快照 A
+.\rui-find.ps1 -Snap -Value 0x<inst> -Label A
+
+# 2. 开枪打该假人，血条出现
+
+# 3. 血条显示中拍快照 B
+.\rui-find.ps1 -Snap -Value 0x<inst> -Label B
+
+# 4. 差分（只在 B 出现的地址 = RUI 实例挂载点）
+.\rui-find.ps1 -Diff A,B
+
+# 5. 结构探测（找 vtable / isVisible 布尔位 / lifetime 时间戳）
+.\rui-find.ps1 -Probe A,B
+```
+
+脚本会自动做三件事：
+
+```
+· 调用 find32/find64 全内存扫描
+· 差分两个快照，输出「只在 B 出现」的候选地址
+· 对每个候选 dump 0x200 字节，标出：
+    vtable 指针（0x7FF6 范围）
+    =1 的 dword（isVisible 候选）
+    100~1000000 的 float（lifetime 候选）
+```
+
+### 183.6 判读流程
+
+```
+① 候选里找带 vtable 的（真正的 C++ 对象）
+② 对象内 +0x08 / +0x10 附近找目标实体地址
+③ 只有一个 dword=1 的位置 → 大概率是 isVisible
+④ 写测试: w 0x<addr> 01000000   看血条是否常驻
+```
+
+### 183.7 注意事项
+
+```
+· RUI 对象池会复用，每局基址变化，必须每局重新扫描
+· 不要覆写 RUI 管理器数组头部，容易 HUD 崩溃
+· 只写 bVisible 布尔位，不碰生命周期和时间字段，副作用最小
+· 仅限靶场研究，正式对局存在检测风险
+```
