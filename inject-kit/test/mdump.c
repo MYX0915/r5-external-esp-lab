@@ -436,6 +436,14 @@ static ULONG g_autoTries = 0;         /* 1=伪装 m_iTeamNum（可靠，但敌�
 #define ROW_DOWN    50   /* 与敌人同色：row70 无 postProcess 会回退成蓝色 */   /* 原生红+visibility=2，由 glowsetup 改成金黄 → 穿墙 */
 #define ROW_SKIP    0    /* 队友：完全不碰，保持原生 */
 
+/* 可运行时调整，用于靶场校准 */
+static float g_grenV0    = 1100.0f;   /* 初速 u/s */
+static float g_grenG     = 785.0f;    /* 重力 u/s^2 */
+static float g_grenFuse  = 3.0f;      /* 引信秒数 */
+#define GREN_U_PER_M 39.37f
+#define GREN_SAFE_M  45.0f            /* 推荐距离上限（米） */
+#define GREN_EDGE_M  56.0f            /* 极限距离上限（米） */
+
 #define SYS_MAX_PER_PASS 24   /* 单轮最多写多少个实体，避免跳伞期瞬时压力 */
 typedef struct _SYSROW { U64 Inst; UCHAR Row; UCHAR Used; UCHAR Team; } SYSROW;
 static SYSROW g_sysRow[SYS_MAX];
@@ -700,6 +708,7 @@ static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value);
 static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb, ULONG radius, ULONG throughWall);
 static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb);
+static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx);
 static VOID FindWeapon(PEPROCESS proc, U64 modBase);
 static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt);
 static VOID WeaponTick(PEPROCESS proc, U64 modBase);
@@ -1354,6 +1363,37 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
 
 
 
+
+
+                        else if (PrefixIs(p, le, "grenadecfg")) {
+                            const UCHAR* q = p + 10;
+                            ULONG v0 = 0, gg = 0, fu = 0;
+                            while (q < le && *q == ' ') q++;
+                            if (ParseUOpt(&q, le, &v0) && ParseUOpt(&q, le, &gg)) {
+                                if (v0 >= 100 && v0 <= 5000) g_grenV0 = (float)v0;
+                                if (gg >= 100 && gg <= 3000) g_grenG  = (float)gg;
+                                if (ParseUOpt(&q, le, &fu) && fu >= 1 && fu <= 10)
+                                    g_grenFuse = (float)fu;
+                                KF("[mdump] grenadecfg v0=%s g=%s fuse=%s  maxRange=%s m\n",
+                                   "", "", "", "");
+                                {
+                                    CHAR b1[20], b2[20], b3[20], b4[20];
+                                    F2S(g_grenV0, 0, b1, sizeof(b1));
+                                    F2S(g_grenG,  0, b2, sizeof(b2));
+                                    F2S(g_grenFuse, 1, b3, sizeof(b3));
+                                    F2S(g_grenV0*g_grenV0/g_grenG/GREN_U_PER_M, 1, b4, sizeof(b4));
+                                    KF("[mdump] 生效: v0=%s g=%s fuse=%s 平地最大射程=%s m\n",
+                                       b1, b2, b3, b4);
+                                }
+                            } else K("[mdump] grenadecfg: usage grenadecfg <v0> <g> [fuse]  例: grenadecfg 1315 785 3\n");
+                        }
+                        else if (PrefixIs(p, le, "grenade")) {
+                            const UCHAR* q = p + 7;
+                            ULONG ti = 0xFFFFFFFFu;
+                            while (q < le && *q == ' ') q++;
+                            if (q < le) ParseUOpt(&q, le, &ti);
+                            GrenadeCalc(proc, modBaseForNpc, ti);
+                        }
                         else if (PrefixIs(p, le, "rowcolor")) {
                             const UCHAR* q = p + 8;
                             ULONG rw = 999, cr = 999, cg = 999, cb = 999;
@@ -4698,6 +4738,177 @@ static int strnicmp_(const char* a, const char* b, size_t n)
         if (!ca) return 0;
     }
     return 0;
+}
+
+
+/* ===== 手雷弹道计算（纯读取 + 数学，无 overlay） =====
+ * 物理量全部用引擎单位：v0=1100 u/s, g=785 u/s^2
+ * 显示时同时给出 meter@39.37（标准）与 meter@100（本项目既有约定）
+ */
+
+
+/* ===== 内核无数学库，自行实现 ===== */
+
+/* 牛顿迭代开方 */
+static float SqrtF(float x)
+{
+    float r;
+    int i;
+    if (x <= 0.0f) return 0.0f;
+    r = x * 0.5f + 0.5f;
+    if (r < 0.001f) r = 0.001f;
+    for (i = 0; i < 24; i++) r = 0.5f * (r + x / r);
+    return r;
+}
+
+/* 反正切（多项式近似 + 范围归约），返回弧度 */
+static float AtanF(float x)
+{
+    float sign = 1.0f, inv = 0.0f, x2, r;
+    const float PI_2 = 1.5707963f;
+    if (x < 0.0f) { x = -x; sign = -1.0f; }
+    if (x > 1.0f) { x = 1.0f / x; inv = 1.0f; }
+    x2 = x * x;
+    r = x * (0.9998660f - 0.3302995f * x2 + 0.1801410f * x2 * x2
+             - 0.0851330f * x2 * x2 * x2 + 0.0208351f * x2 * x2 * x2 * x2);
+    if (inv) r = PI_2 - r;
+    return r * sign;
+}
+
+/* 弧度 → 角度 */
+static float AtanDeg(float u)
+{
+    return AtanF(u) * 57.2957795f;
+}
+
+static VOID GrenadeReport(float d2, float h, U64 target)
+{
+    float v02 = g_grenV0 * g_grenV0;
+    float disc = v02 * v02 - g_grenG * (g_grenG * d2 * d2 + 2.0f * h * v02);
+    float maxR = v02 / g_grenG;                /* 平地最大射程 */
+    float d2m  = d2 / GREN_U_PER_M;
+    CHAR bs[24], bt[24], bd[24], bm[24], bh[24], bmax[24], bmaxm[24];
+
+    F2S(d2, 1, bd, sizeof(bd));
+    F2S(d2 / GREN_U_PER_M, 1, bm, sizeof(bm));
+    F2S(h, 1, bh, sizeof(bh));
+    F2S(maxR, 1, bmax, sizeof(bmax));
+    F2S(maxR / GREN_U_PER_M, 1, bmaxm, sizeof(bmaxm));
+
+    KF("[grenade] target=0x%llX horiz=%s u (%s m)  height=%s u  %s\n",
+       target, bd, bm, bh,
+       (d2m <= GREN_SAFE_M) ? "[推荐]" :
+       (d2m <= GREN_EDGE_M) ? "[极限-谨慎]" : "[超出射程]");
+
+    if (d2 < 1.0f) { K("[grenade] 目标距离过近，无法计算\n"); return; }
+
+    if (disc < 0.0f) {
+        KF("[grenade] 无解（根号内为负）：平地最大 %s u (%s m)，当前 %s m\n",
+           bmax, bmaxm, bm);
+        return;
+    }
+
+    {
+        float root = SqrtF(disc);
+        float uLow  = (v02 - root) / (g_grenG * d2);
+        float uHigh = (v02 + root) / (g_grenG * d2);
+        float tLow, tHigh;
+
+        /* 飞行时间 t = d2 * sqrt(1+u^2) / v0 */
+        tLow  = d2 * SqrtF(1.0f + uLow  * uLow ) / g_grenV0;
+        tHigh = d2 * SqrtF(1.0f + uHigh * uHigh) / g_grenV0;
+
+        F2S(AtanDeg(uLow),  1, bs, sizeof(bs));
+        F2S(tLow, 2, bt, sizeof(bt));
+        KF("[grenade]   低抛 pitch=%s 度  t=%s s %s\n",
+           bs, bt, (tLow <= g_grenFuse) ? "" : "(超过引信)");
+
+        F2S(AtanDeg(uHigh), 1, bs, sizeof(bs));
+        F2S(tHigh, 2, bt, sizeof(bt));
+        if (tHigh > g_grenFuse) {
+            KF("[grenade]   高抛 pitch=%s 度  t=%s s  无效：超过引信 %s0 秒，空中爆炸\n",
+               bs, bt, "");
+        } else {
+            KF("[grenade]   高抛 pitch=%s 度  t=%s s  ★ 可用\n", bs, bt);
+        }
+    }
+}
+
+/* 手雷计算主入口：targetIdx = 0xFFFFFFFF 表示自动选最近的敌人 */
+static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx)
+{
+    U64 arrVa, localInst = 0, playerVt = 0;
+    float lp[3], tp[3];
+    BOOLEAN haveLocal = FALSE;
+
+    arrVa = modBase + RVA_ENTITY_ARRAY;
+    if (g_localIdx == 0xFFFFFFFFu) { K("[grenade] 本地玩家未确定，先 findlocal\n"); return; }
+
+    {
+        U64 entry = arrVa + (U64)(g_localIdx & 0xFFFF) * ENT_STRIDE;
+        if (!NT_SUCCESS(MemRead(proc, entry, &localInst, 8)) || !localInst) {
+            K("[grenade] 本地实体读取失败\n"); return;
+        }
+        MemRead(proc, localInst, &playerVt, 8);
+        if (ReadEntPos(proc, localInst, lp)) haveLocal = TRUE;
+        else if (g_sysSelfPos[0] != 0.0f || g_sysSelfPos[1] != 0.0f) {
+            lp[0] = g_sysSelfPos[0]; lp[1] = g_sysSelfPos[1]; lp[2] = g_sysSelfPos[2];
+            haveLocal = TRUE;
+        }
+    }
+    if (!haveLocal) { K("[grenade] 本地玩家坐标读取失败\n"); return; }
+
+    if (targetIdx != 0xFFFFFFFFu) {
+        U64 entry = arrVa + (U64)(targetIdx & 0xFFFF) * ENT_STRIDE;
+        U64 inst = 0;
+        if (!NT_SUCCESS(MemRead(proc, entry, &inst, 8)) || !inst) {
+            K("[grenade] 目标实体为空\n"); return;
+        }
+        if (!ReadEntPos(proc, inst, tp)) { K("[grenade] 目标坐标读取失败\n"); return; }
+        {
+            float dx = tp[0]-lp[0], dy = tp[1]-lp[1], dz = tp[2]-lp[2];
+            GrenadeReport(SqrtF(dx*dx+dy*dy), dz, inst);
+        }
+        return;
+    }
+
+    /* 自动选最近的敌人 */
+    {
+        PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'gdB');
+        ULONG off;
+        U64   best = 0;
+        float bestD2 = 1.0e30f, bestH = 0.0f;
+        if (!buf) return;
+
+        for (off = 0; off < 0x200000; off += 0x10000) {
+            SIZE_T got = 0;
+            ULONG k;
+            if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+                                                buf, 0x10000, KernelMode, &got)) || got != 0x10000)
+                continue;
+            for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
+                U64 inst = *(U64*)(buf + k);
+                U64 vt = 0;
+                int team = 0, hp = 0;
+                float p[3], dx, dy, d2;
+                if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+                if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || vt != playerVt) continue;
+                if (inst == localInst) continue;
+                if (!NT_SUCCESS(MemRead(proc, inst + 0x340, &team, 4))) continue;
+                if (!NT_SUCCESS(MemRead(proc, inst + 0x330, &hp, 4))) continue;
+                if (team < 1 || team > 60 || hp <= 0 || hp > 200) continue;
+                if ((ULONG)team == g_sysTeam) continue;     /* 跳过队友 */
+                if (!ReadEntPos(proc, inst, p)) continue;
+                dx = p[0]-lp[0]; dy = p[1]-lp[1];
+                d2 = dx*dx + dy*dy;
+                if (d2 < bestD2) { bestD2 = d2; best = inst; bestH = p[2]-lp[2]; }
+            }
+        }
+        ExFreePoolWithTag(buf, 'gdB');
+
+        if (!best) { K("[grenade] 附近没有可用目标\n"); return; }
+        GrenadeReport(SqrtF(bestD2), bestH, best);
+    }
 }
 
 static VOID AutoGlowAll(PEPROCESS proc)
