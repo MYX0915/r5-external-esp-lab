@@ -101,26 +101,21 @@ function Read-Feed {
 # ---------------- 快速视角读取（ang 命令，持久句柄，约 10ms）----------------
 $script:AngNonce = 0
 function Read-AngFast([uint64]$inst) {
-    $script:AngNonce = ($script:AngNonce + 1) -band 0x7FFFFFFF
-    $nonce = $script:AngNonce
-    Send-Fast ("ang " + $nonce + " 0x" + $inst.ToString('X') + "`r`n")
-
-    for ($i = 0; $i -lt 60; $i++) {
-        Start-Sleep -Milliseconds 2
+    # 驱动侧的 AngPushThread 每 8ms 主动写 sc_ang.bin
+    # 这里只读文件，不发请求（约 0.3ms）
+    for ($try = 0; $try -lt 3; $try++) {
         try {
             $fs = [System.IO.File]::Open('C:\ProgramData\sc_ang.bin', 'Open', 'Read', 'ReadWrite')
             try {
                 $b = New-Object byte[] 12
                 [void]$fs.Read($b, 0, 12)
             } finally { $fs.Dispose() }
-            $n = [BitConverter]::ToUInt32($b, 0)
-            if ($n -eq $nonce) {
-                return [PSCustomObject]@{
-                    Pitch = [BitConverter]::ToSingle($b, 4)
-                    Yaw   = [BitConverter]::ToSingle($b, 8)
-                }
+            return [PSCustomObject]@{
+                Pitch = [BitConverter]::ToSingle($b, 4)
+                Yaw   = [BitConverter]::ToSingle($b, 8)
+                Nonce = [BitConverter]::ToUInt32($b, 0)
             }
-        } catch { }
+        } catch { Start-Sleep -Milliseconds 1 }
     }
     return $null
 }

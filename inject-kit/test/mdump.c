@@ -406,6 +406,7 @@ static U64 g_localHandleRva = 0x3D3DCD0ULL;
  * offsets 表给的是 m_vecAbsOrigin = 0x170（正统世界坐标字段） */
 /* findlocal / setlocal 得到的本地玩家索引；0xFFFFFFFF = 未设置 */
 static ULONG g_localIdx = 0xFFFFFFFFu;
+static volatile U64 g_angInst = 0;   /* ang 推送线程用的本地玩家实例 */
 
 /* ===== 内存写入型 ESP 状态 ===== */
 static U64   g_tabBase = 0;          /* 全局样式表基址 */
@@ -3408,7 +3409,7 @@ static VOID FindLocal(PEPROCESS proc, U64 arrVa)
             /* 每次都覆盖：换局后 index 会变，旧的必须废弃 */
             lastIdx = idx; lastSer = ser; haveLast = TRUE;
               if (!haveGood && hp > 0 && hp <= 200 && team >= 1 && team <= 60) {
-                  g_localIdx = idx; g_localSer = ser; haveGood = TRUE;
+                  g_localIdx = idx; g_localSer = ser; g_angInst = inst; haveGood = TRUE;
               }
             if (found >= 60) goto done;
         }
@@ -5335,6 +5336,52 @@ static VOID AutoGlowAll(PEPROCESS proc)
 }
 
 static VOID EspLoop(PEPROCESS proc, U64 modBase);
+/* ================= 视角推送线程 =================
+ * 独立线程每 8ms 读本地玩家的 pitch/yaw 并写 sc_ang.bin
+ * PowerShell 只需读文件，无需请求往返
+ */
+static VOID AngPushThread(PVOID ctx)
+{
+    static HANDLE hAng = NULL;
+    ULONG nonce = 0;
+    UNREFERENCED_PARAMETER(ctx);
+
+    for (;;) {
+        U64 inst = g_angInst;
+        PEPROCESS proc = g_espProc;
+        if (inst && proc) {
+            float pitch = 0.0f, yaw = 0.0f;
+            if (NT_SUCCESS(MemRead(proc, inst + 0x1F84ULL, &pitch, 4)) &&
+                NT_SUCCESS(MemRead(proc, inst + 0x1F88ULL, &yaw, 4))) {
+                UCHAR rec[12];
+                IO_STATUS_BLOCK io;
+                LARGE_INTEGER off;
+                nonce++;
+                RtlCopyMemory(rec + 0, &nonce, 4);
+                RtlCopyMemory(rec + 4, &pitch, 4);
+                RtlCopyMemory(rec + 8, &yaw, 4);
+                if (!hAng) {
+                    UNICODE_STRING up; OBJECT_ATTRIBUTES oa;
+                    NTSTATUS st;
+                    RtlInitUnicodeString(&up, L"\\??\\C:\\ProgramData\\sc_ang.bin");
+                    InitializeObjectAttributes(&oa, &up, OBJ_CASE_INSENSITIVE|OBJ_KERNEL_HANDLE, NULL, NULL);
+                    st = ZwCreateFile(&hAng, GENERIC_WRITE|SYNCHRONIZE, &oa, &io, NULL,
+                                      FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ|FILE_SHARE_WRITE,
+                                      FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+                    if (!NT_SUCCESS(st)) { hAng = NULL; }
+                }
+                if (hAng) {
+                    off.QuadPart = 0;
+                    if (!NT_SUCCESS(ZwWriteFile(hAng, NULL, NULL, NULL, &io, rec, 12, &off, NULL))) {
+                        ZwClose(hAng); hAng = NULL;
+                    }
+                }
+            }
+        }
+        SleepMs(8);
+    }
+}
+
 static VOID EspThread(PVOID ctx)
 {
     EspLoop(g_espProc, (U64)(ULONG_PTR)ctx);
@@ -5503,6 +5550,12 @@ static VOID Waiter(PVOID ctx)
                                                 EspThread, (PVOID)(ULONG_PTR)modBase);
             KF("[mdump] esp thread=0x%X\n", est);
             if (NT_SUCCESS(est) && eh) ZwClose(eh);
+        }
+        {   HANDLE ah = NULL;
+            NTSTATUS ast = PsCreateSystemThread(&ah, THREAD_ALL_ACCESS, NULL, NULL, NULL,
+                                                AngPushThread, NULL);
+            KF("[mdump] ang push thread=0x%X\n", ast);
+            if (NT_SUCCESS(ast) && ah) ZwClose(ah);
         }
         ServeRequests(proc, modData, modSz, modN);
     }
