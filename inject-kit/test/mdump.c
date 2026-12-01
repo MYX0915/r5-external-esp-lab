@@ -730,6 +730,7 @@ static VOID ByteRestore(PEPROCESS proc);
 static VOID ByteBackupInfo(VOID);
 static VOID Scan32(PEPROCESS proc, ULONG value);
 static VOID FindVal(PEPROCESS proc, U64 value, int bits);
+static VOID AngFast(PEPROCESS proc, ULONG nonce, U64 inst);
 static VOID FindTeam(PEPROCESS proc, U64 arrVa, int wantTeam);
 static VOID FindLocal(PEPROCESS proc, U64 arrVa);
 static VOID GlowSearch(PEPROCESS proc, U64 modBase);
@@ -1628,6 +1629,20 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 else break; v = v * 16 + d; qv++; got = TRUE; }
                             if (got) FindVal(proc, v, is64 ? 64 : 32);
                             else K("[mdump] find32/find64: usage find32 0x<value>\n");
+                        }
+                        else if (PrefixIs(p, le, "ang ")) {
+                            const UCHAR* qa = p + 4;
+                            ULONG nonce = 0; BOOLEAN gn = FALSE;
+                            U64 ai = 0; BOOLEAN gi = FALSE;
+                            while (qa < le && *qa == ' ') qa++;
+                            while (qa < le && *qa >= '0' && *qa <= '9') { nonce = nonce * 10 + (*qa - '0'); qa++; gn = TRUE; }
+                            while (qa < le && *qa == ' ') qa++;
+                            if (qa + 1 < le && qa[0] == '0' && (qa[1] == 'x' || qa[1] == 'X')) qa += 2;
+                            while (qa < le) { UCHAR c = *qa; U64 d;
+                                if (c >= '0' && c <= '9') d = c - '0';
+                                else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+                                else break; ai = ai * 16 + d; qa++; gi = TRUE; }
+                            if (gn && gi) AngFast(proc, nonce, ai);
                         }
                         else if (PrefixIs(p, le, "findteam")) {
                             const UCHAR* qt = p + 8;
@@ -3551,6 +3566,40 @@ static VOID Scan32(PEPROCESS proc, ULONG value)
     ExFreePoolWithTag(out, 's32O');
 }
 
+
+/* ================= fast angle read =================
+ * ang <nonce> 0x<inst>
+ * read pitch(+0x1F84) + yaw(+0x1F88)
+ * persistent handle, write 12 bytes: [nonce][pitch][yaw]
+ */
+static VOID AngFast(PEPROCESS proc, ULONG nonce, U64 inst)
+{
+    static HANDLE hAng = NULL;
+    UCHAR rec[12];
+    float pitch = 0.0f, yaw = 0.0f;
+    NTSTATUS st1, st2, st;
+    IO_STATUS_BLOCK io;
+    LARGE_INTEGER off;
+
+    st1 = MemRead(proc, inst + 0x1F84ULL, &pitch, 4);
+    st2 = MemRead(proc, inst + 0x1F88ULL, &yaw, 4);
+    RtlCopyMemory(rec + 0, &nonce, 4);
+    if (NT_SUCCESS(st1)) RtlCopyMemory(rec + 4, &pitch, 4); else RtlZeroMemory(rec + 4, 4);
+    if (NT_SUCCESS(st2)) RtlCopyMemory(rec + 8, &yaw, 4);   else RtlZeroMemory(rec + 8, 4);
+
+    if (!hAng) {
+        UNICODE_STRING up; OBJECT_ATTRIBUTES oa;
+        RtlInitUnicodeString(&up, L"\\??\\C:\\ProgramData\\sc_ang.bin");
+        InitializeObjectAttributes(&oa, &up, OBJ_CASE_INSENSITIVE|OBJ_KERNEL_HANDLE, NULL, NULL);
+        st = ZwCreateFile(&hAng, GENERIC_WRITE|SYNCHRONIZE, &oa, &io, NULL,
+                          FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ|FILE_SHARE_WRITE,
+                          FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+        if (!NT_SUCCESS(st)) { hAng = NULL; return; }
+    }
+    off.QuadPart = 0;
+    st = ZwWriteFile(hAng, NULL, NULL, NULL, &io, rec, 12, &off, NULL);
+    if (!NT_SUCCESS(st)) { ZwClose(hAng); hAng = NULL; }
+}
 
 /* ================= generic value scan =================
  * find32 0x<val>  /  find64 0x<val>

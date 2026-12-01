@@ -98,6 +98,33 @@ function Read-Feed {
     return $null
 }
 
+# ---------------- 快速视角读取（ang 命令，持久句柄，约 10ms）----------------
+$script:AngNonce = 0
+function Read-AngFast([uint64]$inst) {
+    $script:AngNonce = ($script:AngNonce + 1) -band 0x7FFFFFFF
+    $nonce = $script:AngNonce
+    Send-Fast ("ang " + $nonce + " 0x" + $inst.ToString('X') + "`r`n")
+
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Milliseconds 2
+        try {
+            $fs = [System.IO.File]::Open('C:\ProgramData\sc_ang.bin', 'Open', 'Read', 'ReadWrite')
+            try {
+                $b = New-Object byte[] 12
+                [void]$fs.Read($b, 0, 12)
+            } finally { $fs.Dispose() }
+            $n = [BitConverter]::ToUInt32($b, 0)
+            if ($n -eq $nonce) {
+                return [PSCustomObject]@{
+                    Pitch = [BitConverter]::ToSingle($b, 4)
+                    Yaw   = [BitConverter]::ToSingle($b, 8)
+                }
+            }
+        } catch { }
+    }
+    return $null
+}
+
 # ---------------- 命令通道（只在需要时用：手持检查 / findteam）----------------
 function Send-Fast([string]$text) {
     [IO.File]::WriteAllText('C:\ProgramData\sc_req.tmp', $text)
@@ -320,12 +347,20 @@ while ($true) {
     if (-not $active) {
         $active = $true
         $justActivated = $true
-        $pitch0 = Read-FloatAt $localInst 0x1F84
-        if ($null -eq $pitch0) { Set-Status "FAIL 读不到 pitch"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 40; continue }
+        $ang0 = Read-AngFast $localInst
+        if ($null -eq $ang0) {
+            $pitch0 = Read-FloatAt $localInst 0x1F84
+            if ($null -eq $pitch0) { Set-Status "FAIL 读不到 pitch"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 40; continue }
+            $ang0 = [PSCustomObject]@{ Pitch = $pitch0; Yaw = 0.0 }
+        }
+        $pitch0 = $ang0.Pitch
         $camLive = Get-CamLive $localInst
         if (-not $camLive) { Set-Status "FAIL 读不到相机坐标"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 40; continue }
-        $yawLive = Read-FloatAt $localInst 0x1F88
-        if ($null -eq $yawLive) { $yawLive = 0.0 }
+        $yawLive = $ang0.Yaw
+        if ($yawLive -eq 0.0) {
+            $t = Read-FloatAt $localInst 0x1F88
+            if ($null -ne $t) { $yawLive = $t }
+        }
         $f0 = [PSCustomObject]@{
             Pitch = $pitch0
             Yaw   = $yawLive
@@ -399,7 +434,9 @@ while ($true) {
 
     if ($null -eq $lockedPitch) { Start-Sleep -Milliseconds 20; continue }
 
-    $pitch = Read-FloatAt $localInst 0x1F84
+    $angN = Read-AngFast $localInst
+    if ($null -eq $angN) { $angN = [PSCustomObject]@{ Pitch = (Read-FloatAt $localInst 0x1F84) } }
+    $pitch = $angN.Pitch
     if ($null -eq $pitch) { Start-Sleep -Milliseconds 15; continue }
     $diff = $lockedPitch - $pitch
     if ([math]::Abs($diff) -le $ToleranceDeg) { Start-Sleep -Milliseconds 4; continue }
