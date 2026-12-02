@@ -107,14 +107,24 @@ function Read-AngFast([uint64]$inst) {
         try {
             $fs = [System.IO.File]::Open('C:\ProgramData\sc_ang.bin', 'Open', 'Read', 'ReadWrite')
             try {
-                $b = New-Object byte[] 12
-                [void]$fs.Read($b, 0, 12)
+                $b = New-Object byte[] 24
+                $got = $fs.Read($b, 0, 24)
             } finally { $fs.Dispose() }
-            return [PSCustomObject]@{
+            if ($got -lt 12) { continue }
+            $o = [PSCustomObject]@{
                 Pitch = [BitConverter]::ToSingle($b, 4)
                 Yaw   = [BitConverter]::ToSingle($b, 8)
                 Nonce = [BitConverter]::ToUInt32($b, 0)
+                CamX  = 0.0; CamY = 0.0; CamZ = 0.0
+                HasCam = $false
             }
+            if ($got -ge 24) {
+                $o.CamX = [BitConverter]::ToSingle($b, 12)
+                $o.CamY = [BitConverter]::ToSingle($b, 16)
+                $o.CamZ = [BitConverter]::ToSingle($b, 20)
+                $o.HasCam = $true
+            }
+            return $o
         } catch { Start-Sleep -Milliseconds 1 }
     }
     return $null
@@ -349,7 +359,12 @@ while ($true) {
             $ang0 = [PSCustomObject]@{ Pitch = $pitch0; Yaw = 0.0 }
         }
         $pitch0 = $ang0.Pitch
-        $camLive = Get-CamLive $localInst
+        $camLive = $null
+        if ($ang0.HasCam -and ($ang0.CamX -ne 0 -or $ang0.CamY -ne 0)) {
+            $camLive = @($ang0.CamX, $ang0.CamY, $ang0.CamZ)
+        } else {
+            $camLive = Get-CamLive $localInst
+        }
         if (-not $camLive) { Set-Status "FAIL 读不到相机坐标"; Beep-Fail; $active = $false; Start-Sleep -Milliseconds 40; continue }
         $yawLive = $ang0.Yaw
         if ($yawLive -eq 0.0) {
