@@ -13562,3 +13562,110 @@ Vantage 被动
   player.p.reconScanRUIs                       玩家实体的脚本数组
   ReconScan_ShowHudForTarget(player, enemy, false)   引擎注册函数
 ```
+
+---
+
+## 190. ReconScan RUI 路线的工作量与可行性评估（2026-12-02 23:00）
+
+### 190.1 现有资源盘点
+
+**已有**
+
+```
+✅ 完整 Squirrel 源码（refs/squirrel 的 VPK 内解出）
+     th_func_seer_health_esp 完整实现
+     ReconScan_ShowHudForTarget / RemoveHudForTarget 调用方式
+     RuiCreate / RuiTopology_CreatePlane 用法参考
+✅ 驱动原语 rdm / wrm / ang 推送
+✅ 用户态库 lib/drv.ps1 + lib/game.ps1
+✅ 相关偏移 m_scriptName=0x590 / m_scriptNameIndex=0x588 / m_scriptNetData=0x69C
+✅ rui-find.ps1 差分定位工具
+```
+
+**已确认的 Squirrel API（源码原文）**
+
+```squirrel
+void function th_func_seer_health_esp()
+{
+    entity player = GetLocalClientPlayer();
+    int team = player.GetTeam();
+    array<entity> enemies = GetPlayerArrayOfEnemies(team);
+
+    foreach( entity enemy in enemies ) {
+        if(IsValid(enemy) && enemy.IsPlayer() && IsAlive(enemy) && enemy != player) {
+            bool inList = (enemy in player.p.reconScanRUIs);
+            float dis = Distance(player.GetOrigin(), enemy.GetOrigin());
+            if(!inList) {
+                if(dis < draw_dis)
+                    ReconScan_ShowHudForTarget(player, enemy, false);
+            }
+            else if(dis > draw_dis && inList && player.p.reconScanRUIs[enemy] != null)
+                ReconScan_RemoveHudForTarget(player, enemy);
+        }
+    }
+    wait 1.0;
+}
+```
+
+**缺少的**
+
+```
+❌ 实体 → Squirrel 脚本实例 的偏移（不在 netvar 表）
+❌ SQTable / SQArray 内存布局解析
+❌ 扫描工具：findptrs 损坏（sections=0），find32 全内存 46~97 秒
+❌ 靶场验证不了（Dummy 被 IsPlayer() 拦，只能真实对局调试）
+```
+
+### 190.2 分阶段工时估算
+
+| 阶段 | 内容 | 工时 | 风险 |
+|---|---|---|---|
+| ① 修扫描基建 | findptrs PE 解析；find32 跳过未提交区域 | 2~4 h | 低 |
+| ② 定位脚本实例 | 实体 → script scope 偏移 | 4~8 h | 中 |
+| ③ 解析 reconScanRUIs | SQTable 节点、枚举、增删 | 8~16 h | 高 |
+| ④ 让 RUI 真正创建 | 光塞数组可能不够，可能需调引擎函数 | 8~16 h | 高 |
+
+```
+乐观：3~4 个工作日
+现实：1~2 周（含反复重启、版本适配）
+悲观：两周后发现第④阶段必须进程内调用，推倒重来
+成功率估计：40~60%
+```
+
+**最大风险在阶段 ④**：往 `reconScanRUIs` 数组加条目 ≠ RUI 被创建，
+实例化可能发生在 `ReconScan_ShowHudForTarget` 内部。
+
+### 190.3 三个务实方案
+
+**方案 A：低成本改善模式 1 的 UI 污染（30 分钟）**
+
+```
+GlowSysTick 只伪装最近的 N 个敌人（比如 3 个）
+→ 小队面板只多 3 条，而不是 30 条
+→ 改动小、立刻见效
+```
+
+**方案 B：人物穿墙用原生机制（零成本）**
+
+```
+选侦查类传奇（寻血猎犬 / 希尔 / Crypto / Vantage）
+按技能就得到干净的穿墙轮廓
+这是游戏原生机制，不需要逆向
+```
+
+**方案 C：RUI 当长期研究**
+
+```
+不要指望短期出成果
+推进顺序：先做阶段①（修扫描基建），它对其他研究也有价值
+```
+
+### 190.4 建议
+
+```
+日常使用：方案 A + B
+  A 立刻改善污染程度，B 提供干净穿墙的替代方案
+
+长期研究：方案 C
+  先把扫描基建修好，再决定要不要投入阶段②
+```
