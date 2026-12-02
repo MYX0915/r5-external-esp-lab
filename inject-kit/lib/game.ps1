@@ -73,7 +73,7 @@ function Game-AllEntities {
         $ser = [BitConverter]::ToUInt32($buf, $off + 8)
         [void]$list.Add([PSCustomObject]@{ Idx = $i; Inst = $inst; Serial = $ser })
     }
-    return $list.ToArray()
+    return ,$list.ToArray()
 }
 
 # ---------------- 批量读实体字段 ----------------
@@ -90,8 +90,10 @@ function Game-ReadFields {
     # 用两段批量读：一段覆盖 sh 区，一段覆盖 hp/team 区
     $ops = @()
     foreach ($e in $Ents) {
-        $ops += @{ Addr = ($e.Inst + $script:G_OFF.Shield);  Len = 0x8 }    # sh / shMax
-        $ops += @{ Addr = ($e.Inst + $script:G_OFF.Health);  Len = 0x14 }   # hp / hpMax / team
+        # 段1: 0x18C..0x194  sh / shMax
+        $ops += @{ Addr = ($e.Inst + $script:G_OFF.Shield);  Len = 0x8 }
+        # 段2: 0x330..0x474  覆盖 hp(0x330) / team(0x340) / hpMax(0x470)
+        $ops += @{ Addr = ($e.Inst + $script:G_OFF.Health);  Len = 0x144 }
         if ($WithPos) {
             $ops += @{ Addr = ($e.Inst + $script:G_OFF.Camera); Len = 0x14 } # cam + pitch/yaw
         }
@@ -123,10 +125,11 @@ function Game-ReadFields {
             $o.ShMax = [BitConverter]::ToInt32($r[$p], 4)
         }
         $p++
-        if ($p -lt $r.Count -and $null -ne $r[$p]) {
-            $o.Hp = [BitConverter]::ToInt32($r[$p], 0)
-            $o.HpMax = [BitConverter]::ToInt32($r[$p], 4)
-            $o.Team = [BitConverter]::ToInt32($r[$p], 0x10)
+        if ($p -lt $r.Count -and $null -ne $r[$p] -and $r[$p].Length -ge 0x144) {
+            $blk = $r[$p]
+            $o.Hp    = [BitConverter]::ToInt32($blk, 0x00)              # 0x330
+            $o.Team  = [BitConverter]::ToInt32($blk, 0x10)              # 0x340
+            $o.HpMax = [BitConverter]::ToInt32($blk, 0x470 - 0x330)     # 0x470
         }
         $p++
         if ($WithPos) {
@@ -198,3 +201,118 @@ function Game-ReadOrigin {
 function Game-UnitToMeter([double]$u) { return $u / 39.37 }
 
 Write-Host "[game] 游戏逻辑层已加载：Game-AllEntities / Game-ReadFields / Game-FindLocal" -ForegroundColor DarkGray
+
+# ---------------- 批量读 vtable 并按类过滤 ----------------
+# 返回：@{ Inst = Vtable }
+function Game-ReadVtables {
+    param([Parameter(Mandatory = $true)][array]$Ents)
+
+    $res = @{}
+    if ($Ents.Count -eq 0) { return $res }
+
+    $i = 0
+    while ($i -lt $Ents.Count) {
+        $end = [Math]::Min($i + 59, $Ents.Count - 1)
+        $chunk = $Ents[$i..$end]
+        $ops = @()
+        foreach ($e in $chunk) { $ops += @{ Addr = $e.Inst; Len = 8 } }
+        $r = Drv-ReadBatch $ops
+        for ($k = 0; $k -lt $chunk.Count -and $k -lt $r.Count; $k++) {
+            if ($null -eq $r[$k] -or $r[$k].Length -lt 8) { continue }
+            $res[[uint64]$chunk[$k].Inst] = [BitConverter]::ToUInt64($r[$k], 0)
+        }
+        $i += 60
+    }
+    return $res
+}
+
+# ---------------- 找出与指定 vtable 相同的实体 ----------------
+function Game-EntitiesByVtable {
+    param(
+        [Parameter(Mandatory = $true)][array]$Ents,
+        [Parameter(Mandatory = $true)][uint64]$Vtable
+    )
+
+    $vts = Game-ReadVtables -Ents $Ents
+    $out = @()
+    foreach ($e in $Ents) {
+        $v = $vts[[uint64]$e.Inst]
+        if ($null -ne $v -and $v -eq $Vtable) { $out += $e }
+    }
+    return ,$out
+}
+
+# ================= 带缓存的实体管理器 =================
+# 全量扫描慢（约 1.8s），但实体列表变化很慢
+# 缓存策略：首次全扫，之后每 $RescanSec 秒才重新全扫一次
+# 中间只刷新已知实体的字段（快）
+
+$script:EM = @{
+    Ents     = @()
+    Players  = @()
+    Instance = @{}       # Inst -> 字段快照
+    LastScan = [datetime]::MinValue
+    PlayerVt = [uint64]0
+}
+
+function Game-ManagerReset {
+    $script:EM.Ents = @()
+    $script:EM.Players = @()
+    $script:EM.Instance = @{}
+    $script:EM.LastScan = [datetime]::MinValue
+    $script:EM.PlayerVt = [uint64]0
+}
+
+# 全量重建（慢，约 1.8s）
+function Game-ManagerScan {
+    param(
+        [Parameter(Mandatory = $true)][uint64]$ModBase,
+        [int]$ArrSize = 0x100000
+    )
+
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $ents = Game-AllEntities -ModBase $ModBase -ArrSize $ArrSize
+    $script:EM.Ents = $ents
+
+    # 本地玩家：优先用已知 idx
+    $local = $null
+    $loc = Game-FindLocal -ModBase $ModBase
+    if ($loc) { $local = $loc }
+
+    if ($local) {
+        $vt = Game-ReadVtables -Ents @([PSCustomObject]@{ Inst = $local.Inst; Idx = $local.Idx; Serial = $local.Serial })
+        $script:EM.PlayerVt = $vt[[uint64]$local.Inst]
+    }
+
+    if ($script:EM.PlayerVt -ne 0) {
+        $script:EM.Players = Game-EntitiesByVtable -Ents $ents -Vtable $script:EM.PlayerVt
+    } else {
+        $script:EM.Players = @()
+    }
+
+    $script:EM.LastScan = Get-Date
+    $sw.Stop()
+    return [PSCustomObject]@{
+        ElapsedMs = $sw.ElapsedMilliseconds
+        Total     = $ents.Count
+        Players   = $script:EM.Players.Count
+        Local     = $local
+    }
+}
+
+# 快速刷新已知实体字段（快，约 40~120ms）
+function Game-ManagerRefresh {
+    param([switch]$WithPos)
+
+    if ($script:EM.Ents.Count -eq 0) { return @() }
+
+    $fields = Game-ReadFields -Ents $script:EM.Players -WithPos:$WithPos
+    foreach ($k in $fields.Keys) { $script:EM.Instance[$k] = $fields[$k] }
+    return $fields
+}
+
+# 判断是否需要重新全扫
+function Game-NeedRescan([int]$RescanSec = 30) {
+    if ($script:EM.Ents.Count -eq 0) { return $true }
+    return (((Get-Date) - $script:EM.LastScan).TotalSeconds -ge $RescanSec)
+}

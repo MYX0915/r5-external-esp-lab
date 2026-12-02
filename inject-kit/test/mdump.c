@@ -3620,7 +3620,7 @@ static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le)
         while (q < le && *q == ' ') q++;
         while (q < le && *q >= '0' && *q <= '9') { len = len * 10 + (*q - '0'); q++; }
         if (!va || !len) break;
-        if (len > 0x100000) len = 0x100000;
+        if (len > 0x200000) len = 0x200000;
         if (wpos + 4 + len >= cap) len = cap - wpos - 4;
 
         RtlCopyMemory(out + wpos, &len, 4);

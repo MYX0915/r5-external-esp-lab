@@ -122,10 +122,10 @@ function Drv-ReadBatch {
         } catch { }
     }
 
-    if (-not $data) { return @() }
+    if (-not $data) { return ,@() }
 
     $magic = [BitConverter]::ToUInt32($data, 0)
-    if ($magic -ne 0x31304452) { return @() }   # 'RD01'
+    if ($magic -ne 0x31304452) { return ,@() }   # 'RD01'
     $n = [BitConverter]::ToUInt32($data, 4)
 
     $results = @()
@@ -143,7 +143,7 @@ function Drv-ReadBatch {
         }
         $pos += $segLen
     }
-    return $results
+    return ,$results
 }
 
 # ---------------- 便捷：读单个数值 ----------------
