@@ -407,6 +407,14 @@ static U64 g_localHandleRva = 0x3D3DCD0ULL;
 /* findlocal / setlocal 得到的本地玩家索引；0xFFFFFFFF = 未设置 */
 static ULONG g_localIdx = 0xFFFFFFFFu;
 static volatile U64 g_angInst = 0;   /* ang 推送线程用的本地玩家实例 */
+/* 直接写视角（目标角度 + 每周期平滑系数）
+ * 参考 r5flowstate SDK training_aim.cpp：不走鼠标，直接改视角
+ * alpha 以千分比传入（避开内核无 expf 的问题）*/
+static volatile LONG g_aimOn      = 0;
+static float  g_aimPitch   = 0.0f;
+static float  g_aimYaw     = 0.0f;
+static float  g_aimAlpha   = 0.15f;    /* 每 8ms 消除的误差比例 */
+static float  g_aimMaxStep = 6.0f;     /* 单周期最大角度 */
 
 /* ===== 内存写入型 ESP 状态 ===== */
 static U64   g_tabBase = 0;          /* 全局样式表基址 */
@@ -754,6 +762,7 @@ static BOOLEAN BoneChainSig(PEPROCESS proc, U64 base, ULONG stride, float* headO
 static BOOLEAN ParseIOpt(const UCHAR** pp, const UCHAR* end, int* out);
 static BOOLEAN ParseUOpt(const UCHAR** pp, const UCHAR* end, ULONG* out);
 static U64 ParseHexU64(const UCHAR** pq, const UCHAR* end);
+static U64 ParseNumU64(const UCHAR** pq, const UCHAR* end);
 static BOOLEAN GlowRowAddr(PEPROCESS proc, U64 globalVa, ULONG row, U64* entry);
 static VOID GlowSetupRow(PEPROCESS proc, U64 globalVa, ULONG row,
                          float r, float g, float b, ULONG flags, ULONG vis);
@@ -1671,8 +1680,8 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             ULONG spl = 0;
 
                             while (qs < le && *qs == ' ') qs++;
-                            sbase = ParseHexU64(&qs, le);
-                            ParseUOpt(&qs, le, (ULONG*)&ssize);
+                            sbase = ParseNumU64(&qs, le);
+                            ssize = ParseNumU64(&qs, le);
                             while (qs < le && *qs == ' ') qs++;
 
                             while (qs < le && spl < 64) {
@@ -1704,6 +1713,30 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
 
                             if (sbase && ssize && spl >= 4) FindSig(proc, sbase, ssize, spat, smask, spl);
                             else K("[mdump] sigscan: usage sigscan 0x<base> <size> <hex|??> ...\n");
+                        }
+                        else if (PrefixIs(p, le, "aimset")) {
+                            /* aimset <pitch> <yaw> <alphaPercent> <on>   例：aimset -3.5 120.0 15 1 */
+                            const UCHAR* qa = p + 6;
+                            float ap = 0.0f, ay = 0.0f, aa = 15.0f;
+                            ULONG aon = 0; BOOLEAN gp = FALSE, gy = FALSE, ga = FALSE, go = FALSE;
+                            ap = ParseF(&qa, le); gp = (ap > -900.0f && ap < 900.0f);
+                            ay = ParseF(&qa, le); gy = (ay > -900.0f && ay < 900.0f);
+                            { float t = ParseF(&qa, le); if (t > 0.0f && t < 100.0f) { aa = t; ga = TRUE; } }
+                            { ULONG t = 0; if (ParseUOpt(&qa, le, &t)) { aon = t; go = TRUE; } }
+                            if (!go) {
+                                /* 不带参数：直接关闭 */
+                                g_aimOn = 0;
+                                K("[mdump] aimset OFF\n");
+                            } else if (gp && gy) {
+                                g_aimPitch = ap;
+                                g_aimYaw   = ay;
+                                if (ga) g_aimAlpha = aa / 100.0f;
+                                g_aimOn = (LONG)(aon ? 1 : 0);
+                                KF("[mdump] aimset on=%lu pitch=%.2f yaw=%.2f alpha=%.3f\n",
+                                   (ULONG)g_aimOn, g_aimPitch, g_aimYaw, g_aimAlpha);
+                            } else {
+                                K("[mdump] aimset: usage aimset <pitch> <yaw> <alphaPercent 1..99> <on 0|1>\n");
+                            }
                         }
                         else if (PrefixIs(p, le, "ang ")) {
                             const UCHAR* qa = p + 4;
@@ -2674,6 +2707,27 @@ static U64 ParseHexU64(const UCHAR** pq, const UCHAR* end)
         else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
         else break;
         v = v * 16 + d; q++;
+    }
+    *pq = q;
+    return v;
+}
+
+static U64 ParseNumU64(const UCHAR** pq, const UCHAR* end)
+{
+    const UCHAR* q = *pq;
+    U64 v = 0;
+    while (q < end && (*q == ' ' || *q == '\t')) q++;
+    if (q + 1 < end && q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) {
+        q += 2;
+        while (q < end) {
+            UCHAR c = *q; U64 d;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+            else break;
+            v = v * 16 + d; q++;
+        }
+    } else {
+        while (q < end && *q >= '0' && *q <= '9') { v = v * 10 + (*q - '0'); q++; }
     }
     *pq = q;
     return v;
@@ -5693,6 +5747,30 @@ static VOID AngPushThread(PVOID ctx)
             if (NT_SUCCESS(MemRead(proc, inst + 0x1F84ULL, &pitch, 4)) &&
                 NT_SUCCESS(MemRead(proc, inst + 0x1F88ULL, &yaw, 4))) {
                 UCHAR rec[24];
+
+                /* ===== 直接写视角（目标在驱动内完成平滑）===== */
+                if (g_aimOn) {
+                    float dp = g_aimPitch - pitch;
+                    float dy = g_aimYaw - yaw;
+                    float sp, sy;
+                    while (dy >  180.0f) dy -= 360.0f;
+                    while (dy < -180.0f) dy += 360.0f;
+                    sp = dp * g_aimAlpha;
+                    sy = dy * g_aimAlpha;
+                    if (sp >  g_aimMaxStep) sp =  g_aimMaxStep;
+                    if (sp < -g_aimMaxStep) sp = -g_aimMaxStep;
+                    if (sy >  g_aimMaxStep) sy =  g_aimMaxStep;
+                    if (sy < -g_aimMaxStep) sy = -g_aimMaxStep;
+                    pitch += sp;
+                    yaw   += sy;
+                    if (pitch >  89.0f) pitch =  89.0f;
+                    if (pitch < -89.0f) pitch = -89.0f;
+                    while (yaw >  180.0f) yaw -= 360.0f;
+                    while (yaw < -180.0f) yaw += 360.0f;
+                    MemWrite(proc, inst + 0x1F84ULL, &pitch, 4);
+                    MemWrite(proc, inst + 0x1F88ULL, &yaw, 4);
+                }
+
                 float cam[3] = {0,0,0};
                 IO_STATUS_BLOCK io;
                 LARGE_INTEGER off;
