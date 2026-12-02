@@ -122,7 +122,7 @@ function Game-ReadFields {
             Hp = -1; HpMax = -1; Sh = -1; ShMax = -1; Team = -1
             CamX = 0.0; CamY = 0.0; CamZ = 0.0; Pitch = 0.0; Yaw = 0.0
         }
-        if ($p -lt $r.Count -and $null -ne $r[$p]) {
+        if ($p -lt $r.Count -and $null -ne $r[$p] -and $r[$p].Length -ge 8) {
             $o.Sh = [BitConverter]::ToInt32($r[$p], 0)
             $o.ShMax = [BitConverter]::ToInt32($r[$p], 4)
         }
@@ -135,7 +135,7 @@ function Game-ReadFields {
         }
         $p++
         if ($WithPos) {
-            if ($p -lt $r.Count -and $null -ne $r[$p]) {
+            if ($p -lt $r.Count -and $null -ne $r[$p] -and $r[$p].Length -ge 20) {
                 $o.CamX = [BitConverter]::ToSingle($r[$p], 0)
                 $o.CamY = [BitConverter]::ToSingle($r[$p], 4)
                 $o.CamZ = [BitConverter]::ToSingle($r[$p], 8)

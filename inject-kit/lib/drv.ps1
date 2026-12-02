@@ -233,11 +233,21 @@ function Drv-Angle {
 
 # ---------------- 辅助：从日志取模块基址 ----------------
 function Drv-ModuleBase {
-    $line = Get-Content $script:DRV_LOG -Tail 600 -EA SilentlyContinue |
-            Where-Object { $_ -match 'module=0x([0-9A-F]+)' } | Select-Object -Last 1
-    if ($line -and $line -match 'module=0x([0-9A-F]+)') { return [Convert]::ToUInt64($Matches[1], 16) }
-    return [uint64]0
+    # 日志会被 esp tick / glowrow 刷满，-Tail 600 常常取不到 module 行
+    # 改为整文件正则取「最后一个」匹配，并缓存
+    if ($script:MB_CACHE -and $script:MB_CACHE -ne 0) { return [uint64]$script:MB_CACHE }
+    if (-not (Test-Path $script:DRV_LOG)) { return [uint64]0 }
+
+    $txt = [System.IO.File]::ReadAllText($script:DRV_LOG, [System.Text.Encoding]::UTF8)
+    $ms = [regex]::Matches($txt, 'module=0x([0-9A-Fa-f]+)')
+    if ($ms.Count -eq 0) { return [uint64]0 }
+
+    $v = [Convert]::ToUInt64($ms[$ms.Count - 1].Groups[1].Value, 16)
+    $script:MB_CACHE = $v
+    return $v
 }
+
+function Drv-ModuleBaseReset { $script:MB_CACHE = [uint64]0 }
 
 # ---------------- 辅助：驱动是否在线 ----------------
 function Drv-Alive {

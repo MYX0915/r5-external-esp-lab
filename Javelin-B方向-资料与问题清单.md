@@ -14276,3 +14276,86 @@ hash 只存在于字符串对象内部，没有任何其他地方记录它。
 阶段④ SQTable 布局逆向                ⏳
 阶段⑤ RUI 增删封装                    ⏳
 ```
+
+---
+
+## 198. 真实对局待命脚本完成（2026-12-03 00:25）
+
+### 198.1 rui-standby.ps1
+
+真实对局专用。靶场的 Dummy 会被脚本层 `IsPlayer()` 过滤，
+所以 reconScanRUIs 只可能出现在真实对局，本脚本为该场景设计。
+
+```
+入口: rui-standby.cmd（纯 ASCII 批处理，双击即可）
+参数: -Minutes 25 -PollMs 30 -Vtable <可选> -StrObj <可选>
+
+流程
+  ① 校验缓存的字符串对象（chars-0x10），失效则自动 findstr 重新定位
+  ② 基线 xref 三段区域（各 64MB）
+  ③ 每 20 秒刷新敌人列表（驱动 findlocal + vtable 过滤）
+  ④ 批量轮询所有敌人的 m_highlightTeamBits(0x1E4)，间隔 30ms
+  ⑤ 任意敌人 TeamBits 变化 → 立即 xref 字符串对象
+  ⑥ 出现新引用 → 自动 dump 命中点 ±0x30 并落盘
+
+日志: C:\ProgramData\rui_standby.log
+```
+
+### 198.2 本轮修掉的三个 bug
+
+**① Drv-ModuleBase 返回 0**
+
+```powershell
+# 原实现：Get-Content -Tail 600 里找 module= 行
+# 日志被 esp tick / glowrow 刷满，module 行早就滚出 600 行外
+# 改为整文件正则取最后一个匹配，并加缓存
+```
+
+**② Game-ReadFields 长度检查缺失**
+
+```powershell
+# 部分实体返回的段短于预期，ToSingle($r[$p], 8) 抛异常
+# 已给护盾段（≥8 字节）与相机段（≥20 字节）加长度检查
+```
+
+**③ 靶场验证需要换 vtable**
+
+```powershell
+# 本地玩家是 Player 类，假人是 NPC_Dummie 类，vtable 不同
+# 按玩家 vtable 过滤在靶场只能得到 0 个
+# 新增 -Vtable 参数，靶场测试传假人 vtable（0x7FF7E6B3A620 本局）
+```
+
+### 198.3 验证结果
+
+```
+驱动 findlocal 与用户态 Game-FindLocal 结果一致（0xEF514120, team=8）
+用假人 vtable 过滤 → 7 个假人 → 读字段 7 项 → 全部存活且非我方
+枚举管线正确
+```
+
+### 198.4 一次有价值的 findstr 结果
+
+游戏关闭前最后一次 findstr（hits=3）：
+
+```
+hit 0x116A5EE4
+hit 0x11577CA70    ← 与下一处仅隔 0x28（40 字节）
+hit 0x11577CA98
+```
+
+**两处仅隔 40 字节，很可能是 Squirrel 表节点区域**（key 与相邻字段各出现一份）。
+
+下次进游戏应优先 dump 这两个地址的布局，可能直接命中 SQTable。
+
+### 198.5 下次进入真实对局的完整流程
+
+```
+① 启动.cmd（映射驱动，必须在游戏前）
+② 启动 Apex，进入对局
+③ 双击 rui-standby.cmd（会在后台自动准备，约 8 秒）
+④ 正常游戏，看到敌人时按一次扫描技能
+⑤ 脚本自动捕捉并落盘，结束后查 C:\ProgramData\rui_standby.log
+```
+
+若字符串地址失效，脚本会自动跑一次 findstr（约 110 秒），无需人工干预。
