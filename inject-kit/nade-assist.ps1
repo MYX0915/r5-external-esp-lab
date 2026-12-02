@@ -467,16 +467,18 @@ while ($true) {
 
     [NadeAim3]::Move($pxInt)
 
-    # 轨迹记录（环形，最多 300 行）
-    try {
-        $line = ("{0:HH:mm:ss.fff} pitch={1:N2} target={2:N2} diff={3:N2} px={4} ppd={5:N1}" -f (Get-Date), $pitch, $lockedPitch, $diff, $pxInt, $pxPerDeg)
-        Add-Content -Path 'C:\ProgramData\nade_trace.log' -Value $line -Encoding UTF8
-        $cnt = (Get-Content 'C:\ProgramData\nade_trace.log' -EA SilentlyContinue).Count
-        if ($cnt -gt 300) {
-            $keep = Get-Content 'C:\ProgramData\nade_trace.log' -Tail 150
-            Set-Content -Path 'C:\ProgramData\nade_trace.log' -Value $keep -Encoding UTF8
-        }
-    } catch {}
+    # 轨迹记录（调试用，默认关闭；需要时把 $script:TraceOn 设为 $true）
+    if ($script:TraceOn) {
+        try {
+            $line = ("{0:HH:mm:ss.fff} pitch={1:N2} target={2:N2} diff={3:N2} px={4} ppd={5:N1}" -f (Get-Date), $pitch, $lockedPitch, $diff, $pxInt, $pxPerDeg)
+            Add-Content -Path 'C:\ProgramData\nade_trace.log' -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue
+            $cnt = @(Get-Content 'C:\ProgramData\nade_trace.log' -ErrorAction SilentlyContinue).Count
+            if ($cnt -gt 300) {
+                $keep = Get-Content 'C:\ProgramData\nade_trace.log' -Tail 150 -ErrorAction SilentlyContinue
+                Set-Content -Path 'C:\ProgramData\nade_trace.log' -Value $keep -Encoding UTF8 -ErrorAction SilentlyContinue
+            }
+        } catch { }
+    }
 
     $prevPitch = $pitch
     $prevPx = $pxInt
