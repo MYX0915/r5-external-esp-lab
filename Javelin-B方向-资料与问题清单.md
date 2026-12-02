@@ -14440,3 +14440,72 @@ rui-standby.cmd
 ④ 看到敌人时按一次扫描技能
 ⑤ 结束后查 C:\ProgramData\rui_standby.log
 ```
+
+---
+
+## 200. 推翻「重启游戏必须重启系统」的误判（2026-12-03 01:10）
+
+### 200.1 实测证据
+
+```
+[mdump] esp loop start, module=0x7FF7E3A50000
+[mdump] reattached pid=4352  base=0x7FF7E3A50000
+[mdump] reattached pid=23244 base=0x7FF7E3A50000   ← 全新游戏进程，未重启系统
+```
+
+驱动在游戏进程退出后，由 `EspLoop` 每秒调用 `TryReattach()`，
+新游戏一启动即在 1 秒内自动接管。
+
+### 200.2 误判的两个真实原因
+
+**① 请求循环在无游戏时静默跳过**
+
+```c
+for (;;) {
+    if (!TGT_ALIVE()) { SleepMs(500); continue; }   /* 不处理命令、不写日志 */
+    if (FilePresent(REQ_FILE)) { ... }
+}
+```
+
+游戏关闭后命令无响应、日志停止 → 看起来像驱动死了。
+证据：`sc_req.txt` 里始终躺着未处理的请求。
+
+**② 自动扫描独占请求循环**
+
+```
+[auto] 扫描高亮表（仅一次）...
+[mdump] scan32 done hits=2
+[auto] 扫描失败（耗时 160197 ms），稍后重试
+[auto] 扫描高亮表（仅一次）...      ← 立刻又开始
+```
+
+每次 160 秒，期间 `rdm`（8 秒超时）全部失败。
+这是「读取全失败」的真正元凶，与驱动存活无关。
+
+### 200.3 正确的启动模型
+
+```
+开机一次        启动.cmd      映射驱动（唯一需要的一次）
+随时            menu.cmd      功能菜单常驻
+随时开关游戏    ——            驱动 1 秒内自动 TryReattach
+```
+
+**只有一种情况需要重启系统**：驱动本身要换版本（kdmapper 无法卸载）。
+
+### 200.4 所有程序的自恢复机制
+
+| 程序 | 检测周期 | 触发条件 | 动作 |
+|---|---|---|---|
+| 驱动 EspLoop | 1 秒 | 目标进程退出 | TryReattach |
+| menu.ps1 | 2 秒 | vtable 不匹配 | 重新 findlocal + 重取 vtable |
+| menu.ps1 | 2 秒 | 我方队伍号变化 | 重发 glowspoof + glowsys |
+| nade-agent.ps1 | 8 秒 | 模块基址失效 / 摄像机跳变 >5000 / 列表空 | 重发 glowoff + findteam |
+
+### 200.5 设计对照（DLL 方案 vs 本方案）
+
+| 层 | DLL 注入 | 本方案 | 自动化程度 |
+|---|---|---|---|
+| 内核常驻 | 驱动服务 | kdmapper 映射 | 开机一次 |
+| 进程接入 | 注入一次 | TryReattach | 全自动 |
+| 逻辑循环 | DLL 内线程 | menu.ps1 常驻 + Watch-Game | 全自动 |
+| 失效恢复 | 封禁后重注入 | 仅驱动换版本需重启 | 几乎不需要 |
