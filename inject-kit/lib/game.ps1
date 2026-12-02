@@ -80,11 +80,11 @@ function Game-AllEntities {
 # 返回：@{ Inst = @{Hp; HpMax; Sh; ShMax; Team; Life; Cam; Ang; Org} }
 function Game-ReadFields {
     param(
-        [Parameter(Mandatory = $true)][array]$Ents,
+        [Parameter(Mandatory = $false)][array]$Ents = @(),
         [switch]$WithPos
     )
 
-    if ($Ents.Count -eq 0) { return @{} }
+    if (-not $Ents -or $Ents.Count -eq 0) { return @{} }
 
     # 每个实体读一段连续区域：0x18C..0x190(sh) + 0x330..0x340(hp/team) 不连续
     # 用两段批量读：一段覆盖 sh 区，一段覆盖 hp/team 区
@@ -205,7 +205,7 @@ Write-Host "[game] 游戏逻辑层已加载：Game-AllEntities / Game-ReadFields
 # ---------------- 批量读 vtable 并按类过滤 ----------------
 # 返回：@{ Inst = Vtable }
 function Game-ReadVtables {
-    param([Parameter(Mandatory = $true)][array]$Ents)
+    param([Parameter(Mandatory = $false)][array]$Ents = @())
 
     $res = @{}
     if ($Ents.Count -eq 0) { return $res }
@@ -304,7 +304,7 @@ function Game-ManagerScan {
 function Game-ManagerRefresh {
     param([switch]$WithPos)
 
-    if ($script:EM.Ents.Count -eq 0) { return @() }
+    if (-not $script:EM.Players -or $script:EM.Players.Count -eq 0) { return @{} }
 
     $fields = Game-ReadFields -Ents $script:EM.Players -WithPos:$WithPos
     foreach ($k in $fields.Keys) { $script:EM.Instance[$k] = $fields[$k] }
