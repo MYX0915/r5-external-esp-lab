@@ -21,7 +21,7 @@ Apex Legends（Steam / `r5apex_dx12.exe`，DX12）**外部内存研究工程**�
 | **训练场可验证描边** | ✅ | 假人用 row 80，不用排队进对局 |
 | **手雷高抛自动瞄准** | ✅ | 100Hz 视角反馈 + C 代理闭环注入，按住 Shift+左键自动抬到解算仰角，多轮 100 伤害验证 |
 | **准星自动锁目标** | ✅ | 按当前 yaw 选方位角最近的实体，偏差 0~1° |
-| **不污染 UI 的队伍伪装** | ⏳ 待验证 | `glowspoof 2`：写 `m_highlightTeamIndex/TeamBits` 而非 `m_iTeamNum` |
+| 不污染 UI 的队伍伪装 | ❌ 已证伪 | `glowspoof 2` 写 `m_highlightTeamIndex/TeamBits` 无效：本地玩家与敌人这两个字段本来就都是 -1 / 0，是后置过滤器，不切换渲染分支 |
 | 外部 overlay（旧方案） | 可用但已弃用 | 代码保留，默认不启动 |
 | 骨骼 / 头顶血条 | ⏳ 待续 | 血条已确认是 RUI 脚本实例，见主文档第 178/183/184 节 |
 
@@ -295,7 +295,7 @@ $a = Drv-Angle                                      # 读推送的视角+相机
 ## 后续
 
 1. **小队面板剔除**：找 `SquadManager` 成员数组，移除伪装敌人条目
-   或验证 `glowspoof 2`（写 `m_highlightTeamIndex/TeamBits` 而非 `m_iTeamNum`）
+   （`glowspoof 2` 已证伪，见下方"已证伪"表）
 2. **头顶血条**：已确认是 RUI 脚本实例，实体 netvar 无法创建
    可行路线：逆向 Squirrel VM 找 `reconScanRUIs`，或调用 `ReconScan_ShowHudForTarget`
    工具 `rui-find.ps1` 已就绪，但需要先修扫描速度（findptrs 损坏、全内存扫描 46~97 秒）

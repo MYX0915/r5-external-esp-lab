@@ -13337,3 +13337,69 @@ nade-assist.ps1 内的 $script:TraceOn = $true
   → 每帧写 pitch / target / diff / px / ppd
   → 环形缓冲 300 行，便于定位收敛问题
 ```
+
+---
+
+## 187. glowspoof 2 实测证伪（2026-12-02 21:50）
+
+### 187.1 背景
+
+用户提出：物资描边改用点状样式后可以穿墙，而人物不行，
+怀疑是「队伍过滤」这一关可以绕过。据此实现了 `glowspoof 2`：
+不改实体 `m_iTeamNum`，改高亮条目自己的
+`m_highlightTeamIndex(+0x1D4)` / `m_highlightTeamBits(+0x1E4)`，
+期望只影响高亮管线、不污染小队面板与地图。
+
+### 187.2 实测数据（真实对局，60 个玩家类实体）
+
+```
+本地玩家 (team=2)      敌人 (team=13)
+m_highlightTeamIndex    -1              -1
+m_highlightTeamBits      0               0
+m_iTeamNum               2              13
+```
+
+**两边的高亮队伍字段本来就完全相同**，模式 2 把本地玩家的值（-1/0）
+复制给敌人，等于什么都没改。
+
+### 187.3 根因
+
+```
+m_highlightTeamIndex / m_highlightTeamBits 是「后置过滤器」：
+  · 在高亮采集之后过滤，不参与「友方 / 敌方」渲染分支的选择
+  · 默认值 -1 / 0 表示不限
+
+渲染分支的选择依据是 m_iTeamNum：
+  同队 → 友方分支（穿墙）
+  异队 → 敌方分支（深度测试）
+```
+
+### 187.4 这其实是已记录过的结论
+
+`docs/highlight_reference.md` 第 59 / 74 行早已写明：
+
+```
+| 改 teamIndex/Bits = 0 就能解除队伍过滤 | 完全无效；必须改 m_iTeamNum | ❌ 资料有误 |
+✗ 只改 teamIndex(+0x1D4) / teamBits(+0x1E4) → 完全无效果
+```
+
+`docs/uc-question-squad-ui.md` 第 50 行（英文问询稿）同样记录。
+
+本次是重复实现了一个已证伪方案，教训：**动手前先查仓库里的"已证伪"清单**。
+
+### 187.5 最终结论
+
+```
+必须改 m_iTeamNum，没有干净替代方案。
+m_iTeamNum 被四个系统共用：
+  高亮管线 / 小队面板 / 小地图 / 大地图
+所以 UI 污染是这个方案的必然代价，无法隔离。
+```
+
+`glowspoof 2` 代码保留（无害），但标记为无效；
+默认仍用 `glowspoof 1`。
+
+### 187.6 顺带修复
+
+`lib/game.ps1` 在实体列表为空（大厅）时会抛异常，
+已加空集合保护（40b2d87 → 60b2d87）。
