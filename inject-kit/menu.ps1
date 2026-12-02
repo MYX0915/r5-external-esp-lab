@@ -73,7 +73,11 @@ $script:LastRefresh = [datetime]::MinValue
 $script:LocalTeam  = 0
 $script:LocalInst  = [uint64]0
 $script:LocalVt    = [uint64]0
+$script:ModBase    = [uint64]0
 $script:StatusText = '初始化...'
+$script:LastWatch  = [datetime]::MinValue
+$script:GlowTeam   = -1
+$script:GameUp     = $false
 
 # ---------------- 窗口 ----------------
 $form = New-Object System.Windows.Forms.Form
@@ -150,6 +154,7 @@ function Toggle-Glow([bool]$on) {
         Send-Req ("glowspoof 1`r`n") | Out-Null
         Start-Sleep -Milliseconds 300
         Send-Req ("glowsys on {0} 300`r`n" -f $script:LocalTeam) | Out-Null
+        $script:GlowTeam = $script:LocalTeam
         Set-Status "敌人描边: 开（队伍 $($script:LocalTeam)，300 米）"
     } else {
         Send-Req "glowsys off`r`n" | Out-Null
@@ -159,21 +164,30 @@ function Toggle-Glow([bool]$on) {
     $cbGlow.Checked = $on
 }
 
-function Refresh-Local {
+function Resolve-Local {
+    # 重新定位本地玩家（游戏重开 / 新开一局都要重跑）
     $mb = Drv-ModuleBase
     if ($mb -eq 0) { return $false }
+    $script:ModBase = $mb
+
     Remove-Item 'C:\ProgramData\sc_findlocal.txt' -Force -ErrorAction SilentlyContinue
     Send-Req "findlocal`r`n" | Out-Null
-    for ($i = 0; $i -lt 30; $i++) {
+    for ($i = 0; $i -lt 40; $i++) {
         Start-Sleep -Milliseconds 100
         $f = 'C:\ProgramData\sc_findlocal.txt'
         if (Test-Path $f) {
             $l = Get-Content $f -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -match '^idx=' } | Select-Object -First 1
             if ($l -match 'idx=(\d+) inst=0x([0-9A-F]+) ser=(\d+) hp=(\d+) team=(\d+)') {
-                $script:LocalInst = [Convert]::ToUInt64($Matches[2],16)
-                $script:LocalTeam = [int]$Matches[5]
-                $vtm = Game-ReadVtables -Ents @([PSCustomObject]@{ Inst=$script:LocalInst; Idx=[int]$Matches[1]; Serial=[int]$Matches[3] })
-                $script:LocalVt = $vtm[$script:LocalInst]
+                $hp = [int]$Matches[4]
+                $team = [int]$Matches[5]
+                if ($hp -le 0 -or $team -lt 1 -or $team -gt 60) { continue }
+                $inst = [Convert]::ToUInt64($Matches[2],16)
+                $vtm = Game-ReadVtables -Ents @([PSCustomObject]@{ Inst=$inst; Idx=[int]$Matches[1]; Serial=[int]$Matches[3] })
+                $vt = $vtm[$inst]
+                if (-not $vt) { continue }
+                $script:LocalInst = $inst
+                $script:LocalTeam = $team
+                $script:LocalVt = $vt
                 return $true
             }
         }
@@ -181,8 +195,65 @@ function Refresh-Local {
     return $false
 }
 
-function Refresh-Enemies {
+function Test-LocalValid {
+    # 验证当前记录的玩家实例还有效
+    if ($script:LocalInst -eq 0 -or $script:LocalVt -eq 0) { return $false }
+    $r = Drv-ReadBatch @(
+        @{ Addr = $script:LocalInst; Len = 8 },
+        @{ Addr = $script:LocalInst + 0x330; Len = 8 }
+    )
+    if (-not $r) { return $false }
+    $vt = [uint64]0; $hp = 0
+    if ($r -is [byte[]]) {
+        if ($r.Length -lt 8) { return $false }
+        $vt = [BitConverter]::ToUInt64($r, 0)
+    } else {
+        if ($r.Count -lt 2 -or $null -eq $r[0] -or $null -eq $r[1]) { return $false }
+        $vt = [BitConverter]::ToUInt64($r[0], 0)
+        $hp = [BitConverter]::ToInt32($r[1], 0)
+    }
+    if ($vt -ne $script:LocalVt) { return $false }
+    return $true
+}
+
+function Watch-Game {
+    # 每 2 秒调一次：检测游戏重开 / 重接管 / 新开一局
+    $now = Get-Date
+    if (($now - $script:LastWatch).TotalSeconds -lt 2) { return }
+    $script:LastWatch = $now
+
     $mb = Drv-ModuleBase
+    if ($mb -eq 0) { $script:GameUp = $false; return }
+
+    $instanceOk = Test-LocalValid
+    if (-not $instanceOk) {
+        # 实例失效：可能是游戏重开、或刚开一局
+        $script:GameUp = $false
+        $script:Enemies = @()
+        if (Resolve-Local) {
+            $script:GameUp = $true
+            $script:LastRefresh = [datetime]::MinValue
+            Set-Status ("游戏已接管  我方队伍 {0}  vtable 0x{1:X}" -f $script:LocalTeam, $script:LocalVt)
+        } else {
+            Set-Status '等待游戏进入对局...'
+        }
+    } else {
+        $script:GameUp = $true
+    }
+
+    # 队伍号变了（每局都会变）→ 重发 glowsys
+    if ($script:GameUp -and $script:GlowOn -and $script:LocalTeam -ne $script:GlowTeam) {
+        Send-Req ("glowspoof 1`r`n") | Out-Null
+        Start-Sleep -Milliseconds 250
+        Send-Req ("glowsys on {0} 300`r`n" -f $script:LocalTeam) | Out-Null
+        $script:GlowTeam = $script:LocalTeam
+        Set-Status ("敌人描边: 开（队伍 {0}，300 米）" -f $script:LocalTeam)
+    }
+}
+
+function Refresh-Enemies {
+    if (-not $script:GameUp) { return }
+    $mb = $script:ModBase
     if ($mb -eq 0 -or $script:LocalVt -eq 0) { return }
     $all = Game-AllEntities -ModBase $mb -ArrSize 0x100000
     if (-not $all -or $all.Count -eq 0) { return }
@@ -205,7 +276,9 @@ function Refresh-Enemies {
 
 # ---------------- 自瞄循环 ----------------
 function Tick-Aim {
+    Watch-Game
     if (-not $script:AimOn) { return }
+    if (-not $script:GameUp) { Remove-Item $aimFile -Force -ErrorAction SilentlyContinue; return }
 
     if (((Get-Date) - $script:LastRefresh).TotalSeconds -gt 3) {
         Refresh-Enemies
@@ -302,17 +375,7 @@ $timer.Interval = 40
 $timer.Add_Tick({ try { Tick-Aim } catch { Set-Status "自瞄异常: $($_.Exception.Message)" } })
 $timer.Start()
 
-# 初始化：定位本地玩家
-$timer.Add_Tick({
-    if ($script:LocalVt -eq 0) {
-        if (Refresh-Local) {
-            Set-Status ("就绪  我方队伍 {0}  vtable 0x{1:X}" -f $script:LocalTeam, $script:LocalVt)
-            if ($script:GlowOn) { Toggle-Glow $true }
-        } else {
-            Set-Status '等待游戏进入对局...'
-        }
-    }
-})
+# 初始化由 Watch-Game 自带，不需要单独的一次性定位定时器
 
 # Insert 键轮询（上升沿触发显示/隐藏）
 $script:InsPrev = $false
