@@ -13839,3 +13839,88 @@ inject-kit/scan-verify.ps1      玩家内存重复采集（含对照运行）
 inject-kit/scan-intercept.ps1   扫描瞬间检测并清除字段
 inject-kit/scan-intercept2.ps1  检测后持续压制指定实体（本实验用）
 ```
+
+---
+
+## 193. findstr 上线：成功定位 Squirrel 字符串驻留表（2026-12-03 00:00）
+
+### 193.1 驱动新增 findstr 原语
+
+```
+命令: findstr <ascii text>
+例:   findstr reconScanRUIs
+
+实现要点（相比原有 find32/find64）
+  按字节模式匹配，不受 4/8 字节对齐限制
+  保护属性放宽到 0x02/0x04/0x08/0x20/0x40/0x80
+    字符串常量通常在 .rdata（只读），FindVal 只扫 0x04 会漏掉
+  单次拷贝 4MB（FindVal 1MB），减少 ZwQueryVirtualMemory 往返
+  最多 256 命中，输出 C:\ProgramData\sc_findstr.txt
+```
+
+实测：扫 64GB 约 110 秒。
+
+### 193.2 首次运行结果
+
+```
+findstr reconScanRUIs
+→ hits=27（第一次，游戏运行较久时）
+→ hits=1 （第二次，状态变化后）
+```
+
+命中地址全部落在 0x11xxxxxx / 0x29xxxxxx 堆区。
+
+### 193.3 Squirrel 字符串驻留表结构（已解出）
+
+```
+每条记录 16 字节对齐、变长:
+
+  +0x00  u32   refcount (实测为 1)
+  +0x04  u64   hash
+  +0x0C  u32   字符串长度（字节数，不含结尾 0）
+  +0x10  chars 字符串内容，不足 16 字节按 16 对齐补零
+
+相邻记录首尾相接。
+```
+
+实测样本：
+
+```
+0x114F3654  refcount=1  hash=0x7E8A0335CF3F39DC  len=0x14(20)  "classActuallyChanged"
+0x114F3694  refcount=1  hash=0x6163536F4143EA9C  len=0x0D(13)  "reconScanRUIs"
+```
+
+**`reconScanRUIs` 的字符串对象位置：chars 在 0x114F36A4，记录头在 0x114F3694。**
+
+### 193.4 命中数量会变化
+
+两次运行命中数 27 → 1，说明字符串驻留表会随游戏状态重建/回收，
+定位时不能硬编码地址，必须每次重新 findstr。
+
+### 193.5 下一步
+
+```
+目标：从字符串 → Squirrel 表
+
+难点：字符串只是「名字」，真正的表是 player 脚本作用域里的一个 SQTable
+      需要：
+        ① 玩家实体的 Squirrel 脚本实例偏移（不在 netvar 表）
+        ② SQTable 布局（bucket 数组 + 链表节点 [key, value]）
+        ③ 名字到表的解析发生在 Squirrel VM 内部
+
+可行路径：
+  A. xref 反查：搜索指向字符串对象的指针 → 找到引用它的代码/数据结构
+  B. 找 VM 根：模块数据段的 Squirrel VM 全局指针 → root table → 逐层下钻
+  C. 从实体侧：先用 find64 搜实体实例地址，看堆里哪里有以实体为 key 的表
+     （该表极可能同时含 reconScanRUIs 条目）
+```
+
+### 193.6 工具状态
+
+```
+驱动 bin/mdump.sys  128512 字节  23:39:46
+  新增 findstr（本次重启后生效，已实测通过）
+  rdm / wrm / ang 推送 均正常
+
+文档第 193 节
+```
