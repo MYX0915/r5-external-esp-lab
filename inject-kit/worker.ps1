@@ -53,6 +53,8 @@ $script:Aim2Proc  = $null
 $script:NadeProc  = $null
 $script:Enemies   = @()
 $script:LastRefresh = [datetime]::MinValue
+$script:LastTeamScan = [datetime]::MinValue
+$script:EnemyMode = ''      # 'player' 或 'dummy'
 $script:LastWatch   = [datetime]::MinValue
 $script:LastLootSeq = -1
 
@@ -136,21 +138,56 @@ function Watch-Game {
 
 function Refresh-Enemies {
     if (-not $script:GameUp -or $script:LocalVt -eq 0) { return }
+
+    # ① 先按本地玩家的 vtable 找同类实体（真实对局里敌人也是玩家类）
     $all = Game-AllEntities -ModBase $script:ModBase -ArrSize 0x100000
-    if (-not $all -or $all.Count -eq 0) { return }
-    $players = Game-EntitiesByVtable -Ents $all -Vtable $script:LocalVt
-    if (-not $players -or $players.Count -eq 0) { $script:Enemies = @(); return }
-    $f = Game-ReadFields -Ents $players
-    $o = Game-ReadOrigin -Ents $players
     $list = @()
-    foreach ($k in $f.Keys) {
-        $e = $f[$k]
-        if ($e.Hp -le 0 -or $e.Hp -gt 300) { continue }
-        if ($e.Team -eq $script:LocalTeam) { continue }
-        if (-not $o.ContainsKey($k)) { continue }
-        $p = $o[$k]
-        if ($p.X -eq 0 -and $p.Y -eq 0) { continue }
-        $list += [PSCustomObject]@{ Inst=$k; Hp=$e.Hp; X=$p.X; Y=$p.Y; Z=$p.Z }
+    if ($all -and $all.Count -gt 0) {
+        $players = Game-EntitiesByVtable -Ents $all -Vtable $script:LocalVt
+        if ($players -and $players.Count -gt 0) {
+            $f = Game-ReadFields -Ents $players
+            $o = Game-ReadOrigin -Ents $players
+            foreach ($k in $f.Keys) {
+                $e = $f[$k]
+                if ($e.Hp -le 0 -or $e.Hp -gt 300) { continue }
+                if ($e.Team -eq $script:LocalTeam) { continue }
+                if (-not $o.ContainsKey($k)) { continue }
+                $p = $o[$k]
+                if ($p.X -eq 0 -and $p.Y -eq 0) { continue }
+                $list += [PSCustomObject]@{ Inst=$k; Hp=$e.Hp; X=$p.X; Y=$p.Y; Z=$p.Z }
+            }
+        }
+    }
+
+    # ② 空的话回退到训练场假人（NPC_Dummie 类，vtable 不同）
+    if ($list.Count -eq 0) {
+        $now = Get-Date
+        if (($now - $script:LastTeamScan).TotalSeconds -ge 15) {
+            $script:LastTeamScan = $now
+            Remove-Item 'C:\ProgramData\sc_findteam.txt' -Force -ErrorAction SilentlyContinue
+            Send-Req "findteam 97`r`n" | Out-Null
+            Start-Sleep -Seconds 8
+        }
+        $p2 = 'C:\ProgramData\sc_findteam.txt'
+        if (Test-Path $p2) {
+            foreach ($l in (Get-Content $p2 -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+                if ($l -match 'idx=(\d+).*inst=0x([0-9A-F]+).*hp=(\d+).*pos=\(([-\d.]+),([-\d.]+),([-\d.]+)\)') {
+                    $hp = [int]$Matches[3]
+                    if ($hp -le 0 -or $hp -gt 200) { continue }
+                    $list += [PSCustomObject]@{
+                        Inst = [Convert]::ToUInt64($Matches[2],16)
+                        Hp = $hp
+                        X = [double]$Matches[4]; Y = [double]$Matches[5]; Z = [double]$Matches[6]
+                    }
+                }
+            }
+        }
+    }
+
+    if ($list.Count -gt 0) {
+        $script:EnemyMode = '假人'
+    } else {
+        $script:EnemyMode = ''
     }
     $script:Enemies = $list
 }
@@ -159,6 +196,9 @@ function Refresh-Enemies {
 function Start-Aim2 {
     if ($script:Aim2Proc -and -not $script:Aim2Proc.HasExited) { return }
     if (-not (Test-Path $aim2Path)) { return }
+    # 清掉所有残留 aim2，避免重复注入
+    Get-Process aim2 -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch { } }
+    Start-Sleep -Milliseconds 200
     $script:Aim2Proc = Start-Process -FilePath $aim2Path -ArgumentList @(
         $PxPerDeg.ToString(), $MaxStep.ToString(), '0x02', '1'
     ) -WindowStyle Minimized -PassThru
@@ -211,7 +251,7 @@ function Tick-Aim {
     if ($best -and $best.Score -le $Fov) {
         $content = ("{0:F3}`r`n{1:F3}`r`n{2:F2}`r`n{3:F2}`r`n" -f $best.Pitch, $best.Yaw, $PxPerDeg, $MaxStep)
         [System.IO.File]::WriteAllText($aimFile, $content, (New-Object System.Text.UTF8Encoding($false)))
-        Write-Status ("自瞄: 锁定 0x{0:X} hp={1} 偏差 {2:F1}°" -f $best.Inst, $best.Hp, $best.Score)
+        Write-Status ("自瞄: 锁定 {0} 0x{1:X} hp={2} 偏差 {3:F1}°" -f $script:EnemyMode, $best.Inst, $best.Hp, $best.Score)
     } else {
         Remove-Item $aimFile -Force -ErrorAction SilentlyContinue
         Write-Status ("自瞄: 视野内无目标（最近 {0:F1}°）" -f $(if ($best) { $best.Score } else { 999 }))
@@ -234,6 +274,7 @@ if (Test-Path $pidFile) {
 [System.IO.File]::WriteAllText($pidFile, $PID.ToString(), (New-Object System.Text.UTF8Encoding($false)))
 
 # ---------- 主循环 ----------
+Get-Process aim2 -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch { } }
 Write-Host "worker started PID=$PID" -ForegroundColor Cyan
 Send-Req "glowoff`r`n" | Out-Null
 Start-Sleep -Milliseconds 500

@@ -35,6 +35,40 @@ public class KeyState {
 '@
 }
 
+# 全局热键：RegisterHotKey + WM_HOTKEY 消息过滤
+# 不用 GetAsyncKeyState —— 实测在游戏占用前台时该进程读到恒为 0
+if (-not ('HotkeyLib' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+public class HotkeyLib {
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    public static volatile bool Fired = false;
+    public static volatile int LastCount = 0;
+    public static volatile int LastId = 0;
+}
+
+public class HotkeyFilter : IMessageFilter {
+    public const int WM_HOTKEY = 0x0312;
+    public bool PreFilterMessage(ref Message m) {
+        if (m.Msg == WM_HOTKEY) {
+            HotkeyLib.Fired = true;
+            HotkeyLib.LastCount++;
+            HotkeyLib.LastId = m.WParam.ToInt32();
+            return true;
+        }
+        return false;
+    }
+}
+'@ -ReferencedAssemblies System.Windows.Forms
+}
+
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $flagFile   = 'C:\ProgramData\fx_flags.txt'
 $statusFile = 'C:\ProgramData\fx_status.txt'
@@ -92,6 +126,14 @@ $form.Size = New-Object System.Drawing.Size(300, 300)
 $form.TopMost = $true
 $form.BackColor = [System.Drawing.Color]::FromArgb(20, 20, 24)
 $form.Opacity = 0.95
+
+# 注册 Insert 全局热键（id=0x4D31, 无修饰键）
+[System.Windows.Forms.Application]::AddMessageFilter((New-Object HotkeyFilter))
+$script:LastHkTime = $null
+$script:HKID = 0x4D31
+$script:HKOk = [HotkeyLib]::RegisterHotKey([IntPtr]::Zero, $script:HKID, 0, 0x2D)
+$script:HKID2 = 0x4D32
+$script:HKOk2 = [HotkeyLib]::RegisterHotKey([IntPtr]::Zero, $script:HKID2, 0, 0x79)
 
 $title = New-Object System.Windows.Forms.Label
 $title.Text = '功能菜单   [Insert 隐藏]'
@@ -166,6 +208,7 @@ $cbNade.Add_CheckedChanged({
 $btnClose.Add_Click({
     $f = Read-Flags; $f.glow = 0; $f.aim = 0; $f.nade = 0; Write-Flags $f
     Start-Sleep -Milliseconds 300
+    [void][HotkeyLib]::UnregisterHotKey([IntPtr]::Zero, $script:HKID)
     if (Test-Path $pidFile) {
         try {
             $op = [int](Get-Content $pidFile -Raw -ErrorAction SilentlyContinue)
@@ -183,13 +226,32 @@ $script:InsPrev = $false
 # ---------- 状态刷新（轻量：只读一个小文本文件）----------
 $statusTimer = New-Object System.Windows.Forms.Timer
 $statusTimer.Interval = 400
+$script:TickCount = 0
 $statusTimer.Add_Tick({
-    # Insert
-    $down = ([KeyState]::GetAsyncKeyState(0x2D) -band 0x8000) -ne 0
-    if ($down -and -not $script:InsPrev) {
-        if ($form.Visible) { $form.Hide() } else { $form.Show(); $form.TopMost = $true }
+    $script:TickCount++
+    if (($script:TickCount % 5) -eq 0) {
+        try {
+            $vk = [KeyState]::GetAsyncKeyState(0x2D)
+            [System.IO.File]::WriteAllText('C:\ProgramData\fx_hb.txt', ("tick={0} hkcount={1} hklast=0x{2:X} hkok={3} visible={4}" -f $script:TickCount, [HotkeyLib]::LastCount, [HotkeyLib]::LastId, $script:HKOk, $form.Visible), [System.Text.Encoding]::UTF8)
+        } catch { }
     }
-    $script:InsPrev = $down
+    # Insert 热键（WM_HOTKEY 方式）
+    if ([HotkeyLib]::Fired) {
+        [HotkeyLib]::Fired = $false
+        $hid = [HotkeyLib]::LastId
+        # 去抖：按住键会触发键盘自动重复，400ms 内只认一次
+        $now = Get-Date
+        if ($script:LastHkTime -and (($now - $script:LastHkTime).TotalMilliseconds -lt 400)) { return }
+        $script:LastHkTime = $now
+        try {
+            Add-Content -Path 'C:\ProgramData\fx_ins.log' -Value ("{0:HH:mm:ss.fff} WM_HOTKEY id=0x{1:X} visible={2}" -f (Get-Date), $hid, $form.Visible) -Encoding UTF8 -ErrorAction SilentlyContinue
+            if ($hid -eq $script:HKID -or $hid -eq $script:HKID2) {
+                if ($form.Visible) { $form.Hide() } else { $form.Show(); $form.TopMost = $true; $form.Activate() }
+            }
+        } catch {
+            Add-Content -Path 'C:\ProgramData\fx_ins.log' -Value ("ERR " + $_.Exception.Message) -Encoding UTF8 -ErrorAction SilentlyContinue
+        }
+    }
 
     # 状态文本
     try {
@@ -201,7 +263,7 @@ $statusTimer.Add_Tick({
 })
 $statusTimer.Start()
 
-Write-Host "功能菜单已启动。按 Insert 显示/隐藏面板。" -ForegroundColor Cyan
+Write-Host ("功能菜单已启动。Insert={0}  F10={1}" -f $script:HKOk, $script:HKOk2) -ForegroundColor Cyan
 [void][System.Windows.Forms.Application]::Run($form)
 
 # 面板关闭后清理 worker
