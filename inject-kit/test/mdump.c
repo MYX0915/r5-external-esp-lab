@@ -732,6 +732,8 @@ static VOID ByteBackupInfo(VOID);
 static VOID Scan32(PEPROCESS proc, ULONG value);
 static VOID FindVal(PEPROCESS proc, U64 value, int bits);
 static VOID AngFast(PEPROCESS proc, ULONG nonce, U64 inst);
+static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le);
+static VOID MultiWrite(PEPROCESS proc, UCHAR* p, UCHAR* le);
 static VOID FindTeam(PEPROCESS proc, U64 arrVa, int wantTeam);
 static VOID FindLocal(PEPROCESS proc, U64 arrVa);
 static VOID GlowSearch(PEPROCESS proc, U64 modBase);
@@ -1644,6 +1646,12 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
                                 else break; ai = ai * 16 + d; qa++; gi = TRUE; }
                             if (gn && gi) AngFast(proc, nonce, ai);
+                        }
+                        else if (PrefixIs(p, le, "rdm ")) {
+                            MultiRead(proc, p, le);
+                        }
+                        else if (PrefixIs(p, le, "wrm ")) {
+                            MultiWrite(proc, p, le);
                         }
                         else if (PrefixIs(p, le, "findteam")) {
                             const UCHAR* qt = p + 8;
@@ -3568,6 +3576,111 @@ static VOID Scan32(PEPROCESS proc, ULONG value)
 }
 
 
+/* ================= 批量读：rdm =================
+ * rdm <n> <addrHex> <lenDec> [<addrHex> <lenDec> ...]
+ * 输出到 sc_rd.bin:
+ *   [u32 magic 'RD01'][u32 n][u32 len1][data1][u32 len2][data2]...
+ * 一次往返读多段，供用户态解析
+ */
+static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le)
+{
+    UCHAR* out;
+    ULONG  cap = 0x400000;   /* 4MB */
+    ULONG  wpos = 0, n = 0, i;
+    UCHAR* q = p;
+    ULONG  want = 0;
+
+    /* 跳过 "rdm" */
+    while (q < le && *q != ' ') q++;
+    while (q < le && *q == ' ') q++;
+    /* 解析 n */
+    while (q < le && *q >= '0' && *q <= '9') { want = want * 10 + (*q - '0'); q++; }
+    if (!want || want > 128) { K("[rdm] bad count\n"); return; }
+
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, cap, 'mrdO');
+    if (!out) return;
+    RtlZeroMemory(out, 64);
+
+    /* 头部占位 */
+    wpos = 8;
+
+    for (i = 0; i < want && wpos + 0x20000 < cap; i++) {
+        U64 va = 0; ULONG len = 0;
+        ULONG got = 0;
+
+        while (q < le && *q == ' ') q++;
+        if (q + 1 < le && q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) q += 2;
+        while (q < le) {
+            UCHAR c = *q; U64 d;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+            else break;
+            va = va * 16 + d; q++;
+        }
+        while (q < le && *q == ' ') q++;
+        while (q < le && *q >= '0' && *q <= '9') { len = len * 10 + (*q - '0'); q++; }
+        if (!va || !len) break;
+        if (len > 0x200000) len = 0x200000;
+        if (wpos + 4 + len >= cap) len = cap - wpos - 4;
+
+        RtlCopyMemory(out + wpos, &len, 4);
+        wpos += 4;
+        if (NT_SUCCESS(MemRead(proc, va, out + wpos, len))) got = len;
+        wpos += got;
+        n++;
+    }
+
+    {
+        ULONG magic = 0x31304452;   /* 'RD01' */
+        RtlCopyMemory(out, &magic, 4);
+        RtlCopyMemory(out + 4, &n, 4);
+    }
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_rd.bin", out, wpos);
+    KF("[mdump] rdm done n=%lu bytes=%lu\n", n, wpos);
+    ExFreePoolWithTag(out, 'mrdO');
+}
+
+/* ================= 批量写：wrm =================
+ * wrm <n> <addrHex> <hexBytes> [<addrHex> <hexBytes> ...]
+ * 一次往返写多处
+ */
+static VOID MultiWrite(PEPROCESS proc, UCHAR* p, UCHAR* le)
+{
+    UCHAR* q = p;
+    ULONG  want = 0, i, done = 0;
+
+    while (q < le && *q != ' ') q++;
+    while (q < le && *q == ' ') q++;
+    while (q < le && *q >= '0' && *q <= '9') { want = want * 10 + (*q - '0'); q++; }
+    if (!want || want > 128) { K("[wrm] bad count\n"); return; }
+
+    for (i = 0; i < want; i++) {
+        U64 va = 0;
+        UCHAR bytes[64];
+        ULONG n = 0, hi, lo;
+
+        while (q < le && *q == ' ') q++;
+        if (q + 1 < le && q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) q += 2;
+        while (q < le) {
+            UCHAR c = *q; U64 d;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+            else break;
+            va = va * 16 + d; q++;
+        }
+        while (q < le && *q == ' ') q++;
+        while (q < le && n < sizeof(bytes)) {
+            hi = HexNib(*q); if (hi == 0xFF) break;
+            lo = (q + 1 < le) ? HexNib(q[1]) : 0xFF; if (lo == 0xFF) break;
+            bytes[n++] = (UCHAR)((hi << 4) | lo);
+            q += 2;
+        }
+        if (!va || !n) break;
+        if (NT_SUCCESS(MemWrite(proc, va, bytes, n))) done++;
+    }
+    KF("[mdump] wrm done %lu/%lu\n", done, want);
+}
+
 /* ================= fast angle read =================
  * ang <nonce> 0x<inst>
  * read pitch(+0x1F84) + yaw(+0x1F88)
@@ -5367,13 +5480,16 @@ static VOID AngPushThread(PVOID ctx)
             float pitch = 0.0f, yaw = 0.0f;
             if (NT_SUCCESS(MemRead(proc, inst + 0x1F84ULL, &pitch, 4)) &&
                 NT_SUCCESS(MemRead(proc, inst + 0x1F88ULL, &yaw, 4))) {
-                UCHAR rec[12];
+                UCHAR rec[24];
+                float cam[3] = {0,0,0};
                 IO_STATUS_BLOCK io;
                 LARGE_INTEGER off;
                 nonce++;
-                RtlCopyMemory(rec + 0, &nonce, 4);
-                RtlCopyMemory(rec + 4, &pitch, 4);
-                RtlCopyMemory(rec + 8, &yaw, 4);
+                MemRead(proc, inst + 0x1F78ULL, cam, 12);
+                RtlCopyMemory(rec +  0, &nonce, 4);
+                RtlCopyMemory(rec +  4, &pitch, 4);
+                RtlCopyMemory(rec +  8, &yaw, 4);
+                RtlCopyMemory(rec + 12, cam, 12);
                 if (!hAng) {
                     UNICODE_STRING up; OBJECT_ATTRIBUTES oa;
                     NTSTATUS st;
@@ -5386,7 +5502,7 @@ static VOID AngPushThread(PVOID ctx)
                 }
                 if (hAng) {
                     off.QuadPart = 0;
-                    if (!NT_SUCCESS(ZwWriteFile(hAng, NULL, NULL, NULL, &io, rec, 12, &off, NULL))) {
+                    if (!NT_SUCCESS(ZwWriteFile(hAng, NULL, NULL, NULL, &io, rec, 24, &off, NULL))) {
                         ZwClose(hAng); hAng = NULL;
                     }
                 }
@@ -5584,6 +5700,23 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
     UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(R);
     ExInitializeFastMutex(&g_ioMutex);
     K("\n[mdump] === entry ===\n");
+    /* 提高系统定时器分辨率到 0.5ms
+     * 默认粒度 15.6ms，会让 SleepMs(8) 实际睡 15.6ms
+     * 提高后推送频率可从 63Hz 提升到 120Hz+ */
+    {
+        typedef NTSTATUS (*PFN_EXSETTIMER)(ULONG, BOOLEAN);
+        UNICODE_STRING fn;
+        RtlInitUnicodeString(&fn, L"ExSetTimerResolution");
+        {
+            PFN_EXSETTIMER pfn = (PFN_EXSETTIMER)MmGetSystemRoutineAddress(&fn);
+            if (pfn) {
+                NTSTATUS ts = pfn(5000, TRUE);
+                KF("[mdump] ExSetTimerResolution(0.5ms) st=0x%X\n", ts);
+            } else {
+                K("[mdump] ExSetTimerResolution not found\n");
+            }
+        }
+    }
     st = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Waiter, NULL);
     if (NT_SUCCESS(st) && h) ZwClose(h);
     { LARGE_INTEGER d; d.QuadPart = -30000000LL; KeDelayExecutionThread(KernelMode, FALSE, &d); }

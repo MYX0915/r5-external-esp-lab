@@ -13127,3 +13127,213 @@ ang <nonce> 0x<inst>
      · 用户持续射击保持血条存活
 ④ 对候选做结构探测，找 vtable / isVisible / lifetime
 ```
+
+---
+
+## 185. 架构改造：驱动只做原语，逻辑搬到用户态（2026-12-02 13:40）
+
+### 185.1 为什么改
+
+```
+kdmapper 映射的无签名驱动无法卸载
+→ 任何驱动改动都必须重启系统
+→ 之前逻辑全在驱动里，改一行就要重启
+```
+
+### 185.2 用户态能不能直接读？—— 不能（实测确认）
+
+```
+测试：OpenProcess(PROCESS_VM_READ) 对 r5apex_dx12
+
+请求权限        OpenProcess   NtReadVirtualMemory
+0x10            成功          0xC000000D
+0x08            成功          0xC000000D
+0x410           成功          0xC000000D
+0x1F0FFF (FULL) 成功          0xC000000D
+```
+
+`0xC000000D = STATUS_INVALID_PARAMETER`
+
+**结论**：EAC 的 ObRegisterCallbacks 会把 granted access 清零——
+句柄能拿到，但没有任何实际读权限。用户态直读不可行，必须保留内核驱动。
+
+（对照测试：对 explorer 做同样操作，OpenProcess + RPM 全部成功，
+证明测试脚本本身正确，是 EAC 针对游戏进程做的限制。）
+
+### 185.3 新架构
+
+```
+驱动（126 KB，很少改）
+  rdm <n> <addr> <len> ...   批量读，一次往返读多段
+  wrm <n> <addr> <hex> ...   批量写，一次往返写多处
+  ang                        每 8ms 推送 [nonce][pitch][yaw][camX][camY][camZ]
+
+用户态（随时改，重启脚本即生效）
+  lib/drv.ps1    原语层
+  lib/game.ps1   游戏逻辑层
+  各功能脚本
+```
+
+### 185.4 rdm 输出格式
+
+```
+sc_rd.bin:
+  +0x00  u32 magic 'RD01' (0x31304452)
+  +0x04  u32 n           段数
+  +0x08  u32 len1        第一段长度
+  +0x0C  byte[len1]      第一段数据
+  ...                     后续段依次排列
+
+单段上限 2MB，总缓冲 4MB，一次最多 64 段
+```
+
+### 185.5 用户态 API
+
+```powershell
+. .\lib\drv.ps1
+. .\lib\game.ps1
+
+$mb = Drv-ModuleBase                       # 从日志取模块基址
+
+# 原语
+Drv-ReadBatch @(@{Addr=0x...; Len=0x...}, ...)   # → byte[][]
+Drv-WriteBatch @(@{Addr=0x...; Bytes=...}, ...)
+Drv-Angle                                        # → {Nonce, Pitch, Yaw, CamX, CamY, CamZ}
+
+# 游戏逻辑
+Game-AllEntities -ModBase $mb              # 枚举实体槽
+Game-ReadFields -Ents $list -WithPos       # 批量读字段
+Game-EntitiesByVtable -Ents $list -Vtable $vt
+Game-FindLocal -ModBase $mb
+
+# 带缓存的管理器
+Game-ManagerScan -ModBase $mb              # 全量重建（慢，每 30 秒一次）
+Game-ManagerRefresh -WithPos               # 快速刷新（每帧一次）
+```
+
+### 185.6 实测性能
+
+```
+全量扫描（读 1MB 数组 + 926 个 vtable）: 2649 ms
+快速刷新（1 个玩家类实体，含坐标）:       46~90 ms  →  11~22 Hz
+ang 推送:                                 63 Hz（读取开销 4 ms）
+rdm 往返:                                 约 40~60 ms
+```
+
+### 185.7 踩坑记录
+
+```
+① PowerShell 返回单元素数组会自动解包
+   return $results  →  $r 变成 byte[]，$r[0] 变成第一个字节
+   修法：return ,$results
+
+② 驱动 rdm 单段上限 1MB，读 2MB 实体数组被截断
+   修法：上限提到 2MB
+
+③ m_iMaxHealth 在 +0x470，不紧邻 m_iHealth(+0x330)
+   修法：一次读 0x330..0x474 的连续块
+
+④ 模块基址不能用日志尾部搜索（日志被 glowrow 刷满）
+   修法：全日志搜索，或从 sc_findlocal.txt 取数组地址反推
+```
+
+### 185.8 什么逻辑适合搬，什么必须留驱动
+
+| 逻辑 | 位置 | 原因 |
+|---|---|---|
+| 实体枚举 / 解析 | 用户态 | 一次读 1MB，本地解析 |
+| 血量 / 队伍 / 距离过滤 | 用户态 | 批量读字段 |
+| 高亮字段计算 | 用户态 | 算好后 wrm 批量写 |
+| 描边颜色规则 | 用户态 | 纯决策 |
+| 弹道数学 | 用户态 | 已在 nade-assist.ps1 |
+| **视角高频采样** | 驱动推送 | 需 60Hz+，往返太慢 |
+| **内存读写本身** | 驱动 | EAC 限制 |
+
+---
+
+## 186. 手雷瞄准卡顿彻底解决（2026-12-02 21:30）
+
+### 186.1 最终架构
+
+```
+驱动（126 KB）
+  ang 推送线程        每 8ms 写 [nonce][pitch][yaw][camX][camY][camZ]
+                      实测 100Hz（ExSetTimerResolution 0.5ms 生效后）
+  rdm 批量读 / wrm 批量写
+
+用户态
+  nade-agent.ps1      40ms 循环：选目标、算仰角、写 sc_target.txt
+  naim.exe（C）       1ms 循环：读推送、算差值、注入鼠标、热键检测
+```
+
+### 186.2 卡顿的三层根因与依次解决
+
+| 阶段 | 现象 | 根因 | 解决 |
+|---|---|---|---|
+| ① | 每 0.3 秒跳一次 | `p` 命令 72ms 往返（2.4Hz） | 改 `ang` 命令（28Hz） |
+| ② | 跳动变细但仍顿挫 | 驱动 `SleepMs(8)` 实际睡 15.6ms（系统定时器粒度）→ 63Hz | 加 `ExSetTimerResolution(5000, TRUE)` → 100Hz |
+| ③ | 反而不稳、过冲 | C 循环 500Hz 但数据 63Hz，同一份旧数据被重复消费 16 次 | **按 nonce 门控**，只在数据更新时注入一次 |
+| ④ | 收敛慢 | 单步 6px 太小 | 单步 30px（63Hz 下 104°/秒） |
+
+### 186.3 关键代码
+
+**驱动侧定时器提升**
+```c
+{
+    typedef NTSTATUS (*PFN_EXSETTIMER)(ULONG, BOOLEAN);
+    UNICODE_STRING fn;
+    RtlInitUnicodeString(&fn, L"ExSetTimerResolution");
+    PFN_EXSETTIMER pfn = (PFN_EXSETTIMER)MmGetSystemRoutineAddress(&fn);
+    if (pfn) pfn(5000, TRUE);   /* 0.5ms 粒度 */
+}
+```
+
+**C 代理的 nonce 门控**（最关键的一处）
+```c
+if (a.nonce == lastNonce) { Sleep(0); continue; }
+lastNonce = a.nonce;
+/* 之后才计算差值并注入 */
+```
+
+不门控的话，500Hz 循环会在 16ms 内注入 16 次，全部基于同一份旧数据，
+实际注入量是应有值的 16 倍 → 严重过冲 → 来回震荡。
+
+### 186.4 性能对照
+
+```
+反馈频率   14Hz → 28Hz → 63Hz → 100Hz
+单步注入   80px(4.4°) → 30px(1.65°)
+注入频率   与实际数据同步（nonce 门控）
+抬 80°     4.0 秒 → 0.5 秒
+```
+
+### 186.5 文件分工
+
+```
+inject-kit\
+  nade-agent.cmd      推荐入口（C 代理版）
+  nade-agent.ps1      目标选择与仰角解算
+  test\naim.c         C 瞄准代理源码
+  bin\naim.exe        编译产物
+  build-naim.cmd      编译脚本
+  lib\drv.ps1         驱动原语层
+  lib\game.ps1        游戏逻辑层
+  nade-assist.cmd     旧 PowerShell 版（仅排查用）
+```
+
+### 186.6 sc_target.txt 格式
+
+```
+第1行  目标 pitch（浮点，必填）
+第2行  灵敏度 px/deg（可选，默认 18.2）
+第3行  单步上限 px（可选，默认 30）
+```
+
+### 186.7 调试开关
+
+```
+nade-assist.ps1 内的 $script:TraceOn = $true
+  → 开启轨迹记录（默认关闭）
+  → 每帧写 pitch / target / diff / px / ppd
+  → 环形缓冲 300 行，便于定位收敛问题
+```

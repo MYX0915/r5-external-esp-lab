@@ -358,6 +358,23 @@ bak 0x<addr> <len>      字节级备份
 restore                 还原字节级备份
 ```
 
+### 8.2b 队伍伪装模式（glowspoof）
+
+```
+glowspoof 0             不碰队伍字段（敌人进不了高亮列表，看不到）
+glowspoof 1             改实体 m_iTeamNum（能穿墙，但污染小队面板 / 小地图 / 大地图）
+glowspoof 2             改高亮条目的 m_highlightTeamIndex(+0x1D4)
+                        / m_highlightTeamBits(+0x1E4)，复制本地玩家的值
+                        → 不污染 UI（待实测验证）
+```
+
+**字段归属是关键**：`m_iTeamNum` 属于 `DT_BaseEntity`，被小队面板 / 地图共用；
+`m_highlightTeamIndex/Bits` 属于 `DT_HighlightSettings`，只有高亮 selector 读。
+
+**为什么 functionBits 单独改不出穿墙**：引擎先按队伍关系选渲染分支
+（友方 = 穿墙，敌方 = 深度测试），然后才应用 functionBits。
+物资是中立的、不走队伍判定，所以改 functionBits 就能穿墙；人物不行。
+
 ### 8.3 诊断
 
 ```
@@ -367,9 +384,29 @@ ent 0x<vtable>             枚举指定类全部实体 → sc_ents.txt
 hptest 0x<实体>             血量/队伍/位置 → sc_hp.txt
 glowfields 0x<实体>         dump 高亮结构 → sc_glowfields.txt
 near [米]                  列出附近敌人的距离/高度差 → sc_near.txt
-findptrs 0x<值>            在模块 PE 可写段里找指针 → sc_findptrs.txt
+findptrs 0x<值>            在模块 PE 可写段里找指针 → sc_findptrs.txt（本版本 sections=0，已失效）
 dumpblk 0x<addr> <len>     导出内存块 → sc_dump.txt
 scan32 0xC040670F          堆内搜值定位全局表 → sc_scan32.txt
+xref 0x<基址> <十进制长度> 0x<值>
+                           在指定区域找 8 字节值 → sc_xref.txt（单次上限 64MB）
+find32 0x<值32>            全内存扫 dword，范围 64GB → sc_findval.txt
+find64 0x<值64>            全内存扫 qword → sc_findval.txt
+p 0x<addr>                 读 8 字节 → 日志 first8
+w 0x<addr> <连续hex>       写字节（字节间不能有空格）
+```
+
+### 8.3b 批量原语（用户态用）
+
+```
+rdm <n> <addr> <len> ...   批量读，一次往返读多段 → sc_rd.bin
+                           格式：[magic 'RD01'][n][len1][data1]...
+                           单段上限 2MB，总缓冲 4MB，最多 128 段
+wrm <n> <addr> <hex> ...   批量写，一次往返写多处
+ang <nonce> 0x<实体>       单次读视角（调试用；常驻推送见下）
+
+sc_ang.bin 由 AngPushThread 每 8ms 主动写：
+  [nonce u32][pitch f32][yaw f32][camX f32][camY f32][camZ f32]  共 24 字节
+  实测 100Hz（驱动启动时调 ExSetTimerResolution(5000, TRUE) 提高定时器粒度）
 ```
 
 ---
