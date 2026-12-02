@@ -55,6 +55,10 @@ $script:Enemies   = @()
 $script:LastRefresh = [datetime]::MinValue
 $script:LastTeamScan = [datetime]::MinValue
 $script:EnemyMode = ''      # 'player' 或 'dummy'
+$script:DummyVt   = [uint64]0   # 缓存假人 vtable，避免每次都跑 findteam
+$script:EnemyInsts = @()        # 全量扫描得到的实例列表（轻量刷新用）
+$script:LastFullScan = [datetime]::MinValue
+$script:LastPosUpdate = [datetime]::MinValue
 $script:LastWatch   = [datetime]::MinValue
 $script:LastLootSeq = -1
 
@@ -136,41 +140,92 @@ function Watch-Game {
     }
 }
 
-function Refresh-Enemies {
+function FullScan-Enemies {
     if (-not $script:GameUp -or $script:LocalVt -eq 0) { return }
 
-    # ① 先按本地玩家的 vtable 找同类实体（真实对局里敌人也是玩家类）
     $all = Game-AllEntities -ModBase $script:ModBase -ArrSize 0x100000
+    if (-not $all -or $all.Count -eq 0) { return }
+
+    # ① 快路径 A：按本地玩家 vtable 找同类实体（真实对局）
     $list = @()
-    if ($all -and $all.Count -gt 0) {
-        $players = Game-EntitiesByVtable -Ents $all -Vtable $script:LocalVt
-        if ($players -and $players.Count -gt 0) {
-            $f = Game-ReadFields -Ents $players
-            $o = Game-ReadOrigin -Ents $players
-            foreach ($k in $f.Keys) {
-                $e = $f[$k]
-                if ($e.Hp -le 0 -or $e.Hp -gt 300) { continue }
-                if ($e.Team -eq $script:LocalTeam) { continue }
-                if (-not $o.ContainsKey($k)) { continue }
-                $p = $o[$k]
+    $players = Game-EntitiesByVtable -Ents $all -Vtable $script:LocalVt
+    if ($players -and $players.Count -gt 0) {
+        $f = Game-ReadFields -Ents $players
+        $o = Game-ReadOrigin -Ents $players
+        foreach ($k in $f.Keys) {
+            $e = $f[$k]
+            if ($e.Hp -le 0 -or $e.Hp -gt 300) { continue }
+            if ($e.Team -eq $script:LocalTeam) { continue }
+            if (-not $o.ContainsKey($k)) { continue }
+            $p = $o[$k]
+            if ($p.X -eq 0 -and $p.Y -eq 0) { continue }
+            $list += [PSCustomObject]@{ Inst=$k; Hp=$e.Hp; X=$p.X; Y=$p.Y; Z=$p.Z }
+        }
+    }
+
+    # ② 快路径 B：用缓存的假人 vtable（训练场，无需 findteam）
+    if ($list.Count -eq 0 -and $script:DummyVt -ne 0) {
+        $dummies = Game-EntitiesByVtable -Ents $all -Vtable $script:DummyVt
+        if ($dummies -and $dummies.Count -gt 0) {
+            $f2 = Game-ReadFields -Ents $dummies
+            $o2 = Game-ReadOrigin -Ents $dummies
+            foreach ($k in $f2.Keys) {
+                $e = $f2[$k]
+                if ($e.Hp -le 0 -or $e.Hp -gt 200) { continue }
+                if (-not $o2.ContainsKey($k)) { continue }
+                $p = $o2[$k]
                 if ($p.X -eq 0 -and $p.Y -eq 0) { continue }
                 $list += [PSCustomObject]@{ Inst=$k; Hp=$e.Hp; X=$p.X; Y=$p.Y; Z=$p.Z }
             }
         }
     }
 
-    # ② 空的话回退到训练场假人（NPC_Dummie 类，vtable 不同）
+    # ③ 慢路径：两条快路都空才跑 findteam（最多 20 秒一次）
     if ($list.Count -eq 0) {
         $now = Get-Date
-        if (($now - $script:LastTeamScan).TotalSeconds -ge 15) {
+        if (($now - $script:LastTeamScan).TotalSeconds -ge 20) {
             $script:LastTeamScan = $now
             Remove-Item 'C:\ProgramData\sc_findteam.txt' -Force -ErrorAction SilentlyContinue
+            $sendAt = Get-Date
             Send-Req "findteam 97`r`n" | Out-Null
-            Start-Sleep -Seconds 8
+
+            # 不再固定睡 8 秒：轮询文件时间戳，最多等 6 秒
+            for ($w = 0; $w -lt 60; $w++) {
+                Start-Sleep -Milliseconds 100
+                $fp = 'C:\ProgramData\sc_findteam.txt'
+                if (Test-Path $fp) {
+                    $fi = Get-Item $fp
+                    if ($fi.LastWriteTime -ge $sendAt) {
+                        $txt = Get-Content $fp -Encoding UTF8 -ErrorAction SilentlyContinue
+                        if ($txt -match 'found=') { break }
+                    }
+                }
+            }
+
+            # 从结果里拿一个假人，读出它的 vtable 缓存起来
+            $p2 = 'C:\ProgramData\sc_findteam.txt'
+            if (Test-Path $p2) {
+                foreach ($l in (Get-Content $p2 -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+                    if ($l -match 'inst=0x([0-9A-F]+)') {
+                        $probe = [Convert]::ToUInt64($Matches[1],16)
+                        $vr = Drv-ReadBatch @(@{ Addr = $probe; Len = 8 })
+                        $vb = if ($vr -is [byte[]]) { $vr } elseif ($vr -and $vr.Count -gt 0) { $vr[0] } else { $null }
+                        if ($vb -and $vb.Length -ge 8) {
+                            $v = [BitConverter]::ToUInt64($vb, 0)
+                            if ($v -gt 0x7FF000000000 -and $v -lt 0x800000000000) {
+                                $script:DummyVt = $v
+                            }
+                        }
+                        break
+                    }
+                }
+            }
         }
-        $p2 = 'C:\ProgramData\sc_findteam.txt'
-        if (Test-Path $p2) {
-            foreach ($l in (Get-Content $p2 -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+
+        # 用刚才得到的结果直接解析
+        $p3 = 'C:\ProgramData\sc_findteam.txt'
+        if (Test-Path $p3) {
+            foreach ($l in (Get-Content $p3 -Encoding UTF8 -ErrorAction SilentlyContinue)) {
                 if ($l -match 'idx=(\d+).*inst=0x([0-9A-F]+).*hp=(\d+).*pos=\(([-\d.]+),([-\d.]+),([-\d.]+)\)') {
                     $hp = [int]$Matches[3]
                     if ($hp -le 0 -or $hp -gt 200) { continue }
@@ -190,6 +245,26 @@ function Refresh-Enemies {
         $script:EnemyMode = ''
     }
     $script:Enemies = $list
+    $script:EnemyInsts = @($list | ForEach-Object { $_.Inst })
+    $script:LastFullScan = Get-Date
+}
+
+function FastUpdate-Enemies {
+    if ($script:Enemies.Count -eq 0) { return }
+    $ents = @()
+    foreach ($e in $script:Enemies) {
+        $ents += [PSCustomObject]@{ Inst = $e.Inst; Idx = 0; Serial = 0 }
+    }
+    $o = Game-ReadOrigin -Ents $ents
+    $list = @()
+    foreach ($e in $script:Enemies) {
+        if (-not $o.ContainsKey($e.Inst)) { continue }
+        $p = $o[$e.Inst]
+        if ($p.X -eq 0 -and $p.Y -eq 0) { continue }
+        $list += [PSCustomObject]@{ Inst=$e.Inst; Hp=$e.Hp; X=$p.X; Y=$p.Y; Z=$p.Z }
+    }
+    if ($list.Count -gt 0) { $script:Enemies = $list }
+    $script:LastPosUpdate = Get-Date
 }
 
 # ---------- 自瞄 ----------
@@ -211,13 +286,17 @@ function Stop-Aim2 {
 }
 
 function Tick-Aim {
-    if (-not $script:AimOn) { return }
-    if (-not $script:GameUp) { Remove-Item $aimFile -Force -ErrorAction SilentlyContinue; return }
+    if (-not $script:AimOn) { Write-Status '自瞄: 开关未开'; return }
+    if (-not $script:GameUp) { Remove-Item $aimFile -Force -ErrorAction SilentlyContinue; Write-Status '自瞄: 等待对局'; return }
 
-    if (((Get-Date) - $script:LastRefresh).TotalSeconds -gt 3) {
-        Refresh-Enemies
-        $script:LastRefresh = Get-Date
+    # 分层刷新：全量 5 秒一次（~940ms），轻量 0.3 秒一次（~50ms）
+    $nowA = Get-Date
+    if (($nowA - $script:LastFullScan).TotalSeconds -gt 5) {
+        FullScan-Enemies
+    } elseif (($nowA - $script:LastPosUpdate).TotalSeconds -gt 0.3) {
+        FastUpdate-Enemies
     }
+    if ($script:Enemies.Count -eq 0) { Write-Status '自瞄: 扫描中（暂无目标）' }
     if ($script:Enemies.Count -eq 0) {
         Remove-Item $aimFile -Force -ErrorAction SilentlyContinue
         Write-Status '自瞄: 无敌人'
