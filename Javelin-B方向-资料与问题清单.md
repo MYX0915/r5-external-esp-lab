@@ -13669,3 +13669,81 @@ GlowSysTick 只伪装最近的 N 个敌人（比如 3 个）
 长期研究：方案 C
   先把扫描基建修好，再决定要不要投入阶段②
 ```
+
+---
+
+## 191. 扫描技能的内存行为实测（2026-12-02 23:20）
+
+### 191.1 实验方法
+
+新增 `scan-capture.ps1`：用 `rdm` 原语 100ms 一帧连续读取实体内存，
+按 Q 的时刻落在采集区间内即可，事后回放找变化点。
+（比 A/B 两次 dump 可靠，不需要精确卡 3 秒窗口。）
+
+### 191.2 对目标假人（0x118D8C980）的观察
+
+按 Q 后第 34 帧，以下字段同时变化：
+
+```
++0x01C8  0x00000000 → 0x3F000000   0.5f
++0x01CC  0x00000000 → 0x7F7FFFFF   float 最大值
++0x01D4  0xFFFFFFFF → 0xFFFFFF2C   m_highlightTeamIndex   ← 关键
++0x01DC  0xFFFFFFFF → 0xFFFFFF2C   （TeamIndex 副本）
++0x01E4  0x00000000 → 0x00002000   m_highlightTeamBits    ← 关键
++0x0204  0x00000000 → 0x00002000   （TeamBits 副本）
++0x02A0  0xFF45FFFF → 0xFFFFFFFF   m_highlightGenericContexts
++0x02A4  0xFF45FFFF → 0xFFFFFFFF
+```
+
+**重要：实体上没有任何新指针出现**，全部是数值字段。
+
+### 191.3 手动复现失败
+
+把上述值手动写入另一个未被扫描的假人（0xAD5D15A0）：
+
+```
+TeamIndex = 0xFFFFFF2C   ✓ 写入保持
+TeamBits  = 0x00002000   ✓
++0x204    = 0x00002000   ✓
++0x1DC    = 0xFFFFFF2C   ✓
+contexts  = 0xFFFFFFFF   ✓
+```
+
+结果：**假人没有出现任何轮廓**。
+
+### 191.4 结论
+
+```
+扫描 = ① 改实体高亮字段  ② 创建 RUI 对象
+只做 ① 不足以产生轮廓 → 轮廓是 RUI 渲染的
+```
+
+所以 glowspoof 2 即使写对值也没用，因为缺了 RUI 实例。
+
+### 191.5 对玩家实体的观察
+
+扫描生效/过期期间读玩家 0x4000 字节 × 100 帧：
+
+```
++0x02A0  帧10   0x08FF1C08 → 0x08FF1C32   contexts[0]: 0x08 → 0x32(50)
++0x02A8  帧10   0 → 1                     focused
++0x02AC  帧10   0 → 1.0f                  fadeDuration
++0x35C8  帧15   0 → 0x2AE4AE68            ★ 出现新指针（候选）
+```
+
+`+0x35C8` 是 RUI 对象或 reconScanRUIs 的候选位置，
+但单次观察不足以定论，需要多次实验验证。
+
+### 191.6 下一步
+
+```
+① 重复采集玩家内存 3~5 次，确认 +0x35C8 是否每次都变化
+② 若稳定：读该指针，看是不是 Squirrel 表/数组
+③ 若是：解析表结构，找 key=敌人 的条目
+④ 找到后尝试直接创建条目（可能仍需调引擎函数）
+```
+
+### 191.7 新增工具
+
+`inject-kit/scan-capture.ps1`
+连续快照差分，参数 `-Inst` `-Size` `-Count` `-IntervalMs` `-DumpFrames`
