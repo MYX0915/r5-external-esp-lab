@@ -53,6 +53,11 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $strObjFile = 'C:\ProgramData\rui_str_obj.txt'
 $logFile = 'C:\ProgramData\rui_standby.log'
 
+# 驱动的自动扫描（scan32）每次耗时约 160 秒且会独占 req 循环，
+# 导致 rdm 全部超时。这里先停掉，需要描边时再手动 glowsys on。
+Send-Req "glowoff`r`n" | Out-Null
+Start-Sleep -Milliseconds 800
+
 function Say([string]$msg, [string]$color = 'Gray') {
     Write-Host $msg -ForegroundColor $color
     $ts = (Get-Date).ToString('HH:mm:ss.fff')
@@ -87,18 +92,22 @@ Say ("string obj = 0x{0:X}  valid={1}" -f $sobj, $valid) $(if ($valid) { 'Green'
 if (-not $valid) {
     Say "地址失效，自动执行 findstr 重新定位（约 110 秒）..." 'Yellow'
     Remove-Item 'C:\ProgramData\sc_findstr.txt' -Force -ErrorAction SilentlyContinue
+    $sendTime = Get-Date
     Send-Req "findstr reconScanRUIs`r`n" | Out-Null
 
     $found = $null
     for ($w = 0; $w -lt 260; $w++) {
         Start-Sleep -Seconds 1
         if (Test-Path 'C:\ProgramData\sc_findstr.txt') {
-            $t = Get-Content 'C:\ProgramData\sc_findstr.txt' -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
-            if ($t -match 'hits=') {
-                foreach ($l in (Get-Content 'C:\ProgramData\sc_findstr.txt' -Encoding UTF8 -ErrorAction SilentlyContinue)) {
-                    if ($l -match 'hit 0x([0-9A-F]+)') { $found = [Convert]::ToUInt64($Matches[1],16); break }
+            $fi = Get-Item 'C:\ProgramData\sc_findstr.txt'
+            if ($fi.LastWriteTime -ge $sendTime) {
+                $t = Get-Content $fi.FullName -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+                if ($t -match 'hits=') {
+                    foreach ($l in (Get-Content $fi.FullName -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+                        if ($l -match 'hit 0x([0-9A-F]+)') { $found = [Convert]::ToUInt64($Matches[1],16); break }
+                    }
+                    break
                 }
-                break
             }
         }
         if (($w % 30) -eq 0 -and $w -gt 0) { Say ("  findstr {0}s ..." -f $w) 'DarkGray' }
