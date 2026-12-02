@@ -13248,3 +13248,92 @@ rdm 往返:                                 约 40~60 ms
 | 弹道数学 | 用户态 | 已在 nade-assist.ps1 |
 | **视角高频采样** | 驱动推送 | 需 60Hz+，往返太慢 |
 | **内存读写本身** | 驱动 | EAC 限制 |
+
+---
+
+## 186. 手雷瞄准卡顿彻底解决（2026-12-02 21:30）
+
+### 186.1 最终架构
+
+```
+驱动（126 KB）
+  ang 推送线程        每 8ms 写 [nonce][pitch][yaw][camX][camY][camZ]
+                      实测 100Hz（ExSetTimerResolution 0.5ms 生效后）
+  rdm 批量读 / wrm 批量写
+
+用户态
+  nade-agent.ps1      40ms 循环：选目标、算仰角、写 sc_target.txt
+  naim.exe（C）       1ms 循环：读推送、算差值、注入鼠标、热键检测
+```
+
+### 186.2 卡顿的三层根因与依次解决
+
+| 阶段 | 现象 | 根因 | 解决 |
+|---|---|---|---|
+| ① | 每 0.3 秒跳一次 | `p` 命令 72ms 往返（2.4Hz） | 改 `ang` 命令（28Hz） |
+| ② | 跳动变细但仍顿挫 | 驱动 `SleepMs(8)` 实际睡 15.6ms（系统定时器粒度）→ 63Hz | 加 `ExSetTimerResolution(5000, TRUE)` → 100Hz |
+| ③ | 反而不稳、过冲 | C 循环 500Hz 但数据 63Hz，同一份旧数据被重复消费 16 次 | **按 nonce 门控**，只在数据更新时注入一次 |
+| ④ | 收敛慢 | 单步 6px 太小 | 单步 30px（63Hz 下 104°/秒） |
+
+### 186.3 关键代码
+
+**驱动侧定时器提升**
+```c
+{
+    typedef NTSTATUS (*PFN_EXSETTIMER)(ULONG, BOOLEAN);
+    UNICODE_STRING fn;
+    RtlInitUnicodeString(&fn, L"ExSetTimerResolution");
+    PFN_EXSETTIMER pfn = (PFN_EXSETTIMER)MmGetSystemRoutineAddress(&fn);
+    if (pfn) pfn(5000, TRUE);   /* 0.5ms 粒度 */
+}
+```
+
+**C 代理的 nonce 门控**（最关键的一处）
+```c
+if (a.nonce == lastNonce) { Sleep(0); continue; }
+lastNonce = a.nonce;
+/* 之后才计算差值并注入 */
+```
+
+不门控的话，500Hz 循环会在 16ms 内注入 16 次，全部基于同一份旧数据，
+实际注入量是应有值的 16 倍 → 严重过冲 → 来回震荡。
+
+### 186.4 性能对照
+
+```
+反馈频率   14Hz → 28Hz → 63Hz → 100Hz
+单步注入   80px(4.4°) → 30px(1.65°)
+注入频率   与实际数据同步（nonce 门控）
+抬 80°     4.0 秒 → 0.5 秒
+```
+
+### 186.5 文件分工
+
+```
+inject-kit\
+  nade-agent.cmd      推荐入口（C 代理版）
+  nade-agent.ps1      目标选择与仰角解算
+  test\naim.c         C 瞄准代理源码
+  bin\naim.exe        编译产物
+  build-naim.cmd      编译脚本
+  lib\drv.ps1         驱动原语层
+  lib\game.ps1        游戏逻辑层
+  nade-assist.cmd     旧 PowerShell 版（仅排查用）
+```
+
+### 186.6 sc_target.txt 格式
+
+```
+第1行  目标 pitch（浮点，必填）
+第2行  灵敏度 px/deg（可选，默认 18.2）
+第3行  单步上限 px（可选，默认 30）
+```
+
+### 186.7 调试开关
+
+```
+nade-assist.ps1 内的 $script:TraceOn = $true
+  → 开启轨迹记录（默认关闭）
+  → 每帧写 pitch / target / diff / px / ppd
+  → 环形缓冲 300 行，便于定位收敛问题
+```
