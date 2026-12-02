@@ -38,7 +38,7 @@ param(
     [double]$MaxStepPx = 30.0,
 
     [double]$MaxAimOffsetDeg = 35.0,
-    [int]$RefreshSec = 15,
+    [int]$RefreshSec = 8,
     [int]$DurationSec = 0
 )
 
@@ -53,6 +53,10 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 $TGT = 'C:\ProgramData\sc_target.txt'
 $EXE = Join-Path $here 'bin\naim.exe'
+
+# 驱动的自动扫描每次 160 秒独占请求循环，先停掉
+Send-Req "glowoff`r`n" | Out-Null
+Start-Sleep -Milliseconds 500
 
 if (-not ('AgentKey' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -147,6 +151,18 @@ $lockedName = ''
 $lastRefresh = Get-Date
 $startAt = Get-Date
 $rounds = 0
+$lastCamX = 0.0
+$lastCamY = 0.0
+$gameMissing = $false
+
+# 重新解析模块基址（游戏重启后模块基址会变）
+function Resolve-ModBase {
+    $m = Drv-ModuleBase
+    if ($m -ne 0) { return $m }
+    $l = Get-Content $script:DRV_LOG -EA SilentlyContinue | Where-Object { $_ -match 'module=0x([0-9A-F]+)' } | Select-Object -Last 1
+    if ($l -match 'module=0x([0-9A-F]+)') { return [Convert]::ToUInt64($Matches[1], 16) }
+    return [uint64]0
+}
 
 while ($true) {
     if ($DurationSec -gt 0 -and ((Get-Date) - $startAt).TotalSeconds -ge $DurationSec) {
@@ -156,6 +172,35 @@ while ($true) {
     $rounds++
 
     if (((Get-Date) - $lastRefresh).TotalSeconds -ge $RefreshSec) {
+        # 每轮重新解析模块基址（游戏重启后会变）
+        $mbNow = Resolve-ModBase
+        if ($mbNow -eq 0) {
+            if (-not $gameMissing) { Write-Host "  游戏未运行，等待..." -ForegroundColor DarkGray; $gameMissing = $true }
+            $dummies = @()
+            Start-Sleep -Seconds 1
+            continue
+        }
+        $mb = $mbNow
+        if ($gameMissing) { Write-Host "  游戏已就绪，重新扫描假人" -ForegroundColor Green; $gameMissing = $false }
+
+        # 摄像机大幅跳变（换图 / 新开一局）或列表为空 -> 重新扫假人
+        $jump = 9999.0
+        $ang0 = Drv-Angle
+        if ($ang0 -and $ang0.HasCam) {
+            $ddx = $ang0.CamX - $lastCamX
+            $ddy = $ang0.CamY - $lastCamY
+            $jump = [math]::Sqrt($ddx * $ddx + $ddy * $ddy)
+            $lastCamX = $ang0.CamX
+            $lastCamY = $ang0.CamY
+        }
+        if ($jump -gt 5000.0 -or $dummies.Count -eq 0) {
+            Write-Host ("  重新扫描假人（摄像机跳变 {0:F0}）..." -f $jump) -ForegroundColor Yellow
+            Remove-Item C:\ProgramData\sc_findteam.txt -Force -EA SilentlyContinue
+            Send-Req "glowoff`r`n" | Out-Null
+            Start-Sleep -Milliseconds 400
+            Send-Req "findteam 97`r`n" | Out-Null
+            Start-Sleep -Seconds 8
+        }
         $fresh = Get-Dummies
         if ($fresh.Count -gt 0) { $dummies = $fresh }
         $lastRefresh = Get-Date
