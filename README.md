@@ -19,8 +19,11 @@ Apex Legends（Steam / `r5apex_dx12.exe`，DX12）**外部内存研究工程**�
 | **走出范围自动还原** | ✅ | 敌人离开 300 米后恢复真实队伍号 |
 | **物资 / 武器分级描边** | ✅ | 9 种类型独立配色，双层轮廓（内层实色 + 外发光），**全部穿墙** |
 | **训练场可验证描边** | ✅ | 假人用 row 80，不用排队进对局 |
+| **手雷高抛自动瞄准** | ✅ | 100Hz 视角反馈 + C 代理闭环注入，按住 Shift+左键自动抬到解算仰角，多轮 100 伤害验证 |
+| **准星自动锁目标** | ✅ | 按当前 yaw 选方位角最近的实体，偏差 0~1° |
+| **不污染 UI 的队伍伪装** | ⏳ 待验证 | `glowspoof 2`：写 `m_highlightTeamIndex/TeamBits` 而非 `m_iTeamNum` |
 | 外部 overlay（旧方案） | 可用但已弃用 | 代码保留，默认不启动 |
-| 骨骼 / 血条 | ⏳ 待续 | 见"后续" |
+| 骨骼 / 头顶血条 | ⏳ 待续 | 血条已确认是 RUI 脚本实例，见主文档第 178/183/184 节 |
 
 ---
 
@@ -34,6 +37,13 @@ test-game/
 │   ├── test/mdump.c                   常驻内核驱动源码
 │   ├── bin/mdump.sys                  驱动编译产物
 │   ├── overlay/                       旧版 overlay（保留，默认不启动）
+│   ├── lib/drv.ps1                    驱动原语层（rdm / wrm / ang 推送）
+│   ├── lib/game.ps1                   游戏逻辑层（实体枚举 / 字段批量读 / vtable 过滤）
+│   ├── nade-agent.cmd / .ps1         手雷自动抬角（C 代理版，推荐）
+│   ├── nade-assist.cmd / .ps1        手雷自动抬角（旧 PowerShell 版，仅排查用）
+│   ├── test/naim.c                    C 瞄准代理源码
+│   ├── bin/naim.exe                   编译产物
+│   ├── build-naim.cmd                 naim.exe 构建
 │   ├── sc-send.ps1                    驱动命令发送
 │   ├── start-all.ps1 / 启动.cmd        一键启动
 │   ├── setup-match.ps1                开局准备
@@ -63,25 +73,46 @@ test-game/
 ## 架构
 
 ```
-┌──────────────┐   sc_req.txt（按需命令）        ┌─────────────────┐
-│  PowerShell  │ ─────────────────────────────► │  mdump.sys      │
-│  sc-send.ps1 │ ◄───────────────────────────── │  (kdmapper 映射)│
-└──────────────┘   kmaplog.txt / sc_*.txt       └────────┬────────┘
-                                                          │ MmCopyVirtualMemory
-                                                          ▼
-                                                 r5apex_dx12.exe
-                                                 引擎自己渲染描边
+┌─────────────────────────────────────────┐
+│ 用户态（所有游戏逻辑，改完重启脚本即生效）  │
+│   lib/drv.ps1   原语封装                  │
+│   lib/game.ps1  实体枚举 / 字段读取        │
+│   *.ps1         各功能脚本                │
+└──────────┬──────────────────┬────────────┘
+           │ rdm / wrm 命令    │ 读 sc_ang.bin（0.3ms）
+           ▼                  ▲ 每 8ms 推送一次
+┌─────────────────────────────────────────┐
+│ 驱动 mdump.sys（kdmapper 映射，126 KB）   │
+│   rdm  批量读（一次往返读多段）            │
+│   wrm  批量写（一次往返写多处）            │
+│   ang  推送 [nonce][pitch][yaw][camXYZ]  │
+└──────────┬──────────────────────────────┘
+           │ MmCopyVirtualMemory
+           ▼
+      r5apex_dx12.exe（引擎自己渲染描边）
+```
+
+**设计原则：驱动只做原语，逻辑全在用户态。**
+
+kdmapper 映射的无签名驱动无法卸载，任何驱动改动都要重启系统。
+把逻辑搬出来后，改功能只需重启 PowerShell 脚本。
+
+代价是每次 `rdm`/`wrm` 有 30~60ms 往返，所以两个原语都设计成**批量**：
+一次读完整个实体数组（2MB），一次写完所有高亮字段。
+
+**高频路径留在驱动**：`ang` 推送线程每 8ms 主动写视角+相机，
+用户态只读文件（0.3ms），实测 100Hz。这是唯一不需要往返的数据通道。
+
+驱动内部有四个线程：
+
+```
+Waiter         等游戏进程（超时 24 小时）→ 找到后进入常驻
+EspLoop        60fps：定位本地玩家 → 自动初始化 → 每 240ms 跑一轮高亮写入
+ReqLoop        轮询 sc_req.txt，执行 rdm / wrm / 调试命令
+AngPushThread  每 8ms 推送视角与相机到 sc_ang.bin
 ```
 
 驱动无设备对象、无 IOCTL，全部走文件 IPC（`C:\ProgramData\`），减少暴露面。
-
-驱动内部有三个线程：
-
-```
-Waiter     等游戏进程（超时 24 小时）→ 找到后进入常驻
-EspLoop    60fps：定位本地玩家 → 自动初始化 → 每 240ms 跑一轮高亮写入
-ReqLoop    轮询 sc_req.txt，执行调试命令
-```
 
 ---
 
@@ -192,11 +223,17 @@ probe 0x132769820     status=0x00000000   ← 正常
 ```cmd
 :: 驱动（需 VS2022 BuildTools + WDK 26100）
 build-sc.cmd mdump
+
+:: C 瞄准代理（需 VS2022 BuildTools）
+build-naim.cmd
 ```
 
 ```powershell
 # 一键启动（映射驱动，不启动 overlay）
 .\启动.cmd
+
+# 手雷自动抬角（推荐 C 代理版）
+.\nade-agent.cmd
 
 # 需要旧版 2D 方框时
 .\start-all.ps1 -WithOverlay
@@ -210,7 +247,16 @@ Send-Req "glowcolor 255 0 0`r`n" # row 50 改成纯红
 Send-Req "glowoff`r`n"           # 暂停自动初始化
 ```
 
+```powershell
+# 新原语（批量，避免往返开销）
+. .\lib\drv.ps1
+$r = Drv-ReadBatch @(@{Addr=0x...; Len=0x200000})   # 一次读 2MB
+Drv-WriteBatch @(@{Addr=0x...; Bytes=[byte[]](1,0,0,0)})
+$a = Drv-Angle                                      # 读推送的视角+相机
+```
+
 **注意**：`sc_req.txt` 快速连发会丢包，每条之间间隔 2~3 秒并检查日志确认。
+`rdm` / `wrm` 是快速路径（不等 ACK），需要自己轮询输出文件。
 
 ---
 
@@ -240,17 +286,22 @@ Send-Req "glowoff`r`n"           # 暂停自动初始化
 - **填充与穿墙互斥**：outside=0x68 可开启模型实体填充但会失去穿墙（void_vision_solid 需深度测试）；本项目选择穿墙，维持 outside=0x67
 - **小队面板与地图污染**：被伪装的敌人会出现在左侧队友栏和小地图上，且与真队友外观一致，无法区分。这是 `m_iTeamNum` 共用的必然副作用，详见 [`docs/uc-question-squad-ui.md`](docs/uc-question-squad-ui.md)
 - 大厅偶有卡顿（已用数据确认非驱动所致：非空指针仅 319 个）
+- **驱动无法热更新**：kdmapper 映射的驱动不能卸载，改驱动必须重启系统（这是架构改造把逻辑搬到用户态的原因）
+- **游戏进程退出后驱动会失去响应**：需重启系统才能恢复（待排查）
+- **rdm/wrm 往返 30~60ms**：全量实体扫描约 2.6 秒，靠缓存（30 秒重建一次）+ 快速刷新（50ms）规避
 
 ---
 
 ## 后续
 
-1. **RVA 优化**：反查全局指针 RVA，把 2 分钟扫描降到毫秒级
-   （已改进 `findptrs` 为只扫 PE 可写数据段，待验证）
-2. **小队面板剔除**：找 `SquadManager` 成员数组，移除伪装敌人条目
-3. **血条 / 护甲**：走 `reconScanRUIs` 侦察扫描字典
+1. **小队面板剔除**：找 `SquadManager` 成员数组，移除伪装敌人条目
+   或验证 `glowspoof 2`（写 `m_highlightTeamIndex/TeamBits` 而非 `m_iTeamNum`）
+2. **头顶血条**：已确认是 RUI 脚本实例，实体 netvar 无法创建
+   可行路线：逆向 Squirrel VM 找 `reconScanRUIs`，或调用 `ReconScan_ShowHudForTarget`
+   工具 `rui-find.ps1` 已就绪，但需要先修扫描速度（findptrs 损坏、全内存扫描 46~97 秒）
+3. **游戏退出后驱动失效**：已确认不是互斥锁死锁，需分线程心跳日志定位
 4. **模型隐藏 / 白板**：需要找 `m_fEffects`（`EF_NODRAW` = 0x20）
-5. **剩余行用途**：0~19、21~26 等区间尚未测试
+5. **RVA 优化**：反查全局指针 RVA，把 2 分钟扫描降到毫秒级
 6. **绘制样式 id 完整枚举**：已知 0x81 / 0x6E / 0x87 / 0x67 / 0x0F
 
 ---
@@ -269,6 +320,15 @@ Send-Req "glowoff`r`n"           # 暂停自动初始化
 |---|---|
 | `inject-kit\启动.cmd` | 一键启动（提权 → 映射驱动） |
 | `inject-kit\start-all.ps1` | 启动逻辑本体；`-WithOverlay` 可启用旧版 2D 方框 |
+| `inject-kit\nade-agent.cmd` | **手雷自动抬角（推荐）**：拉起 C 代理 + 选目标 + 算仰角 |
+| `inject-kit\nade-agent.ps1` | 上面的本体，算目标 pitch 写入 `sc_target.txt` |
+| `inject-kit\bin\naim.exe` | C 瞄准代理：100Hz 反馈闭环，nonce 门控防过冲 |
+| `inject-kit\lib\drv.ps1` | 驱动原语层：`Drv-ReadBatch` / `Drv-WriteBatch` / `Drv-Angle` |
+| `inject-kit\lib\game.ps1` | 游戏逻辑层：实体枚举 / 字段批量读 / vtable 过滤 / 缓存管理 |
+| `inject-kit\nade-assist.cmd` | 手雷旧 PowerShell 版（循环慢，仅排查用） |
+| `inject-kit\rui-find.ps1` | 血条 RUI 指针差分定位工具 |
+| `inject-kit\rui-diff.ps1` | 实体 dump / 两次 dump 差异对比 |
+| `inject-kit\test-usermode-rpm.ps1` | 用户态读取能力测试（已证伪） |
 | `inject-kit\sc-send.ps1` | 驱动命令发送（原子写入 + ACK 等待 + 重试） |
 | `inject-kit\build-sc.cmd` | 构建内核驱动（VS2022 BuildTools + WDK 26100） |
 | `inject-kit\setup-match.ps1` | 开局准备：智能挑选本地玩家候选 + 校验表基址 + 可选应用行 |
@@ -293,7 +353,7 @@ Send-Req "glowoff`r`n"           # 暂停自动初始化
 
 | 文件 | 内容 | 最后更新 |
 |---|---|---|
-| [`Javelin-B方向-资料与问题清单.md`](Javelin-B方向-资料与问题清单.md) | 主体文档，169 节，全部偏移与证伪记录 | 11-30 |
+| [`Javelin-B方向-资料与问题清单.md`](Javelin-B方向-资料与问题清单.md) | 主体文档，186 节，全部偏移与证伪记录（含手雷系统第 177/186 节、架构改造第 185 节、血条调研第 178/183/184 节） | 12-02 |
 | [`docs/GLOW-COMPLETE-GUIDE.md`](docs/GLOW-COMPLETE-GUIDE.md) | 高亮系统完整实现指南（含外观字段与行号映射） | 12-01 |
 | [`docs/ROW-MAP.md`](docs/ROW-MAP.md) | **全局高亮行号映射表**（9 种类型 + 外观字段 + 配色方案 + 穿墙条件） | 12-01 |
 | [`docs/uc-question-squad-ui.md`](docs/uc-question-squad-ui.md) | 小队面板/地图污染问题的英文问询稿 | 11-30 |
