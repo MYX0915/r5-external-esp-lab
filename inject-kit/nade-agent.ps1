@@ -35,7 +35,7 @@ param(
     [double]$LaunchOffset = 40.0,
 
     [double]$PxPerDeg = 18.2,
-    [double]$MaxStepPx = 6.0,
+    [double]$MaxStepPx = 30.0,
 
     [double]$MaxAimOffsetDeg = 35.0,
     [int]$RefreshSec = 15,

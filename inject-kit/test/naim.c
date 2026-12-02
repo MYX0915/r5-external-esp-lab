@@ -30,7 +30,7 @@
 
 /* 可调参数（可由 sc_target.txt 第二、三行覆盖） */
 static double g_pxPerDeg   = 18.2;   /* 每度对应像素 */
-static double g_maxStepPx  = 6.0;    /* 单次注入最大像素（越小越平滑） */
+static double g_maxStepPx  = 30.0;   /* 单次注入最大像素（受反馈频率限制） */
 static int    g_sleepUs    = 800;    /* 每次循环休眠微秒 */
 
 typedef struct {
@@ -113,6 +113,7 @@ int main(int argc, char** argv)
     int active = 0;
     int iter = 0;
     int showStat = 1;
+    unsigned int lastNonce = 0;
 
     if (argc > 1) g_pxPerDeg = atof(argv[1]);
     if (argc > 2) g_maxStepPx = atof(argv[2]);
@@ -141,6 +142,15 @@ int main(int argc, char** argv)
         }
 
         if (!ReadAng(&a)) { Sleep(2); continue; }
+
+        /* 关键：只在推送数据更新时才动作一次
+         * 驱动推送约 63Hz，而本循环跑 300~500Hz
+         * 不门控的话会用同一份旧数据重复注入，导致严重过冲 */
+        if (a.nonce == lastNonce) {
+            Sleep(0);
+            continue;
+        }
+        lastNonce = a.nonce;
 
         {
             double target = 0.0, ppdOpt = -1.0, stepOpt = -1.0;
@@ -204,8 +214,7 @@ int main(int argc, char** argv)
             }
         }
 
-        if (g_sleepUs > 0) Sleep(g_sleepUs / 1000 > 0 ? g_sleepUs / 1000 : 1);
-        else Sleep(0);
+        Sleep(0);   /* 让出 CPU，等待下一个 nonce */
     }
 
     timeEndPeriod(1);
