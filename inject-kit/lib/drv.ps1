@@ -86,7 +86,7 @@ function Drv-ReadBatch {
         [int]$TimeoutMs = 8000
     )
 
-    if ($Ops.Count -gt 64) { throw "一次最多 64 段" }
+    if ($Ops.Count -gt 128) { throw "一次最多 128 段" }
 
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.Append("rdm " + $Ops.Count)

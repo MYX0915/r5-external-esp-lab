@@ -212,7 +212,7 @@ function Game-ReadVtables {
 
     $i = 0
     while ($i -lt $Ents.Count) {
-        $end = [Math]::Min($i + 59, $Ents.Count - 1)
+        $end = [Math]::Min($i + 119, $Ents.Count - 1)
         $chunk = $Ents[$i..$end]
         $ops = @()
         foreach ($e in $chunk) { $ops += @{ Addr = $e.Inst; Len = 8 } }
@@ -221,7 +221,7 @@ function Game-ReadVtables {
             if ($null -eq $r[$k] -or $r[$k].Length -lt 8) { continue }
             $res[[uint64]$chunk[$k].Inst] = [BitConverter]::ToUInt64($r[$k], 0)
         }
-        $i += 60
+        $i += 120
     }
     return $res
 }

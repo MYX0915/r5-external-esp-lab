@@ -3595,7 +3595,7 @@ static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le)
     while (q < le && *q == ' ') q++;
     /* 解析 n */
     while (q < le && *q >= '0' && *q <= '9') { want = want * 10 + (*q - '0'); q++; }
-    if (!want || want > 64) { K("[rdm] bad count\n"); return; }
+    if (!want || want > 128) { K("[rdm] bad count\n"); return; }
 
     out = ExAllocatePool2(POOL_FLAG_NON_PAGED, cap, 'mrdO');
     if (!out) return;
@@ -5700,6 +5700,23 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
     UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(R);
     ExInitializeFastMutex(&g_ioMutex);
     K("\n[mdump] === entry ===\n");
+    /* 提高系统定时器分辨率到 0.5ms
+     * 默认粒度 15.6ms，会让 SleepMs(8) 实际睡 15.6ms
+     * 提高后推送频率可从 63Hz 提升到 120Hz+ */
+    {
+        typedef NTSTATUS (*PFN_EXSETTIMER)(ULONG, BOOLEAN);
+        UNICODE_STRING fn;
+        RtlInitUnicodeString(&fn, L"ExSetTimerResolution");
+        {
+            PFN_EXSETTIMER pfn = (PFN_EXSETTIMER)MmGetSystemRoutineAddress(&fn);
+            if (pfn) {
+                NTSTATUS ts = pfn(5000, TRUE);
+                KF("[mdump] ExSetTimerResolution(0.5ms) st=0x%X\n", ts);
+            } else {
+                K("[mdump] ExSetTimerResolution not found\n");
+            }
+        }
+    }
     st = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Waiter, NULL);
     if (NT_SUCCESS(st) && h) ZwClose(h);
     { LARGE_INTEGER d; d.QuadPart = -30000000LL; KeDelayExecutionThread(KernelMode, FALSE, &d); }
