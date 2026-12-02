@@ -14509,3 +14509,100 @@ for (;;) {
 | 进程接入 | 注入一次 | TryReattach | 全自动 |
 | 逻辑循环 | DLL 内线程 | menu.ps1 常驻 + Watch-Game | 全自动 |
 | 失效恢复 | 封禁后重注入 | 仅驱动换版本需重启 | 几乎不需要 |
+
+---
+
+## 201. 反汇编定位视角复制函数（2026-12-03 03:40）
+
+### 201.1 思路
+
+视角角度写在 `localPlayer + 0x1F84`（pitch）/ `+0x1F88`（yaw）/ `+0x1F8C`（roll），
+相机原点在 `+0x1F78`。外部写入会被引擎每帧覆盖，所以必须找到**权威来源**。
+
+从「谁在写 +0x1F84」入手：
+`mov [reg+0x1F84], eax` 的机器码含 disp32 = `84 1F 00 00`，可以 sigscan。
+
+### 201.2 扫描结果
+
+`84 1F 00 00` 命中 21 处，但绝大多数是 `0F 84 1F 00 00 00`（`jz +0x1F`），属于误报。
+
+用带通配符的完整指令重扫：
+
+```
+89 ?? 84 1F 00 00        mov [reg+0x1F84], eax    1 处
+F3 0F 11 ?? 84 1F 00 00  movss [reg+0x1F84], xmm  0 处
+F3 0F 10 ?? 84 1F 00 00  movss xmm, [reg+0x1F84]  0 处
+89 ?? 88 1F 00 00        mov [reg+0x1F88], eax    4 处
+F3 0F 10 ?? 88 1F 00 00  movss xmm, [reg+0x1F88]  2 处
+```
+
+### 201.3 找到完整的视角复制函数
+
+`0x7FF6328C6270`（模块基址 0x7FF630840000 时）：
+
+```
+movss [rdi+0x1F78], xmm1      ; camX
+mov   eax, [rcx]
+mov   [rdi+0x1F7C], eax       ; camY
+mov   eax, [r9]
+mov   [rdi+0x1F80], eax       ; camZ
+mov   eax, [r8]
+mov   [rdi+0x1F84], eax       ; pitch   ← 来源 [r8]
+mov   eax, [r8+4]
+mov   [rdi+0x1F88], eax       ; yaw     ← 来源 [r8+4]
+mov   eax, [r8+8]
+mov   [rdi+0x1F8C], eax       ; roll    ← 来源 [r8+8]
+```
+
+函数序言在 `0x7FF6328C61F8`，签名等价于：
+
+```c
+void SetViewState(entity* rcx, Vector3* rdx /*cam*/, float3* r8 /*angles*/, ...);
+```
+
+内部做「比较后复制」：先 `ucomiss` 比较传入值与实体当前值，不同才写入。
+
+**`r8` 就是权威角度向量的指针** —— 拿到它就能绕过引擎覆盖。
+
+### 201.4 实体视角状态布局（已确认）
+
+```
++0x1F78  camX
++0x1F7C  camY
++0x1F80  camZ
++0x1F84  pitch
++0x1F88  yaw
++0x1F8C  roll
+```
+
+这与 ang 推送读取的字段完全一致（推送读 0x1F78 十二字节 + 0x1F84/0x1F88）。
+
+### 201.5 卡在哪里
+
+```
+① 找调用者：需要在整个 .text（44.6MB）里搜 E8 rel32 → 该函数
+   用户态逐字节扫描太慢（PowerShell 遍历 4400 万次）
+   尝试转 Latin1 字符串用原生 IndexOf，仍然超时
+   → 必须在驱动里实现 callscan
+
+② 搜相机坐标找源结构：findstr 有 256 命中上限
+   低地址的实体数组先占满配额，扫不到高地址区域
+   → findstr 需要支持起始地址参数
+
+③ 搜角度 float：视角有 idle 漂移，110 秒扫描期间值就变了
+```
+
+### 201.6 下一步（需要驱动改动，一次重启）
+
+```
+callscan <target> <base> <size>
+  在指定区域搜 E8 rel32 指向 target 的调用点
+  内核里 44MB 扫描约 0.2 秒
+
+findstr 增加起始地址参数
+  findstr 0x<start> <pattern>
+  跳过低地址实体数组，直接扫堆区
+```
+
+拿到调用者后，反查 `r8` 的来源（很可能是 CInput 或 usercmd 的副本），
+即可实现真正的零延迟视角写入。
