@@ -179,19 +179,24 @@ function Game-FindLocal {
 function Game-ReadOrigin {
     param([Parameter(Mandatory = $true)][array]$Ents)
 
-    if ($Ents.Count -eq 0) { return @{} }
-    $ops = @()
-    foreach ($e in $Ents) { $ops += @{ Addr = ($e.Inst + $script:G_OFF.Origin); Len = 12 } }
-
-    $r = Drv-ReadBatch $ops
+    if (-not $Ents -or $Ents.Count -eq 0) { return @{} }
     $res = @{}
-    for ($i = 0; $i -lt $Ents.Count -and $i -lt $r.Count; $i++) {
-        if ($null -eq $r[$i]) { continue }
-        $res[[uint64]$Ents[$i].Inst] = [PSCustomObject]@{
-            X = [BitConverter]::ToSingle($r[$i], 0)
-            Y = [BitConverter]::ToSingle($r[$i], 4)
-            Z = [BitConverter]::ToSingle($r[$i], 8)
+    $i = 0
+    while ($i -lt $Ents.Count) {
+        $end = [Math]::Min($i + 119, $Ents.Count - 1)
+        $chunk = $Ents[$i..$end]
+        $ops = @()
+        foreach ($e in $chunk) { $ops += @{ Addr = ($e.Inst + $script:G_OFF.Origin); Len = 12 } }
+        $r = Drv-ReadBatch $ops
+        for ($k = 0; $k -lt $chunk.Count -and $k -lt $r.Count; $k++) {
+            if ($null -eq $r[$k]) { continue }
+            $res[[uint64]$chunk[$k].Inst] = [PSCustomObject]@{
+                X = [BitConverter]::ToSingle($r[$k], 0)
+                Y = [BitConverter]::ToSingle($r[$k], 4)
+                Z = [BitConverter]::ToSingle($r[$k], 8)
+            }
         }
+        $i += 120
     }
     return $res
 }
