@@ -36,6 +36,8 @@ $script:G_OFF = @{
     Camera      = 0x1F78  # 实体：camera_origin (3 float)
     Angles      = 0x1F84  # 实体：pitch / yaw (2 float)
     Origin      = 0x376C  # 实体：origin (3 float)
+    Origin2     = 0x978   # 实体：坐标候选 1
+    Origin3     = 0x7830  # 实体：坐标候选 2
     Pos         = 0x170   # 实体：m_vecAbsOrigin (3 float)
 
     # 高亮设置块 [DT_HighlightSettings]
@@ -180,23 +182,35 @@ function Game-ReadOrigin {
     param([Parameter(Mandatory = $true)][array]$Ents)
 
     if (-not $Ents -or $Ents.Count -eq 0) { return @{} }
+    # 三个候选偏移，与驱动的 ReadEntPos 保持一致
+    $candOff = @(0x978, 0x7830, 0x376C)
     $res = @{}
     $i = 0
     while ($i -lt $Ents.Count) {
-        $end = [Math]::Min($i + 119, $Ents.Count - 1)
+        $end = [Math]::Min($i + 39, $Ents.Count - 1)   # 40 个实体 × 3 段 = 120 段
         $chunk = $Ents[$i..$end]
         $ops = @()
-        foreach ($e in $chunk) { $ops += @{ Addr = ($e.Inst + $script:G_OFF.Origin); Len = 12 } }
-        $r = Drv-ReadBatch $ops
-        for ($k = 0; $k -lt $chunk.Count -and $k -lt $r.Count; $k++) {
-            if ($null -eq $r[$k]) { continue }
-            $res[[uint64]$chunk[$k].Inst] = [PSCustomObject]@{
-                X = [BitConverter]::ToSingle($r[$k], 0)
-                Y = [BitConverter]::ToSingle($r[$k], 4)
-                Z = [BitConverter]::ToSingle($r[$k], 8)
-            }
+        foreach ($e in $chunk) {
+            foreach ($off in $candOff) { $ops += @{ Addr = ($e.Inst + $off); Len = 12 } }
         }
-        $i += 120
+        $r = Drv-ReadBatch $ops
+        for ($k = 0; $k -lt $chunk.Count; $k++) {
+            $pick = $null
+            for ($c = 0; $c -lt 3; $c++) {
+                $idx = $k * 3 + $c
+                if ($idx -ge $r.Count -or $null -eq $r[$idx]) { continue }
+                $x = [BitConverter]::ToSingle($r[$idx], 0)
+                $y = [BitConverter]::ToSingle($r[$idx], 4)
+                $z = [BitConverter]::ToSingle($r[$idx], 8)
+                if ([double]::IsNaN($x) -or [double]::IsNaN($y)) { continue }
+                if ([Math]::Abs($x) -lt 100 -and [Math]::Abs($y) -lt 100) { continue }   # 原点/未生成
+                if ([Math]::Abs($x) -gt 100000 -or [Math]::Abs($y) -gt 100000) { continue }
+                $pick = [PSCustomObject]@{ X = $x; Y = $y; Z = $z }
+                break
+            }
+            if ($pick) { $res[[uint64]$chunk[$k].Inst] = $pick }
+        }
+        $i += 40
     }
     return $res
 }
