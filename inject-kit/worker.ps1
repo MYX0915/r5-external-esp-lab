@@ -22,7 +22,8 @@ param(
     [double]$Fov = 25.0,
     [double]$Height = 50.0,
     [double]$PxPerDeg = 18.2,
-    [double]$MaxStep = 40.0
+    [double]$MaxStep = 40.0,
+    [double]$Lead = 0.15      # 预测提前量（秒）：补偿推送延迟 + 平滑收敛时间
 )
 
 $OutputEncoding = [System.Text.Encoding]::UTF8
@@ -59,6 +60,8 @@ $script:DummyVt   = [uint64]0   # 缓存假人 vtable，避免每次都跑 findt
 $script:EnemyInsts = @()        # 全量扫描得到的实例列表（轻量刷新用）
 $script:LastFullScan = [datetime]::MinValue
 $script:LastPosUpdate = [datetime]::MinValue
+$script:EnemyVel = @{}          # inst -> @{VX;VY;VZ}   速度估计（EMA 平滑）
+$script:EnemyPrev = @{}         # inst -> @{X;Y;Z;T}   上一次采样
 $script:LastWatch   = [datetime]::MinValue
 $script:LastLootSeq = -1
 
@@ -247,6 +250,36 @@ function FullScan-Enemies {
     $script:Enemies = $list
     $script:EnemyInsts = @($list | ForEach-Object { $_.Inst })
     $script:LastFullScan = Get-Date
+    Update-Velocity $list
+}
+
+# 根据两次采样的位置差估算速度，用 EMA 平滑抑制噪声
+function Update-Velocity($list) {
+    $now = Get-Date
+    foreach ($e in $list) {
+        $prev = $script:EnemyPrev[$e.Inst]
+        if ($prev) {
+            $dt = ($now - $prev.T).TotalSeconds
+            if ($dt -gt 0.02 -and $dt -lt 1.0) {
+                $vx = ($e.X - $prev.X) / $dt
+                $vy = ($e.Y - $prev.Y) / $dt
+                $vz = ($e.Z - $prev.Z) / $dt
+                # 粒子不可能超过 1500 单位/秒（约 38 米/秒）
+                if ($vx -gt 1500 -or $vx -lt -1500) { $vx = 0 }
+                if ($vy -gt 1500 -or $vy -lt -1500) { $vy = 0 }
+                if ($vz -gt 1500 -or $vz -lt -1500) { $vz = 0 }
+                $old = $script:EnemyVel[$e.Inst]
+                if ($old) {
+                    # EMA: 新值占 35%，避免单次误差带偏
+                    $vx = $old.VX * 0.65 + $vx * 0.35
+                    $vy = $old.VY * 0.65 + $vy * 0.35
+                    $vz = $old.VZ * 0.65 + $vz * 0.35
+                }
+                $script:EnemyVel[$e.Inst] = [PSCustomObject]@{ VX=$vx; VY=$vy; VZ=$vz }
+            }
+        }
+        $script:EnemyPrev[$e.Inst] = [PSCustomObject]@{ X=$e.X; Y=$e.Y; Z=$e.Z; T=$now }
+    }
 }
 
 function FastUpdate-Enemies {
@@ -263,7 +296,10 @@ function FastUpdate-Enemies {
         if ($p.X -eq 0 -and $p.Y -eq 0) { continue }
         $list += [PSCustomObject]@{ Inst=$e.Inst; Hp=$e.Hp; X=$p.X; Y=$p.Y; Z=$p.Z }
     }
-    if ($list.Count -gt 0) { $script:Enemies = $list }
+    if ($list.Count -gt 0) {
+        $script:Enemies = $list
+        Update-Velocity $list
+    }
     $script:LastPosUpdate = Get-Date
 }
 
@@ -309,9 +345,17 @@ function Tick-Aim {
 
     $best = $null; $bestScore = 9999.0
     foreach ($e in $script:Enemies) {
-        $dx = $e.X - $ang.CamX
-        $dy = $e.Y - $ang.CamY
-        $dz = $e.Z + $Height - $ang.CamZ
+        # 预测位置：当前位置 + 速度 × 提前量
+        $px = $e.X; $py = $e.Y; $pz = $e.Z
+        $vel = $script:EnemyVel[$e.Inst]
+        if ($vel) {
+            $px += $vel.VX * $Lead
+            $py += $vel.VY * $Lead
+            $pz += $vel.VZ * $Lead
+        }
+        $dx = $px - $ang.CamX
+        $dy = $py - $ang.CamY
+        $dz = $pz + $Height - $ang.CamZ
         $horiz = [math]::Sqrt($dx*$dx + $dy*$dy)
         if ($horiz -lt 1.0) { continue }
         $tYaw   = [math]::Atan2($dy, $dx) * 180.0 / [math]::PI
