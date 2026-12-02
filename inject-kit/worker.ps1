@@ -200,7 +200,7 @@ function Start-Aim2 {
     Get-Process aim2 -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch { } }
     Start-Sleep -Milliseconds 200
     $script:Aim2Proc = Start-Process -FilePath $aim2Path -ArgumentList @(
-        $PxPerDeg.ToString(), $MaxStep.ToString(), '0x02', '1'
+        $PxPerDeg.ToString(), $MaxStep.ToString(), '0x02', '-1'
     ) -WindowStyle Minimized -PassThru
 }
 

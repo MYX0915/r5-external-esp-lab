@@ -32,6 +32,7 @@
 #define ANG_FILE    "C:\\ProgramData\\sc_ang.bin"
 #define AIM_FILE    "C:\\ProgramData\\sc_aim.txt"
 #define STATUS_FILE "C:\\ProgramData\\aim2_status.txt"
+#define COUNT_FILE  "C:\\ProgramData\\aim2_count.txt"
 
 typedef struct {
     unsigned int nonce;
@@ -45,7 +46,8 @@ typedef struct {
 
 static double g_pxPerDeg  = 18.2;   /* 每度对应像素，会自标定 */
 static double g_maxStepPx = 40.0;   /* 单次注入最大像素 */
-static int    g_yawSign   = 1;      /* yaw 注入方向，实测反向时设为 -1 */
+static int    g_yawSign   = 1;
+static unsigned long g_injectCount = 0;      /* yaw 注入方向，实测反向时设为 -1 */
 static int    g_holdVk    = 0x02;   /* 默认 VK_RBUTTON（鼠标右键，与开镜同一键） */
 
 static int ReadAng(ANG* a)
@@ -234,6 +236,15 @@ int main(int argc, char** argv)
             }
 
             MoveMouse(dx, dy);
+            g_injectCount++;
+            if ((g_injectCount % 20) == 0) {
+                FILE* cf = fopen(COUNT_FILE, "w");
+                if (cf) {
+                    fprintf(cf, "inject=%lu curPitch=%.2f curYaw=%.2f tPitch=%.2f tYaw=%.2f dPitch=%.2f dYaw=%.2f dx=%d dy=%d ppd=%.1f\n",
+                            g_injectCount, a.pitch, a.yaw, tPitch, tYaw, dPitch, dYaw, dx, dy, g_pxPerDeg);
+                    fclose(cf);
+                }
+            }
 
             lastPitch = a.pitch;
             haveLast = 1;
