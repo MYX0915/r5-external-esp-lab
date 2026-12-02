@@ -209,15 +209,19 @@ function Drv-Angle {
             } finally { $fs.Dispose() }
             if ($got -lt 12) { continue }
             $o = [PSCustomObject]@{
-                Nonce = [BitConverter]::ToUInt32($b, 0)
-                Pitch = [BitConverter]::ToSingle($b, 4)
-                Yaw   = [BitConverter]::ToSingle($b, 8)
-                CamX  = 0.0; CamY = 0.0; CamZ = 0.0
+                Nonce  = [BitConverter]::ToUInt32($b, 0)
+                Pitch  = [BitConverter]::ToSingle($b, 4)
+                Yaw    = [BitConverter]::ToSingle($b, 8)
+                CamX   = 0.0; CamY = 0.0; CamZ = 0.0
+                HasCam = $false
+                Valid  = $true
             }
             if ($got -ge 24) {
                 $o.CamX = [BitConverter]::ToSingle($b, 12)
                 $o.CamY = [BitConverter]::ToSingle($b, 16)
                 $o.CamZ = [BitConverter]::ToSingle($b, 20)
+                # 相机在原点说明推送线程还没拿到本地玩家实例
+                $o.HasCam = -not ($o.CamX -eq 0.0 -and $o.CamY -eq 0.0 -and $o.CamZ -eq 0.0)
             }
             return $o
         } catch {
