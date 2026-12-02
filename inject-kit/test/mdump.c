@@ -732,6 +732,7 @@ static VOID ByteBackupInfo(VOID);
 static VOID Scan32(PEPROCESS proc, ULONG value);
 static VOID FindVal(PEPROCESS proc, U64 value, int bits);
 static VOID FindStr(PEPROCESS proc, const UCHAR* pat, ULONG patLen);
+static VOID FindSig(PEPROCESS proc, U64 base, U64 size, const UCHAR* pat, const UCHAR* mask, ULONG patLen);
 static VOID AngFast(PEPROCESS proc, ULONG nonce, U64 inst);
 static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le);
 static VOID MultiWrite(PEPROCESS proc, UCHAR* p, UCHAR* le);
@@ -752,6 +753,7 @@ static VOID BoneDump(PEPROCESS proc, U64 base, ULONG stride, ULONG idx);
 static BOOLEAN BoneChainSig(PEPROCESS proc, U64 base, ULONG stride, float* headOut, float* originOut);
 static BOOLEAN ParseIOpt(const UCHAR** pp, const UCHAR* end, int* out);
 static BOOLEAN ParseUOpt(const UCHAR** pp, const UCHAR* end, ULONG* out);
+static U64 ParseHexU64(const UCHAR** pq, const UCHAR* end);
 static BOOLEAN GlowRowAddr(PEPROCESS proc, U64 globalVa, ULONG row, U64* entry);
 static VOID GlowSetupRow(PEPROCESS proc, U64 globalVa, ULONG row,
                          float r, float g, float b, ULONG flags, ULONG vis);
@@ -1660,6 +1662,48 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             }
                             if (pl >= 2) FindStr(proc, pat, pl);
                             else K("[mdump] findstr: usage findstr <ascii|0xhex>\n");
+                        }
+                        else if (PrefixIs(p, le, "sigscan")) {
+                            /* sigscan 0x<base> <size> <hex|??> ... */
+                            const UCHAR* qs = p + 7;
+                            U64 sbase = 0, ssize = 0;
+                            UCHAR spat[64], smask[64];
+                            ULONG spl = 0;
+
+                            while (qs < le && *qs == ' ') qs++;
+                            sbase = ParseHexU64(&qs, le);
+                            ParseUOpt(&qs, le, (ULONG*)&ssize);
+                            while (qs < le && *qs == ' ') qs++;
+
+                            while (qs < le && spl < 64) {
+                                UCHAR c1, c2;
+                                while (qs < le && (*qs == ' ' || *qs == '\t')) qs++;
+                                if (qs >= le || *qs == '\r' || *qs == '\n') break;
+                                c1 = *qs;
+                                if (c1 == '?' ) {
+                                    spat[spl] = 0; smask[spl] = 0; spl++;
+                                    while (qs < le && *qs != ' ') qs++;
+                                    continue;
+                                }
+                                if (qs + 1 >= le) break;
+                                c2 = *(qs + 1);
+                                {
+                                    UCHAR n1, n2;
+                                    if (c1 >= '0' && c1 <= '9') n1 = (UCHAR)(c1 - '0');
+                                    else if ((c1|0x20) >= 'a' && (c1|0x20) <= 'f') n1 = (UCHAR)((c1|0x20) - 'a' + 10);
+                                    else break;
+                                    if (c2 >= '0' && c2 <= '9') n2 = (UCHAR)(c2 - '0');
+                                    else if ((c2|0x20) >= 'a' && (c2|0x20) <= 'f') n2 = (UCHAR)((c2|0x20) - 'a' + 10);
+                                    else break;
+                                    spat[spl] = (UCHAR)((n1 << 4) | n2);
+                                    smask[spl] = 1;
+                                    spl++;
+                                    qs += 2;
+                                }
+                            }
+
+                            if (sbase && ssize && spl >= 4) FindSig(proc, sbase, ssize, spat, smask, spl);
+                            else K("[mdump] sigscan: usage sigscan 0x<base> <size> <hex|??> ...\n");
                         }
                         else if (PrefixIs(p, le, "ang ")) {
                             const UCHAR* qa = p + 4;
@@ -2616,6 +2660,23 @@ static BOOLEAN PrefixIs(const UCHAR* p, const UCHAR* end, const char* tag)
         p++; tag++;
     }
     return TRUE;
+}
+
+static U64 ParseHexU64(const UCHAR** pq, const UCHAR* end)
+{
+    const UCHAR* q = *pq;
+    U64 v = 0;
+    while (q < end && (*q == ' ' || *q == '\t')) q++;
+    if (q + 1 < end && q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) q += 2;
+    while (q < end) {
+        UCHAR c = *q; U64 d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+        else break;
+        v = v * 16 + d; q++;
+    }
+    *pq = q;
+    return v;
 }
 
 static BOOLEAN ParseUOpt(const UCHAR** pp, const UCHAR* end, ULONG* out)
@@ -3886,6 +3947,61 @@ static VOID FindStr(PEPROCESS proc, const UCHAR* pat, ULONG patLen)
     KF("[mdump] findstr done len=%lu hits=%lu\n", patLen, hits);
     ExFreePoolWithTag(buf, 'fsBF');
     ExFreePoolWithTag(out, 'fsOU');
+}
+
+/* ================= sigscan：带通配符的字节模式扫描 =================
+ * 用途：在模块代码里定位函数/全局变量引用
+ *   例：sigscan 0x<base> <size> 48 83 EC 28 48 8B 05 ?? ?? ?? ??
+ * mask[i] = 1 表示该字节要比较，0 表示通配符
+ */
+static VOID FindSig(PEPROCESS proc, U64 base, U64 size, const UCHAR* pat, const UCHAR* mask, ULONG patLen)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    ULONG  hits = 0;
+    U64    off = 0;
+    ULONG  i;
+
+    if (!patLen || patLen > 64 || !size) { K("[sigscan] bad args\n"); return; }
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x400000, 'sgBF');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x4000, 'sgOU');
+    if (!buf || !out) { if (buf) ExFreePoolWithTag(buf,'sgBF'); if (out) ExFreePoolWithTag(out,'sgOU'); return; }
+    RtlZeroMemory(out, 0x4000); w = out;
+    w = AppendFmt(w, out + 0x3000, "sigscan base=0x%llX size=0x%llX len=%lu\n", base, size, patLen);
+
+    while (off < size && hits < 64) {
+        SIZE_T got = 0;
+        ULONG chunk = 0x400000;
+        if (off + chunk > size) chunk = (ULONG)(size - off);
+        if (chunk < patLen) break;
+
+        if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                           buf, chunk, KernelMode, &got)) && got == chunk) {
+            for (i = 0; i + patLen <= chunk; i++) {
+                ULONG k;
+                BOOLEAN ok = TRUE;
+                if (buf[i] != pat[0]) continue;
+                for (k = 0; k < patLen; k++) {
+                    if (mask[k] && buf[i + k] != pat[k]) { ok = FALSE; break; }
+                }
+                if (ok) {
+                    w = AppendFmt(w, out + 0x3000, "hit 0x%llX\n", base + off + i);
+                    hits++;
+                    if (hits >= 64) break;
+                }
+            }
+        }
+        /* 重叠 patLen-1 字节，避免跨块漏报 */
+        off += chunk - (patLen > 1 ? patLen - 1 : 0);
+    }
+
+    w = AppendFmt(w, out + 0x3000, "hits=%lu\n", hits);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_sig.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] sigscan done len=%lu hits=%lu\n", patLen, hits);
+    ExFreePoolWithTag(buf, 'sgBF');
+    ExFreePoolWithTag(out, 'sgOU');
 }
 
 

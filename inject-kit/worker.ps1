@@ -19,7 +19,7 @@
       · nade=1：拉起 nade-agent.ps1
 #>
 param(
-    [double]$Fov = 12.0,
+    [double]$Fov = 25.0,
     [double]$Height = 50.0,
     [double]$PxPerDeg = 18.2,
     [double]$MaxStep = 40.0
@@ -291,9 +291,9 @@ function Tick-Aim {
 
     # 分层刷新：全量 5 秒一次（~940ms），轻量 0.3 秒一次（~50ms）
     $nowA = Get-Date
-    if (($nowA - $script:LastFullScan).TotalSeconds -gt 5) {
+    if (($nowA - $script:LastFullScan).TotalSeconds -gt 2) {
         FullScan-Enemies
-    } elseif (($nowA - $script:LastPosUpdate).TotalSeconds -gt 0.3) {
+    } elseif (($nowA - $script:LastPosUpdate).TotalSeconds -gt 0.15) {
         FastUpdate-Enemies
     }
     if ($script:Enemies.Count -eq 0) { Write-Status '自瞄: 扫描中（暂无目标）' }
