@@ -1,4 +1,4 @@
-/*
+﻿/*
  * aim2.c -- 双轴自瞄代理（C 版，高频平滑）
  *
  * 与 PowerShell 侧的分工：
@@ -16,7 +16,7 @@
  *   第4行  单步上限 px（可选，同上）
  *
  * 热键：按住 trigger 键时工作，松开停止。
- *   默认 VK_XBUTTON2（鼠标侧键 2，即前进键）
+ *   默认 VK_RBUTTON（鼠标右键，与游戏内开镜同一键）
  *   可用命令行第 3 个参数指定 VK 码（十进制），例如 0x05 表示鼠标侧键 1
  *
  * 编译：
@@ -46,7 +46,7 @@ typedef struct {
 static double g_pxPerDeg  = 18.2;   /* 每度对应像素，会自标定 */
 static double g_maxStepPx = 40.0;   /* 单次注入最大像素 */
 static int    g_yawSign   = 1;      /* yaw 注入方向，实测反向时设为 -1 */
-static int    g_holdVk    = 0x06;   /* 默认 VK_XBUTTON2 */
+static int    g_holdVk    = 0x02;   /* 默认 VK_RBUTTON（鼠标右键，与开镜同一键） */
 
 static int ReadAng(ANG* a)
 {
