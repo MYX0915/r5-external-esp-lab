@@ -1,4 +1,4 @@
-// mdump.sys -- two-pass memory dumper for offline analysis
+﻿// mdump.sys -- two-pass memory dumper for offline analysis
 //   pass 1: module .data/.rdata + RW private heap regions -> C:\ProgramData\scdump\p1_*.bin
 //   (user rotates/moves for 8s)
 //   pass 2: same regions -> p2_*.bin
@@ -731,6 +731,7 @@ static VOID ByteRestore(PEPROCESS proc);
 static VOID ByteBackupInfo(VOID);
 static VOID Scan32(PEPROCESS proc, ULONG value);
 static VOID FindVal(PEPROCESS proc, U64 value, int bits);
+static VOID FindStr(PEPROCESS proc, const UCHAR* pat, ULONG patLen);
 static VOID AngFast(PEPROCESS proc, ULONG nonce, U64 inst);
 static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le);
 static VOID MultiWrite(PEPROCESS proc, UCHAR* p, UCHAR* le);
@@ -1632,6 +1633,17 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 else break; v = v * 16 + d; qv++; got = TRUE; }
                             if (got) FindVal(proc, v, is64 ? 64 : 32);
                             else K("[mdump] find32/find64: usage find32 0x<value>\n");
+                        }
+                        else if (PrefixIs(p, le, "findstr")) {
+                            /* findstr <ascii text>  例如: findstr reconScanRUIs */
+                            const UCHAR* qs = p + 7;
+                            UCHAR pat[65]; ULONG pl = 0;
+                            while (qs < le && *qs == ' ') qs++;
+                            while (qs < le && *qs != ' ' && *qs != '\r' && *qs != '\n' && pl < 64) {
+                                pat[pl++] = *qs++;
+                            }
+                            if (pl >= 2) FindStr(proc, pat, pl);
+                            else K("[mdump] findstr: usage findstr <ascii text>\n");
                         }
                         else if (PrefixIs(p, le, "ang ")) {
                             const UCHAR* qa = p + 4;
@@ -3792,6 +3804,76 @@ static VOID FindVal(PEPROCESS proc, U64 value, int bits)
     ExFreePoolWithTag(buf, 'fvBF');
     ExFreePoolWithTag(out, 'fvOU');
 }
+
+/* ================= findstr：字符串（字节模式）扫描 =================
+ * 用途：在目标进程可读内存里搜 ASCII 字节串，例如 reconScanRUIs
+ * 与 find32/find64 的区别：按字节模式匹配，不受对齐限制
+ * 保护属性放宽到只读 / 写拷贝等（字符串常量通常在 .rdata）
+ */
+static VOID FindStr(PEPROCESS proc, const UCHAR* pat, ULONG patLen)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    U64 addr = 0x10000;
+    ULONG hits = 0;
+    KAPC_STATE apc;
+    ULONG i;
+
+    if (!patLen || patLen > 64) { K("[findstr] pattern 1..64 bytes\n"); return; }
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x400000, 'fsBF');   /* 4 MB */
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x8000, 'fsOU');
+    if (!buf || !out) { if (buf) ExFreePoolWithTag(buf,'fsBF'); if (out) ExFreePoolWithTag(out,'fsOU'); return; }
+    RtlZeroMemory(out, 0x8000); w = out;
+    w = AppendFmt(w, out + 0x7000, "findstr len=%lu\n", patLen);
+
+    while (addr < 0x1000000000ULL && hits < 256) {
+        MBINF m; SIZE_T rr = 0;
+        U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc);
+            addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = m.Size;
+        KeUnstackDetachProcess(&apc);
+
+        /* 只扫已提交、且可读的区域（含只读 / 可执行） */
+        if (m.State == 0x1000 && (m.Protect & 0x100) == 0 &&
+            ((m.Protect & 0xFF) == 0x02 || (m.Protect & 0xFF) == 0x04 ||
+             (m.Protect & 0xFF) == 0x08 || (m.Protect & 0xFF) == 0x20 ||
+             (m.Protect & 0xFF) == 0x40 || (m.Protect & 0xFF) == 0x80)) {
+            off = 0;
+            while (off < sz && hits < 256) {
+                SIZE_T got = 0;
+                ULONG chunk = 0x400000;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < patLen + 1) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    for (i = 0; i + patLen <= chunk; i++) {
+                        if (buf[i] != pat[0]) continue;
+                        if (RtlCompareMemory(buf + i, pat, patLen) == patLen) {
+                            w = AppendFmt(w, out + 0x7000, "hit 0x%llX\n", base + off + i);
+                            hits++;
+                            if (hits >= 256) break;
+                        }
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+    }
+    w = AppendFmt(w, out + 0x7000, "hits=%lu\n", hits);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findstr.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] findstr done len=%lu hits=%lu\n", patLen, hits);
+    ExFreePoolWithTag(buf, 'fsBF');
+    ExFreePoolWithTag(out, 'fsOU');
+}
+
 
 /* 字节级备份/回滚：写全局表前先备份，出问题立刻还原 */
 #define BAK_MAX 0x200
