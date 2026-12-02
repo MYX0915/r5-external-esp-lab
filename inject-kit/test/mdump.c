@@ -1639,11 +1639,27 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             const UCHAR* qs = p + 7;
                             UCHAR pat[65]; ULONG pl = 0;
                             while (qs < le && *qs == ' ') qs++;
-                            while (qs < le && *qs != ' ' && *qs != '\r' && *qs != '\n' && pl < 64) {
-                                pat[pl++] = *qs++;
+                            if (qs + 1 < le && qs[0] == '0' && (qs[1] == 'x' || qs[1] == 'X')) {
+                                /* 十六进制模式：0x<hex pairs>  例 findstr 0x602C5931 */
+                                qs += 2;
+                                while (qs + 1 < le && pl < 64) {
+                                    UCHAR c1 = *qs, c2 = *(qs + 1), n1, n2;
+                                    if (c1 >= '0' && c1 <= '9') n1 = c1 - '0';
+                                    else if ((c1|0x20) >= 'a' && (c1|0x20) <= 'f') n1 = (c1|0x20) - 'a' + 10;
+                                    else break;
+                                    if (c2 >= '0' && c2 <= '9') n2 = c2 - '0';
+                                    else if ((c2|0x20) >= 'a' && (c2|0x20) <= 'f') n2 = (c2|0x20) - 'a' + 10;
+                                    else break;
+                                    pat[pl++] = (UCHAR)((n1 << 4) | n2);
+                                    qs += 2;
+                                }
+                            } else {
+                                while (qs < le && *qs != ' ' && *qs != '\r' && *qs != '\n' && pl < 64) {
+                                    pat[pl++] = *qs++;
+                                }
                             }
                             if (pl >= 2) FindStr(proc, pat, pl);
-                            else K("[mdump] findstr: usage findstr <ascii text>\n");
+                            else K("[mdump] findstr: usage findstr <ascii|0xhex>\n");
                         }
                         else if (PrefixIs(p, le, "ang ")) {
                             const UCHAR* qa = p + 4;
@@ -3783,12 +3799,10 @@ static VOID FindVal(PEPROCESS proc, U64 value, int bits)
                         for (i = 0; i + 8 <= chunk; i += 4) {
                             U64 v;
                             RtlCopyMemory(&v, buf + i, 8);
-                            if (v > 0x00007FF000000000ULL && v < 0x0000800000000000ULL) {
-                                if (v == value) {
-                                    w = AppendFmt(w, out + 0x7000, "hit64 0x%llX\n", base + off + i);
-                                    hits++;
-                                    if (hits >= 256) break;
-                                }
+                            if (v == value) {
+                                w = AppendFmt(w, out + 0x7000, "hit64 0x%llX\n", base + off + i);
+                                hits++;
+                                if (hits >= 256) break;
                             }
                         }
                     }
