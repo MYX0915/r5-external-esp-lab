@@ -133,7 +133,7 @@ if ($Vis) {
     if (-not [uint32]::TryParse($vs, [System.Globalization.NumberStyles]::HexNumber, $null, [ref]$visNew)) {
         Write-Host "  -Vis 参数无法解析，已跳过 vis 写入" -ForegroundColor Red
     } else {
-        $bk = 'C:\ProgramDatais_backup.txt'
+        $bk = 'C:\ProgramData\vis_backup.txt'
         ("row={0} addr={1:X} orig=0x{2:X8}" -f $Row, $ea, $visOrig) |
             Set-Content -Path $bk -Encoding UTF8
         Write-Host ("  vis 原值 0x{0:X8} 已备份到 {1}" -f $visOrig, $bk) -ForegroundColor DarkGray
