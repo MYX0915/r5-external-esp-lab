@@ -59,21 +59,32 @@ function Game-AllEntities {
 
     if ($ArrSize -le 0) { $ArrSize = $script:G_ARR_SIZE }
     $arrVa = $ModBase + $script:G_RVA_ENTITY_ARRAY
+    $stride = $script:G_ENT_STRIDE
 
-    $r = Drv-ReadBatch @(@{ Addr = $arrVa; Len = $ArrSize })
-    if ($r.Count -eq 0 -or $null -eq $r[0]) { return @() }
-    $buf = $r[0]
-
+    # 分块读取：单次大块读只要有一页不可用就整体失败，
+    # 改为 64KB 分块，单块失败跳过，其余照常
     $list = New-Object System.Collections.ArrayList
-    $slots = [int]($buf.Length / $script:G_ENT_STRIDE)
-    for ($i = 0; $i -lt $slots; $i++) {
-        $off = $i * $script:G_ENT_STRIDE
-        if ($off + $script:G_ENT_STRIDE -gt $buf.Length) { break }
-        $inst = [BitConverter]::ToUInt64($buf, $off)
-        if ($inst -eq 0) { continue }
-        if ($inst -lt 0x10000 -or ($inst -shr 47) -ne 0) { continue }
-        $ser = [BitConverter]::ToUInt32($buf, $off + 8)
-        [void]$list.Add([PSCustomObject]@{ Idx = $i; Inst = $inst; Serial = $ser })
+    $chunk = 0x10000
+    $badChunks = 0
+    for ($off = 0; $off -lt $ArrSize; $off += $chunk) {
+        $len = [Math]::Min($chunk, $ArrSize - $off)
+        if ($len -lt $stride) { break }
+        $r = Drv-ReadBatch @(@{ Addr = $arrVa + $off; Len = $len },
+                             @{ Addr = $arrVa + $off; Len = 4 })
+        $buf = $null
+        if ($r -is [byte[]]) { $buf = $r }
+        elseif ($r -and $r.Count -gt 0) { $buf = $r[0] }
+        if ($null -eq $buf -or $buf.Length -lt $stride) { $badChunks++; continue }
+
+        $slots = [int]($buf.Length / $stride)
+        for ($j = 0; $j -lt $slots; $j++) {
+            $o = $j * $stride
+            $inst = [BitConverter]::ToUInt64($buf, $o)
+            if ($inst -eq 0) { continue }
+            if ($inst -lt 0x10000 -or ($inst -shr 47) -ne 0) { continue }
+            $ser = [BitConverter]::ToUInt32($buf, $o + 8)
+            [void]$list.Add([PSCustomObject]@{ Idx = [int](($off + $o) / $stride); Inst = $inst; Serial = $ser })
+        }
     }
     return ,$list.ToArray()
 }
