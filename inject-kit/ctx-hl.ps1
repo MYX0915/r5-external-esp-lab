@@ -57,8 +57,9 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 # row 69 目标 functionBits = 0xC040A90C（shouldDraw + postProcess）
 # 注意：PowerShell 会把 0xC040A90C 解析成负 int32，不能直接 [uint32] 转换，
 # 所以直接写小端字节。
-$script:RowBitsBytes = [byte[]](0x0C, 0xA9, 0x40, 0xC0)
+$script:RowBitsBytes = [byte[]](0x0F, 0x67, 0x40, 0xC0)
 $OFF_CTX = 0x2A0
+$CTX_U32 = [uint32]([uint32]$Context -bor ([uint32]$Context -shl 8) -bor ([uint32]$Context -shl 16) -bor ([uint32]$Context -shl 24))
 $NULL_CTX = [byte[]](0xFF, 0xFF, 0xFF, 0xFF)
 $CTX_BYTES = [byte[]](
     [byte]$Context, [byte]$Context, [byte]$Context, [byte]$Context
@@ -168,6 +169,13 @@ try {
                     # 只在真正读到字段时才替换列表，
                     # 否则读取失败会把敌人列表清空
                     if ($f.Count -gt 0) {
+                        if ($local.Inst -and $f.ContainsKey($local.Inst)) {
+                            $lt = $f[$local.Inst].Team
+                            if ($lt -ge 1 -and $lt -le 60 -and $lt -ne $localTeam) {
+                                $localTeam = $lt
+                                Write-Host ("  ! 我方队伍号更新为 {0}" -f $lt) -ForegroundColor DarkYellow
+                            }
+                        }
                         $enemies = $tmp
                         $script:enumFail = 0
                     } else {
@@ -195,20 +203,30 @@ try {
 
         # 写 context（同时校验 vtable）
         if ($enemies.Count -gt 0) {
+            # 每个实体读 3 段：vtable、队伍号、当前 context
             $opsR = @()
             foreach ($e in $enemies) {
-                $opsR += @{ Addr = $e.Inst; Len = 8 }
-                $opsR += @{ Addr = $e.Inst + $OFF_CTX; Len = 4 }
+                $opsR += @{ Addr = $e.Inst;             Len = 8 }
+                $opsR += @{ Addr = $e.Inst + 0x340;     Len = 4 }
+                $opsR += @{ Addr = $e.Inst + $OFF_CTX;  Len = 4 }
             }
             $r = Drv-ReadBatch $opsR
             $valid = @()
             if ($r -and -not ($r -is [byte[]])) {
                 for ($k = 0; $k -lt $enemies.Count; $k++) {
-                    $iV = $k * 2; $iC = $k * 2 + 1
-                    if ($r.Count -le $iC -or $null -eq $r[$iV] -or $null -eq $r[$iC]) { continue }
+                    $iV = $k * 3; $iT = $k * 3 + 1; $iC = $k * 3 + 2
+                    if ($r.Count -le $iC) { continue }
+                    if ($null -eq $r[$iV] -or $r[$iV].Length -lt 8) { continue }
+                    if ($null -eq $r[$iT] -or $r[$iT].Length -lt 4) { continue }
+                    if ($null -eq $r[$iC] -or $r[$iC].Length -lt 4) { continue }
+                    # vtable 校验：实体被回收就跳过
                     if ([BitConverter]::ToUInt64($r[$iV], 0) -ne $vt) { continue }
+                    # 队伍校验：临写前再确认一次，避免队友被误标
+                    $tm = [BitConverter]::ToInt32($r[$iT], 0)
+                    if ($tm -eq $localTeam) { continue }
+                    if ($tm -lt 1 -or $tm -gt 60) { continue }
                     $cur = [BitConverter]::ToUInt32($r[$iC], 0)
-                    if ($cur -ne 0x45454545) {
+                    if ($cur -ne $CTX_U32) {
                         $valid += @{ Addr = $enemies[$k].Inst + $OFF_CTX; Bytes = $CTX_BYTES }
                     }
                 }
