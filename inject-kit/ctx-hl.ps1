@@ -57,7 +57,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 # row 69 目标 functionBits = 0xC040A90C（shouldDraw + postProcess）
 # 注意：PowerShell 会把 0xC040A90C 解析成负 int32，不能直接 [uint32] 转换，
 # 所以直接写小端字节。
-$script:RowBitsBytes = [byte[]](0x0F, 0x67, 0x40, 0xC0)
+$script:RowBitsBytes = [byte[]](0x0C, 0xA9, 0x40, 0xC0)
 $OFF_CTX = 0x2A0
 $CTX_U32 = [uint32]([uint32]$Context -bor ([uint32]$Context -shl 8) -bor ([uint32]$Context -shl 16) -bor ([uint32]$Context -shl 24))
 $NULL_CTX = [byte[]](0xFF, 0xFF, 0xFF, 0xFF)
