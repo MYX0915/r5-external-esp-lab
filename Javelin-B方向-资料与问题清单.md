@@ -14835,3 +14835,105 @@ Animating_GetBoneOrigin(entity, &out, index);
   m_bZooming 单次强制     → 引擎立刻重置为 0
   reconScanRUIs xref      → 表创建窗口太短，且字符串表频繁重建
 ```
+
+---
+
+## 205. 状态效果区差分实验与结论（2026-12-04 22:20）
+
+### 205.1 实验设计
+
+利用训练场特性构造干净环境：
+
+```
+① 清掉假人的 m_highlightGenericContexts → 隔墙看不见假人
+② 按猎犬 Q → 出现橙色轮廓（含菱形标记），确认是 RUI 而非训练场自带
+③ 对假人实体做全量差分（0x0 ~ 0x8000，20 帧）
+```
+
+### 205.2 差分结果：35 个 dword 变化
+
+最有价值的是 `0x0B88 ~ 0x0BA0` 连续区块，变化次数仅 2~3 次（二进制翻转，不是噪声）：
+
+```
++0x0B88   0 -> 1                激活标志
++0x0B8C   0 -> 0.449 ~ 0.91     严重度
++0x0B90   0 -> 0x99 / 0x9B      效果 ID（两个值交替，可能是两种声呐效果）
++0x0B98   0 -> 1.0
++0x0B9C   0 -> 递增的时间戳     扫描时持续增长，过期后归零
++0x0BA0   0 -> 0.3
++0x0CC0   0 -> 1                另一个标志
++0x0E04   0 -> 1
+```
+
+**确认这是 sonar_detected 的客户端记录**：扫描时置位，过期后全部归零。
+
+### 205.3 覆盖速度实测
+
+```
+写入后  0ms  读回 1  ✓
+        5ms  读回 1  ✓
+       20ms  读回 1  ✓
+       50ms  读回 0  ✗ 被引擎覆盖
+```
+
+引擎覆盖周期约 30~50ms。
+
+### 205.4 高频写入尝试（三轮）
+
+```
+第一轮  30 Hz  完整快照          → 无渲染
+第二轮 410 Hz  裸发 Drv-Send     → 无渲染（此前的"闪一下"是新生机器人自带红光，误判）
+第三轮  26 Hz  读当前时间戳再回写 → 无渲染
+```
+
+第三轮的关键修正是发现 `0x0B9C` 是递增的时间戳，抄来的旧值会被判定过期。
+
+### 205.5 结论
+
+**写客户端状态效果记录（即使是完整的、带正确时间戳的、以 410Hz 维持的）不会触发渲染。**
+
+对照脚本源码：
+
+```c
+if ( StatusEffect_HasSeverity( ent, eStatusEffect.sonar_detected )
+     && ( viewPlayerEmoting
+          || ent.IsHighlightEnabledForTeam( GetHighlightId(HIGHLIGHT_BLOODHOUND_SONAR),
+                                            viewTarget.GetTeam() ) ) )
+{
+    result.contextId = GetHighlightId( HIGHLIGHT_BLOODHOUND_SONAR );
+}
+```
+
+我们满足了第一个条件，但**第二个条件 `IsHighlightEnabledForTeam` 未满足**。
+而且扫描期间 `m_highlightTeamIndex(0x1D4)` / `m_highlightTeamBits(0x1E4)` 并未变化
+（全量差分里没有出现），说明这道门不是由这两个字段控制的。
+
+### 205.6 下一步候选
+
+```
+A. 找到 IsHighlightEnabledForTeam 的判定依据
+   可能是一张按 team 索引的全局高亮启用表，需要从脚本/引擎侧继续挖
+
+B. 转向那一下真正生效的路径：RUI（reconScanRUIs）
+   V 表在 player.p 脚本作用域，需要找到 Squirrel VM 根表
+   已知函数名与表名，可从脚本源码里继续定位
+
+C. 回到已验证可行的方案：队伍伪装 + 开镜绑定
+   有 UI 污染，但效果确定
+```
+
+### 205.7 本轮的附带资产
+
+```
+docs/apex-script-dump.txt        58KB 客户端脚本源码（40 个函数名）
+status-diff.ps1                  状态效果区差分工具（已修变量名冲突）
+ads-flag.ps1                     开镜翻转标志位搜索（同样修了冲突）
+状态效果区 = 0x0B88 ~ 0x0BA0     已确认是 sonar_detected 的客户端记录
+引擎覆盖周期 = 30~50ms           已实测
+```
+
+### 205.8 踩坑记录
+
+PowerShell 大小写不敏感：参数 `$Frames` 与局部变量 `$frames` 是同一个变量，
+把 ArrayList 赋给 Int32 参数会抛 `Cannot convert ArrayList to Int32`。
+`status-diff.ps1` 与 `ads-flag.ps1` 都踩过，已统一改名为 `$cap`。

@@ -75,15 +75,15 @@ Write-Host "==========================================================" -Foregro
 Write-Host "  采集期间请按一次【猎犬 Q】（或任何扫描技能）" -ForegroundColor Yellow
 Write-Host "==========================================================" -ForegroundColor Yellow
 
-$frames = New-Object System.Collections.ArrayList
+$cap = New-Object System.Collections.ArrayList
 for ($i = 0; $i -lt $Frames; $i++) {
     $r = Drv-ReadBatch @(@{ Addr = $t + $Base; Len = $Size }, @{ Addr = $t + $Base; Len = $Size })
-    if ($r -is [byte[]] -and $r.Length -ge $Size) { [void]$frames.Add([byte[]]$r) }
-    elseif ($r -and $r.Count -gt 0 -and $null -ne $r[0] -and $r[0].Length -ge $Size) { [void]$frames.Add([byte[]]$r[0]) }
+    if ($r -is [byte[]] -and $r.Length -ge $Size) { [void]$cap.Add([byte[]]$r) }
+    elseif ($r -and $r.Count -gt 0 -and $null -ne $r[0] -and $r[0].Length -ge $Size) { [void]$cap.Add([byte[]]$r[0]) }
     Start-Sleep -Milliseconds $IntervalMs
 }
 
-$n = $frames.Count
+$n = $cap.Count
 Write-Host ("有效帧 {0}" -f $n) -ForegroundColor Green
 if ($n -lt 8) { Write-Host "有效帧太少，实体可能已失效" -ForegroundColor Red; return }
 
@@ -91,7 +91,7 @@ $nOff = [int]($Size / 4)
 $u = New-Object 'object[]' $n
 for ($k = 0; $k -lt $n; $k++) {
     $a = New-Object 'uint32[]' $nOff
-    [System.Buffer]::BlockCopy([byte[]]$frames[$k], 0, $a, 0, $Size)
+    [System.Buffer]::BlockCopy([byte[]]$cap[$k], 0, $a, 0, $Size)
     $u[$k] = $a
 }
 

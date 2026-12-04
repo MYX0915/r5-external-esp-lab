@@ -66,19 +66,19 @@ Write-Host "  采集期间请【反复开镜 / 关镜】，每次保持约 1 秒
 Write-Host "==========================================================" -ForegroundColor Yellow
 
 # ---------- 采集 ----------
-$frames = New-Object System.Collections.ArrayList
+$cap = New-Object System.Collections.ArrayList
 for ($i = 0; $i -lt $Frames; $i++) {
     $r = Drv-ReadBatch @(@{ Addr = $inst64; Len = $Size })
     if ($r -is [byte[]] -and $r.Length -ge $Size) {
-        [void]$frames.Add([byte[]]$r)
+        [void]$cap.Add([byte[]]$r)
     } elseif ($r -and $r.Count -gt 0 -and $null -ne $r[0] -and $r[0].Length -ge $Size) {
-        [void]$frames.Add([byte[]]$r[0])
+        [void]$cap.Add([byte[]]$r[0])
     }
     if (($i % 16) -eq 0) { Write-Host ("  帧 {0}/{1}" -f $i, $Frames) -ForegroundColor DarkGray }
     Start-Sleep -Milliseconds $IntervalMs
 }
 
-$n = $frames.Count
+$n = $cap.Count
 Write-Host ("采集完成：有效帧 {0}" -f $n) -ForegroundColor Green
 if ($n -lt 12) { Write-Host "有效帧太少" -ForegroundColor Red; return }
 
@@ -87,7 +87,7 @@ $nOff = [int]($Size / 4)
 $u = New-Object 'object[]' $n
 for ($k = 0; $k -lt $n; $k++) {
     $a = New-Object 'uint32[]' $nOff
-    [System.Buffer]::BlockCopy([byte[]]$frames[$k], 0, $a, 0, $Size)
+    [System.Buffer]::BlockCopy([byte[]]$cap[$k], 0, $a, 0, $Size)
     $u[$k] = $a
 }
 Write-Host "已转换为 uint32 数组，开始分析..." -ForegroundColor DarkGray
