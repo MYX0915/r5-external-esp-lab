@@ -14606,3 +14606,232 @@ findstr 增加起始地址参数
 
 拿到调用者后，反查 `r8` 的来源（很可能是 CInput 或 usercmd 的副本），
 即可实现真正的零延迟视角写入。
+
+---
+
+## 202. 从游戏内存提取 Squirrel 脚本源码（2026-12-04 22:30）
+
+### 202.1 意外发现
+
+追查 reconScanRUIs 字符串时，findstr 命中的不只是字符串表，还有**明文的脚本源码**：
+
+```
+0x2977430E: " ( victim in attacker.p.reconScanRUIs )\n{\n rui = attacker.p.reconScanRUIs[victim]..."
+0x11888EF17: "if ( !(enemy in player.p.reconScanRUIs) )\n{\n Assert( false, \"..."
+```
+
+Apex 的 Squirrel 脚本以明文形式常驻在客户端内存中。
+
+### 202.2 提取方法
+
+```
+驱动读取 0x11888A000 / 0x11888D000 / 0x29774000 三块区域各 0x6000 字节
+ASCII 过滤（保留 0x20~0x7E、换行、制表符）
+按空字节切行，去掉短于 4 字符的碎片
+保存为 docs/apex-script-dump.txt（约 58 KB）
+```
+
+脚本区域地址在不同会话会变，但找法很简单：`findstr <任意脚本函数名>` 即可命中附近区域。
+
+### 202.3 高亮的真实判定链（脚本源码）
+
+```c
+// 通用高亮类型与 context 槽位（L150-158）
+if ( Highlight_ShouldObserverHighlight( viewPlayer, ent ) ) {
+    result.contextId = GetHighlightId( "pure_observer_highlight" );
+} else if ( entTeam != TEAM_UNASSIGNED ) {
+    result.genericType = eHighlightGenericType.ENEMY;
+    result.contextId = ent.Highlight_GetGenericHighlightContext( eHighlightGenericType.ENEMY );
+} else {
+    result.genericType = eHighlightGenericType.NEUTRAL;
+    result.contextId = ent.Highlight_GetGenericHighlightContext( eHighlightGenericType.NEUTRAL );
+}
+
+// 猎犬声呐高亮（L337-339）
+if ( StatusEffect_HasSeverity( ent, eStatusEffect.sonar_detected )
+     && ( viewPlayerEmoting
+          || ent.IsHighlightEnabledForTeam( GetHighlightId(HIGHLIGHT_BLOODHOUND_SONAR),
+                                            viewTarget.GetTeam() ) ) )
+{
+    result.contextId = GetHighlightId( HIGHLIGHT_BLOODHOUND_SONAR );
+}
+```
+
+**结论：`m_highlightGenericContexts` 只是一个"容器"，真正决定是否渲染的是
+实体身上挂的状态效果（sonar_detected）以及 IsHighlightEnabledForTeam 的团队授权。
+这解释了全部实测现象：**
+
+```
+写 context 存得进去    → 不渲染（因为没有对应状态效果）
+引擎自己写 contexts[0]  → 不渲染（同样因为没有状态效果）
+靶场假人按 Q 后有描边   → 因为 Q 给它们加了 sonar_detected
+```
+
+### 202.4 完整函数清单（从内存提取）
+
+**ReconScan（猎犬/希尔扫描 RUI）**
+```
+var  ReconScan_ShowHudForTarget( player, enemy, mode, pinToEdge = false,
+                                 ruiFile = $"ui/recon_scan_target.rpak",
+                                 populateInfoCallback = null )
+var  ReconScan_ShowHudForSimpleEntity( player, enemy )
+void ReconScan_RemoveHudForTarget( player, enemy, mode )
+void ReconScan_RemoveHudForSimpleEntity( player, enemy )
+void ReconScan_TrackTargetData( refEntity, enemy, player )
+void ReconScan_TrackSimpleTargetData( player, enemy )
+int  GetTotalReconScansForEnemy( player, enemy )
+int  GetTotalLOSRequiredReconScans( player, enemy )
+int  GetTotalAlwaysVisibleReconScans( player, enemy )
+int  GetTotalLOSRequiredHideNonPermReconScans( player, enemy )
+int  GetTotalLOSRequiredNoRestoreReconScans( player, enemy )
+int  GetActiveReconScanMode( player, enemy )
+```
+
+**RUI 数据表（都在 player.p 脚本作用域上）**
+```
+player.p.reconScanRUIs
+player.p.reconScannedByThisPlayerRefCount
+player.p.reconScannedByThisPlayerRequiresLOSRefCount
+player.p.reconScannedByThisPlayerRequiresLOSHideNonPermCount
+player.p.reconScannedByThisPlayerRequiresLOSRestoreRefCount
+```
+
+**高亮通用接口**
+```
+void ShowEntityHighlight( entity ent, float duration )
+void HideEntityHighlight( entity ent, float duration )
+void DumpEntityHighlight( entity ent )
+void Highlight_SetAllianceProximityDrawFunc( entity ent, string highlightName )
+int  GetHighlightId( string highlightName )
+int  HighlightContext_GetId( string name )
+bool UseDefaultOwnedHighlightBehavior( entity ent )
+```
+
+**Sonar / 标记相关**
+```
+void SonarViewModelHighlight( entity viewModelEntity, vector color = HIGHLIGHT_COLOR_ENEMY )
+void SonarViewModelClearHighlight( entity viewModelEntity )
+void SonarPlayerCloneHighlight( entity ent, float durationOverride = 1.0, string highlightOverride = "" )
+void SpotViewModelHighlight( entity viewModelEntity, vector color = HIGHLIGHT_COLOR_ENEMY )
+void PingViewModelHighlight( entity viewModelEntity, vector color = HIGHLIGHT_COLOR_FRIENDLY )
+void PingViewModelClearHighlight( entity viewModelEntity )
+void ServerCallback_CreateSonarClone( entity sonarTarget, float duration )
+void CreateSonarCloneForEnt( entity sonarTarget, float duration )
+void ServerCallback_RemoveSonarClone( ... )
+```
+
+**训练场专用**
+```
+void ShowDummieHealthBar( entity attacker, entity victim, float duration, float maxDrawDist = MAX_DISTANCE )
+void ShowDummieHealthBar_Thread( ... )
+bool DisplayEnemyHealthBar()
+void FiringRangeSupplyBoxHighlight( entity viewModelEntity )
+```
+
+**其它**
+```
+void DeployableModelHighlight / DeployableModelHighlightNewcastle / DeployableModelInvalidHighlight
+void PlayWeaponEvolveHighlight( entity weaponModelEnt, int lootTier )
+void Campfire_InRadius_Enabled / Disabled / OnGameStatePlaying / OnLocalClientPlayerSpawned
+void MinimapPackage_Campfire / RegisterMinimapPackages
+float GetMidpointHeight( entity ent )
+float GetHullTraceSizeForEnt( entity ent )
+bool  ShouldHideHealthForPlayer( entity victim )
+```
+
+### 202.5 状态效果偏移
+
+```
+m_currentFramePlayer            = 0x2128   （客户端当前帧数据）
+  .timeBase                     = 0x2128
+  .statusEffectsTimedPlayerCUR  = 0x2130   （限时状态效果，含严重度浮点）
+  .statusEffectsEndlessPlayerCUR= 0x2220   （常驻状态效果）
+m_statusEffectsTimedPlayerNV    = 0x27b0   （网络同步版本）
+m_statusEffectsEndlessPlayerNV  = 0x28a0
+```
+
+`StatusEffect_HasSeverity(ent, id)` 就是读这些表判断严重度 > 0。
+
+**下一步实验**：按猎犬 Q 前后对 `+0x27b0` / `+0x28a0` 区域做差分，
+定位 `sonar_detected` 对应的槽位/位，之后直接写到敌人身上即可获得原生穿墙描边，
+且完全不碰 `m_iTeamNum`，没有 UI 污染。
+
+---
+
+## 203. 意外发现：骨骼矩阵区（2026-12-04 22:35）
+
+### 203.1 现象
+
+为了找状态效果，dump 了训练场假人的 `实体 + 0x2100 ~ +0x2900`（2 KB）。
+在 `+0x2300` 之后出现大量规整的 4x4 矩阵结构：
+
+```
+0x...62F0  00 00 80 3F | 00 00 00 00 | 00 00 00 00 | 00 00 00 00
+0x...6300  00 00 00 00 | 00 00 00 00 | 00 00 80 3F | 00 00 00 00
+0x...6310  00 00 00 00 | 00 00 00 00 | 00 00 00 00 | 00 00 80 3F
+```
+
+`00 00 80 3F` = 1.0f，这是标准的**单位阵 / 骨骼变换矩阵**特征。
+而 `+0x2100 ~ +0x2300` 段则是大量 0~1 的浮点与较大坐标值混排。
+
+### 203.2 意义
+
+如果能确认这是骨骼矩阵数组，可以带来：
+
+```
+· 自瞄瞄准头部而不是固定高度偏移（现在 -Height 50 是硬编码的胸部高度）
+· 骨骼选择：头 / 颈 / 胸 / 手
+· 更准的可见性判断（对每个骨骼点做投影）
+```
+
+参考本地 SDK 里的实现（r5flowstate training_aim.cpp）：
+
+```c
+const void* hdr    = *(void**)((char*)entity + 0x1000);   // studio header
+const char* studio = *(char**)((char*)hdr + 8);
+int count          = *(int16_t*)(studio + 0x74);          // 骨骼数量
+index = Studio_LookupBone(hdr, "def_c_head");
+Animating_GetBoneOrigin(entity, &out, index);
+```
+
+### 203.3 待验证
+
+```
+① 确认 +0x2700 附近到底是状态效果还是骨骼矩阵
+   （两块区域可能重叠，需要更细的 dump）
+② 如果是骨骼：找 Studio_LookupBone 与 Animating_GetBoneOrigin 的签名
+   或直接从矩阵数组按索引取骨位置
+③ 骨骼数量与索引顺序需要用假人对照验证（头部矩阵应在最高 z）
+```
+
+---
+
+## 204. 今日修正汇总（2026-12-04）
+
+```
+实体原点偏移
+  其他玩家：0x7830（m_vecAbsOrigin），不是 0x376C
+  0x376C 只有本地玩家有效
+  0x170 是 (2,0,2) 的缩放值，0x978 全零
+  修正前距离全是 0 米，附近敌人反而被过滤掉
+
+驱动行为
+  自动初始化不再默认开启队伍伪装（g_autoSys 默认 0）
+  新增 SysRestoreAll，glowsys off / glowoff 会真正还原队伍号
+  aimset：驱动内 8ms 平滑写视角（实测会被引擎每帧覆盖，仅作记录）
+
+工具链
+  hl-locate.ps1    自动定位高亮表 + 克隆 row50 配方
+  hl-row.ps1       调整指定行的 functionBits / 颜色
+  ctx-hl.ps1       给敌人挂 context（实测不渲染，留作记录）
+  ctx-probe.ps1    给不同敌人挂不同行号做筛选
+  status-diff.ps1  状态效果区差分，定位 sonar_detected
+  ads-flag.ps1     找随开镜翻转的标志位
+  rui-catch.ps1    ReconScan 表捕获
+  Game-AllEntities 改 64KB 分块读，容忍单块失败
+
+已排除的路线
+  context 单独写入        → 引擎不渲染
+  m_bZooming 单次强制     → 引擎立刻重置为 0
+  reconScanRUIs xref      → 表创建窗口太短，且字符串表频繁重建
+```
