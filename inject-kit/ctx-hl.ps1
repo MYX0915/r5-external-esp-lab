@@ -239,8 +239,11 @@ try {
         # 每轮重新应用行配置：引擎会把 functionBits 改回原始值
         $tv = $script:RowTblCache
         if (-not $tv) {
-            $tv = (Get-Content 'C:\ProgramData\hl_tbl.txt' -Raw -ErrorAction SilentlyContinue).Trim()
-            if ($tv -match '^[0-9A-Fa-f]+$') { $script:RowTblCache = $tv } else { $tv = '' }
+            $raw = Get-Content 'C:\ProgramData\hl_tbl.txt' -Raw -ErrorAction SilentlyContinue
+            if ($null -ne $raw) {
+                $tv = $raw.Trim()
+                if ($tv -match '^[0-9A-Fa-f]+$') { $script:RowTblCache = $tv } else { $tv = '' }
+            } else { $tv = ''; $script:RowTblCache = '' }
         }
         if ($tv) {
             $tb = [Convert]::ToUInt64($tv, 16)
