@@ -15868,3 +15868,107 @@ C1 E8 10               shr   eax, 0x10            ; 高 16 位 = 序列号
 优先级三：验证 +0x1D4 写入是否影响渲染
   训练场假人写 +0x1D4 试试（单 dword，有备份）
 ```
+
+### 208.28 RVA 0x1F7F3E6 分析结果：不是队伍判定（2026-12-05 01:30）
+
+**目标**：验证 m_highlightTeamIndex(+0x1D4) 是否是高亮准入的队伍字段。
+
+**dump 结果**
+
+```asm
+0x1F7F3E6  8B 82 D4 01 00 00      mov  eax, [rdx+0x1D4]
+           85 C0                  test eax, eax
+           0F 4E C7               cmovle eax, edi          ; <=0 则取 edi
+           41 89 82 D4 01 00 00   mov  [r10+0x1D4], eax    ; 写回
+```
+
+邻近还有同型代码操作 +0x144：
+
+```asm
+41 8B 8A 44 01 00 00   mov  ecx, [r10+0x144]
+85 C9                  test ecx, ecx
+7E 5D                  jle  +0x5D
+FF C9                  dec  ecx
+8B C7                  mov  eax, edi
+0F 4E C1               cmovle eax, ecx
+```
+
+**结论：这是「钳位 + 复制」逻辑，不是队伍比较。**
+
+没有 cmp 两个队伍号、没有 sete/setne、没有返回布尔的路径。
++0x1D4 在这里是某种计数器/索引，被夹到 >= 0 后写回另一个对象。
+
+### 208.29 偏移表命名的可靠性问题（重要教训）
+
+```
+偏移表 L775: m_highlightTeamBits  = 0x1e4
+偏移表 L776: m_highlightTeamIndex = 0x1d4
+```
+
+但实测两者都不是队伍字段：
+
+```
+0x1E4  RVA 0x2017CE8 解出来是实体句柄：
+       cmp eax,-1 / movzx 低16位 / shl 5 / add 实体表基址 / shr 高16位 / cmp 序列号
+0x1D4  RVA 0x1F7F3E6 解出来是钳位复制，无比较无布尔返回
+```
+
+而且同一份偏移表里还有：
+
+```
+L875: m_outOfBoundsDeadTime = 0x1e4   ← 同一偏移在另一个 DT 类里是时间字段
+L844: m_disembarkStartTime  = 0x1dc
+```
+
+**教训：Apex 的类继承结构会复用偏移，脱离类上下文单独看偏移表会得出错误结论。**
+凡是拿偏移表里的字段名直接去写内存，都必须先用反汇编验证该偏移在本类的真实语义。
+
+### 208.30 已系统性排除的清单（累计）
+
+```
+字段层面
+  ✗ m_highlightGenericContexts 写入（在真实玩家上不触发渲染，训练场可以）
+  ✗ m_highlightTeamBits(0x1E4)  —— 实为实体句柄，写它无意义
+  ✗ m_highlightTeamIndex(0x1D4) —— 钳位复制用，非队伍比较
+  ✗ vis(+0x30)                  —— 改全开无视觉变化
+  ✗ functionBits postProcess 位 —— 该位为 0 仍能穿墙渲染
+  ✗ sonar_detected 状态效果     —— 训练场不需要
+  ✗ m_bZooming 强制             —— 引擎立刻重置
+
+定位方法层面
+  ✗ 暴力搜 m_iTeamNum 读取点    —— 128 处候选，同偏移跨类复用，误报率极高
+  ✗ 搜原生函数名字符串          —— 注册表只有名字和哈希，实现指针在别处
+  ✗ glowsearch 原判据           —— 模块 .data 模板误报（已加严格判据）
+
+submit 路径层面
+  ✗ RVA 0x276F140              —— 资源样式查表，非队伍校验
+```
+
+### 208.31 当前代码地图与下次开工建议
+
+**已确证的高亮相关函数**
+
+```
+RVA 0x20198A8   清空槽位        mov byte ptr [rdi+rbx+0x2A0], 0FFh
+RVA 0x20198D3   读取槽位        movsxd rax,edx; movzx eax,[rax+rcx+0x2A0]; ret
+RVA 0x202DACC   高亮提交入口
+RVA 0x276F140   样式查找        （已排除）
+```
+
+**下次开工建议按这个顺序**
+
+```
+① 完整反汇编 submit（0x202DACC 起 0x300~0x400 字节）
+   这是唯一还没做过的系统性分析
+   逐条解读所有 test/cmp/jcc，找依赖实体状态的判定
+   注意：不要只看开头那个 call（已排除），要看中间和后面
+
+② 如果 submit 里找不到，再考虑：
+   · 找「决定是否调用 submit」的上层（从 submit 的调用点反查）
+   · 或对比训练场/对局同一份代码路径的差异（需要能同时观测两个环境）
+
+③ 不做的事：
+   · 不再猜偏移表里的字段名
+   · 不再暴力扫全局偏移
+   · 不再顺着一两个 call 往下跳
+```
