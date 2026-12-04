@@ -216,9 +216,13 @@ try {
                     # 只在真正读到字段时才替换列表，
                     # 否则读取失败会把敌人列表清空
                     if ($f.Count -gt 0) {
-                        if ($local.Inst -and $f.ContainsKey($local.Inst)) {
-                            $lt = $f[$local.Inst].Team
-                            if ($lt -ge 1 -and $lt -le 60 -and $lt -ne $localTeam) {
+                        # 直接读本地玩家实例的队伍字段，不信 \$f（批量读有调噪）
+                        $rt = Drv-ReadBatch @(@{ Addr = $local.Inst + 0x340; Len = 4 }, @{ Addr = $local.Inst + 0x340; Len = 4 })
+                        $lt = 0
+                        if ($rt -is [byte[]]) { $lt = [BitConverter]::ToInt32($rt, 0) }
+                        elseif ($rt -and $null -ne $rt[0] -and $rt[0].Length -ge 4) { $lt = [BitConverter]::ToInt32($rt[0], 0) }
+                        if ($lt -ge 1 -and $lt -le 60) {
+                            if ($lt -ne $localTeam) {
                                 $localTeam = $lt
                                 Write-Host ("  ! 我方队伍号更新为 {0}" -f $lt) -ForegroundColor DarkYellow
                             }
@@ -254,31 +258,33 @@ try {
         # 写 context（同时校验 vtable）
         if ($enemies.Count -gt 0) {
             # 每个实体读 3 段：vtable、队伍号、当前 context
-            $opsR = @()
-            foreach ($e in $enemies) {
-                $opsR += @{ Addr = $e.Inst;             Len = 8 }
-                $opsR += @{ Addr = $e.Inst + 0x340;     Len = 4 }
-                $opsR += @{ Addr = $e.Inst + $OFF_CTX;  Len = 4 }
-            }
-            $r = Drv-ReadBatch $opsR
+            # 驱动单次上限 128 段，所以每批最多 40 个实体（120 段）
             $valid = @()
-            if ($r -and -not ($r -is [byte[]])) {
-                for ($k = 0; $k -lt $enemies.Count; $k++) {
+            for ($base = 0; $base -lt $enemies.Count; $base += 40) {
+                $bEnd = [Math]::Min($base + 39, $enemies.Count - 1)
+                $chunk = $enemies[$base..$bEnd]
+                $opsR = @()
+                foreach ($e in $chunk) {
+                    $opsR += @{ Addr = $e.Inst;             Len = 8 }
+                    $opsR += @{ Addr = $e.Inst + 0x340;     Len = 4 }
+                    $opsR += @{ Addr = $e.Inst + $OFF_CTX;  Len = 4 }
+                }
+                $r = Drv-ReadBatch $opsR
+                if (-not $r -or ($r -is [byte[]])) { continue }
+                for ($k = 0; $k -lt $chunk.Count; $k++) {
                     $iV = $k * 3; $iT = $k * 3 + 1; $iC = $k * 3 + 2
                     if ($r.Count -le $iC) { continue }
                     if ($null -eq $r[$iV] -or $r[$iV].Length -lt 8) { continue }
                     if ($null -eq $r[$iT] -or $r[$iT].Length -lt 4) { continue }
                     if ($null -eq $r[$iC] -or $r[$iC].Length -lt 4) { continue }
-                    # vtable 校验：实体被回收就跳过
                     if ([BitConverter]::ToUInt64($r[$iV], 0) -ne $vt) { continue }
-                    # 队伍校验：临写前再确认一次，避免队友被误标
                     $tm = [BitConverter]::ToInt32($r[$iT], 0)
                     if ($tm -eq $localTeam) { continue }
                     if ($tm -lt 1 -or $tm -gt 60) { continue }
                     $cur = [BitConverter]::ToUInt32($r[$iC], 0)
                     if ($cur -ne $CTX_U32) {
-                        $valid += @{ Addr = $enemies[$k].Inst + $OFF_CTX; Bytes = $CTX_BYTES }
-                        $script:Modified[$enemies[$k].Inst] = $true
+                        $valid += @{ Addr = $chunk[$k].Inst + $OFF_CTX; Bytes = $CTX_BYTES }
+                        $script:Modified[$chunk[$k].Inst] = $true
                     }
                 }
             }
