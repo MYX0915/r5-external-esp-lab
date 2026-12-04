@@ -16212,3 +16212,219 @@ callscan.ps1                   扫 E8 调用点（44.6MB / 6.2 秒）
 
 **这个字符串库价值很大**：以后要找任何原生接口、枚举名、cvar，
 先在本地的 rdata_all.txt 里 grep，比 findstr 快几百倍，且不依赖游戏运行。
+
+---
+
+## 209. A 路线当前状态总览（截至 2026-12-05 01:10）
+
+> 说明：208.34 / 208.35 曾判断「A 路线外部手段已到边界，建议转 B」。
+> 但随后 208.36 ~ 208.39 挖到了完整原生接口清单与队伍位字段线索，
+> **该悲观判断已被推翻**。以本节为准。
+
+### 209.1 已确认可用的事实
+
+```
+① 训练场假人：写 +0x2A0 槽位任意一字节为有效 context 行号（如 0x45）
+   即可获得原生穿墙轮廓，无需 sonar 状态、无需开镜、无需改 vis、
+   无需 postProcess 位。已用「清空基线 + 单实体注入」严格验证。
+
+② 真实对局玩家：槽 2(+0x2A2) 引擎不维护，单字节写入稳定保持 8 秒以上
+   （实测 55 个实体采样 16 次，仅实体消失导致计数下降）
+
+③ 读取槽位的函数零校验，内存层完全通畅
+```
+
+### 209.2 代码坐标地图
+
+```
+RVA 0x20198A8   清空槽位
+                mov byte ptr [rdi+rbx+0x2A0], 0FFh
+
+RVA 0x20198D3   读取槽位（GetGenericHighlightContext）
+                movsxd rax,edx ; movzx eax,[rax+rcx+0x2A0] ; ret
+
+RVA 0x202DACC   高亮命令入队（6 个同构函数之一）
+~0x202DE3C      movzx r8d,[rax+rdx+0x2A0] ; or r8,0x1800000000000000
+                ; 压入 [rbx+0x60] 队列
+                注：该函数族扫完 44.6MB 无 E8 调用、无指针引用（疑内联/死代码）
+
+RVA 0x276F140   样式资源查表（submit 前置 call 的目标）
+                无 m_iTeamNum 读取，判断「样式是否可用」，非队伍校验
+
+RVA 0x1F7F3E6   读取 +0x1D4 的代码
+                mov eax,[rdx+0x1D4] ; test ; cmovle ; mov [r10+0x1D4],eax
+                是钳位复制，非队伍比较
+
+RVA 0x2017CE8   读取 +0x1E4 的代码（此处按实体句柄解引用）
+                注：应为另一个类的 +0x1E4，偏移复用
+```
+
+### 209.3 字段语义（含量化结论）
+
+```
++0x2A0  m_highlightGenericContexts[4]   4 个 1 字节槽位   ✅ 已实测有效
++0x2A2  slot 2                          ✅ 写入稳定保持
++0x1E4  m_highlightTeamBits[0]          队伍位字段（待验证）
++0x1D4  m_highlightTeamIndex[0]         待验证
++0x2C   行结构的 flags                  HIGHLIGHT_FLAG_* 所在
++0x30   行结构的 vis                    已实测与渲染无关
+
+净空值：引擎清空槽位写 0xFF
+训练场假人原生：0xFF45FFFF = [FF, FF, 45, FF]
+真实玩家原生：  0x08FF1C08
+```
+
+### 209.4 高亮系统原生接口（从 .rdata 提取）
+
+**按队伍控制（核心）**
+
+```
+HighlightEnableForTeam
+HighlightDisableForTeam
+HighlightSetTeamBitField
+IsHighlightEnabledForTeam
+```
+
+**队伍要求枚举**
+
+```
+HIGHLIGHT_FLAG_REQUIRE_SAME_TEAM
+HIGHLIGHT_FLAG_REQUIRE_DIFFERENT_TEAM
+HIGHLIGHT_FLAG_REQUIRE_FRIENDLY_TEAM
+HIGHLIGHT_FLAG_REQUIRE_ENEMY_TEAM
+HIGHLIGHT_FLAG_TEAM_AGNOSTIC
+```
+
+**状态控制（30+ 个）**
+
+```
+Highlight_Enable / ResetFlags / SetFlag / GetFlag
+Highlight_SetGenericHighlightContext / GetGenericHighlightContext
+Highlight_SetCurrentContext / GetCurrentContext
+Highlight_SetInheritHighlight / GetInheritHighlight
+Highlight_ShowOutline / HideOutline / ShowInside / HideInside
+Highlight_SetVisibilityType
+Highlight_SetNearFadeDist / GetNearFadeDist
+Highlight_SetFarFadeDist  / GetFarFadeDist
+Highlight_SetFadeInTime / SetFadeOutTime / SetLifeTime
+Highlight_GetCurrentOutlineOpacity / GetCurrentInsideOpacity
+Highlight_PushPingedState / PopPingedState
+Highlight_OverrideParam / ClearOverrideParam
+CopyHighlightState
+```
+
+### 209.5 已系统性排除
+
+```
+字段层（7）
+  context 单独写入真实玩家 / 0x1E4 单独写 / 0x1D4 / vis(+0x30)
+  functionBits postProcess 位 / sonar_detected 状态效果 / 强制 m_bZooming
+
+代码路径（2）
+  RVA 0x276F140（资源查表，非队伍校验）
+  RVA 0x202DACC 函数族（命令入队，且无人调用）
+
+定位方法（3）
+  暴力扫 m_iTeamNum 读取点（128 处，跨类偏移复用，误报率高）
+  搜原生函数名字符串（注册表只有名字+哈希，无实现指针）
+  glowsearch 原判据（模块 .data 模板误报，已加严格判据）
+```
+
+### 209.6 工具清单（inject-kit）
+
+```
+驱动侧（bin\mdump.sys 133632 字节，含全部修复）
+  rdm/wrm      批量读写
+  ang          高频视角推送（8ms）
+  aimset       驱动内平滑写视角
+  sigscan      带通配符字节模式扫描
+  findstr      字节搜索（支持 0xhex）
+  xref         8 字节指针搜索
+  scan32       32 位值扫描
+  glowsearch   高亮表结构扫描（连续 8 行强校验）
+  SysRestoreAll 还原队伍伪装
+
+用户态脚本（13 个）
+  hl-locate.ps1    定位高亮表
+  hl-rows.ps1      导出 128 行并分析
+  hl-row.ps1       改行的 functionBits/颜色/vis
+  ctx-slot.ps1     只写指定 context 槽位（核心工具）
+  ctx-hl.ps1       给敌人挂 context（历史工具）
+  ctx-probe.ps1    给不同敌人挂不同行号
+  status-diff.ps1  状态效果区差分
+  ads-flag.ps1     找随开镜翻转的标志位
+  callscan.ps1     扫 E8 调用点（44.6MB / 6.2 秒）
+  rui-catch.ps1    ReconScan 表捕获
+  ads-diff.ps1     ADS 前后差分
+  sonar-hl.ps1     sonar 状态维持
+  worker.ps1       自瞄/描边逻辑主进程
+```
+
+### 209.7 提取的可复用资产
+
+```
+docs/apex-script-dump.txt          58 KB   客户端 Squirrel 脚本源码
+C:\ProgramData\rdata_all.txt      53060 条 .rdata 字符串（本地 grep 用）
+C:\ProgramData\rdata_str.txt        156 条渲染相关筛选
+C:\ProgramData\hl_table_backup.bin  高亮表快照（128 行 x 0x34）
+C:\ProgramData\hl_rows.csv          行字段结构化导出
+```
+
+### 209.8 下次开工第一步（优先级最高）
+
+**对局内组合验证**
+
+```
+对敌人实体同时写：
+  槽 2 (+0x2A2) = 0x45           context
+  +0x1E4        = 0xFFFFFFFF     队伍位字段全开
+
+判定：
+  渲染 → A 路线打通，再收窄到只开自己队伍那一位
+  不渲染 → 转 HIGHLIGHT_FLAG_* 方向（改行 +0x2C 的 flags 位）
+```
+
+**为什么这次和之前不同**
+
+```
+之前写过 +0x1E4，但从没和槽位 context 同时写过，
+而且当时只写过 4 这类小值，也没意识到它是位字段。
+现在理解是「context + 队伍授权」两个条件都要满足，
+正好对应 Highlight_SetGenericHighlightContext + HighlightEnableForTeam 两个接口。
+```
+
+### 209.9 重要教训（避免重复踩坑）
+
+```
+① 偏移表字段名不可信
+   Apex 类继承会复用偏移，同一偏移在不同 DT 类含义完全不同
+   必须用反汇编验证该偏移在本类的真实语义再动手
+
+② Drv-ReadBatch 返回 Object[] 不是 byte[]
+   批量字节处理前必须 [byte[]] 转换，否则性能差几百倍
+   （实测单块 2MB 从「几分钟未完成」降到 187ms）
+
+③ 高亮表每局重新分配
+   hl-locate 不能只在游戏重启后跑，每换一局都要重跑
+   大厅里引擎不分配该表，scan32 命中 0 属正常
+
+④ 长命令会阻塞驱动请求队列
+   findstr / scan32 期间其它命令全部排队，结果会错位
+   脚本里判断结果文件必须校验 mtime
+
+⑤ PowerShell 大小写不敏感
+   参数 $Frames 和局部变量 $frames 是同一个变量
+   把 ArrayList 赋给 Int32 参数会抛 Cannot convert ArrayList to Int32
+```
+
+### 209.10 本轮投入产出
+
+```
+时间：约 9 小时（下午 ~ 01:10）
+实验轮次：11 轮
+文档：208 + 209 章，588 KB
+提交：79 个（未推送）
+走通：训练场原生穿墙高亮的完整复现
+未解：真实玩家的渲染准入
+最近一步突破：挖到完整原生接口清单，锁定「队伍位字段」方向
+```
