@@ -410,6 +410,11 @@ static volatile U64 g_angInst = 0;   /* ang 推送线程用的本地玩家实例
 /* 直接写视角（目标角度 + 每周期平滑系数）
  * 参考 r5flowstate SDK training_aim.cpp：不走鼠标，直接改视角
  * alpha 以千分比传入（避开内核无 expf 的问题）*/
+/* 自动初始化是否附带开启队伍伪装
+ * 默认 0：只定位高亮表，不碰 m_iTeamNum
+ * 之前默认会自动开 glowsys，导致小队面板、小地图被污染 */
+static volatile LONG g_autoSys    = 0;
+static ULONG g_loggedInit = 0;
 static volatile LONG g_aimOn      = 0;
 static float  g_aimPitch   = 0.0f;
 static float  g_aimYaw     = 0.0f;
@@ -731,6 +736,7 @@ static VOID GlowColor(PEPROCESS proc, ULONG r, ULONG g, ULONG b);
 static VOID GlowSetup(PEPROCESS proc);
 static VOID GlowSysTick(PEPROCESS proc, U64 modBase);
 static VOID SysRowClear(VOID);
+static VOID SysRestoreAll(PEPROCESS proc);
 static VOID EntRestore(PEPROCESS proc);
 static VOID EntBackupInfo(PROCESSOR_NUMBER* dummy);
 static VOID GlowHit(PEPROCESS proc, U64 ent, ULONG row);
@@ -1528,7 +1534,8 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         }
                         else if (PrefixIs(p, le, "glowoff")) {
                             g_userOff = 1; g_sysOn = 0;
-                            K("[mdump] glow OFF（自动初始化已暂停）\n");
+                            SysRestoreAll(proc);
+                            K("[mdump] glow OFF（自动初始化已暂停，已还原队伍号）\n");
                         }
                         else if (PrefixIs(p, le, "glowon")) {
                             g_userOff = 0;
@@ -1579,7 +1586,8 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 }
                             } else {
                                 g_sysOn = 0;
-                                K("[mdump] glowsys OFF\n");
+                                SysRestoreAll(proc);
+                                K("[mdump] glowsys OFF（已还原队伍号）\n");
                             }
                         }
                         else if (PrefixIs(p, le, "glowhit")) {
@@ -4334,6 +4342,29 @@ static VOID SysRowClear(VOID)
     RtlZeroMemory(g_sysRow, sizeof(g_sysRow));
 }
 
+/* 关闭伪装时把所有被改过的队伍号写回去
+ * 只写缓存里有记录、且与当前伪装值不同的实体
+ * 写之前重新校验 vtable，实体已失效就跳过 */
+static VOID SysRestoreAll(PEPROCESS proc)
+{
+    ULONG i, n = 0, skip = 0;
+    if (!proc) return;
+    for (i = 0; i < SYS_MAX; i++) {
+        U64 vt = 0;
+        ULONG ot;
+        if (!g_sysRow[i].Used) continue;
+        if (!g_sysRow[i].Inst || g_sysRow[i].Inst < 0x10000) { skip++; continue; }
+        if (g_sysRow[i].Team < 1 || g_sysRow[i].Team > 60) { skip++; continue; }
+        if ((ULONG)g_sysRow[i].Team == g_sysTeam) { skip++; continue; }
+        if (!NT_SUCCESS(MemRead(proc, g_sysRow[i].Inst, &vt, 8)) || !vt) { skip++; continue; }
+        ot = (ULONG)g_sysRow[i].Team;
+        if (NT_SUCCESS(MemWrite(proc, g_sysRow[i].Inst + 0x340, &ot, 4))) n++;
+        else skip++;
+    }
+    SysRowClear();
+    KF("[mdump] SysRestoreAll 还原 %lu 个，跳过 %lu 个\n", n, skip);
+}
+
 /* 主循环：每调用一次扫描一遍玩家实体 */
 static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
 {
@@ -4728,15 +4759,19 @@ static VOID GlowAutoTick(PEPROCESS proc, U64 modBase)
         KF("[auto] 表基址 = 0x%llX  扫描耗时 %lu ms\n", g_tabBase, t1 - t0);
     }
 
-    /* 4) 开启 */
-    if (!g_sysOn) {
+    /* 4) 开启：只有显式要求时才开队伍伪装
+     * 默认行为改为“只定位表”，避免污染 UI */
+    if (!g_sysOn && g_autoSys) {
         g_sysOn = 1; g_sysPass = 0; SysRowClear();
         KF("[auto] 已自动开启 team=%lu maxDist=%lu米\n",
            g_sysTeam, (ULONG)(g_sysMaxDist / 100.0f));
-        /* 启动总耗时（从驱动映射到现在） */
+    }
+    if (!g_loggedInit) {
+        g_loggedInit = 1;
         {
             ULONG up = (ULONG)(KeQueryInterruptTime() / 10000000ULL);
-            KF("[auto] 系统已运行 %lu 秒时完成初始化\n", up);
+            KF("[auto] 表已就绪（队伍伪装=%lu）系统运行 %lu 秒\n",
+               (ULONG)g_autoSys, up);
         }
     }
 }
