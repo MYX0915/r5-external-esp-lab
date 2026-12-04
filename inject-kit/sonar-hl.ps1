@@ -43,6 +43,8 @@ param(
     [int]$Rate = 200,
     [int]$MaxDist = 400,
     [switch]$AllowAll,
+    [int]$AllowBytes = 0x100,
+    [switch]$Probe,
     [switch]$Clear
 )
 
@@ -72,15 +74,17 @@ $tbl = Get-HlTable
 if ($AllowAll) {
     if ($tbl -eq 0) { Write-Host "没有高亮表基址，先跑 hl-locate.cmd" -ForegroundColor Red; return }
     $addr = $tbl + [uint64]$ALLOW_BASE
-    Write-Host ("放开队伍允许表：0x{0:X} 起 0x600 字节填 0xFF" -f $addr) -ForegroundColor Yellow
+    if ($AllowBytes -lt 0x10) { $AllowBytes = 0x10 }
+    if ($AllowBytes -gt 0x600) { $AllowBytes = 0x600 }
+    Write-Host ("放开队伍允许表：0x{0:X} 起 0x{1:X} 字节填 0xFF" -f $addr, $AllowBytes) -ForegroundColor Yellow
     # 备份
-    $r = Drv-ReadBatch @(@{ Addr = $addr; Len = 0x600 }, @{ Addr = $addr; Len = 0x600 })
+    $r = Drv-ReadBatch @(@{ Addr = $addr; Len = $AllowBytes }, @{ Addr = $addr; Len = $AllowBytes })
     $orig = if ($r -is [byte[]]) { $r } elseif ($r -and $null -ne $r[0]) { $r[0] } else { $null }
     if ($orig) {
         [System.IO.File]::WriteAllBytes('C:\ProgramData\allow_backup.bin', $orig)
         Write-Host "  已备份到 C:\ProgramData\allow_backup.bin" -ForegroundColor DarkGray
     }
-    $ff = New-Object byte[] 0x600
+    $ff = New-Object byte[] $AllowBytes
     for ($i = 0; $i -lt $ff.Length; $i++) { $ff[$i] = 0xFF }
     [void](Drv-WriteBatch @(@{ Addr = $addr; Bytes = $ff }))
     Write-Host "  已写入" -ForegroundColor Green
