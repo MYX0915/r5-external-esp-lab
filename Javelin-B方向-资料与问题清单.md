@@ -15465,3 +15465,85 @@ $targetOff = 0x2A0 + $Slot          # 默认 $Slot = 2
    风险：会动到槽 0，可能被引擎改回，且属于批量写
    价值：如果渲染了，说明是某个槽的组合问题而非准入问题
 ```
+
+### 208.13 定位到高亮 context 的读取与清空函数（2026-12-05 00:05）
+
+**搜索思路**
+
+不盲搜 `IsHighlightEnabledForTeam` 的签名（无参考特征），
+而是搜「谁在读 entities 的 contexts 槽位」——渲染路径必然要读它。
+
+```
+搜 movzx 索引寻址读 +0x2A0：0F B6 84 ?? A0 02 00 00
+结果：2 处命中
+  0x RVA 0x20198D3
+  0x RVA 0x202DB14
+```
+
+### 208.13.1 函数一：Highlight_GetGenericHighlightContext
+
+```
+RVA 0x20198CC
+  48 63 C2                  movsxd rax, edx
+  0F B6 84 08 A0 02 00 00   movzx eax, byte ptr [rax+rcx+0x2A0]
+  C3                        ret
+```
+
+签名等价于 `uint8_t GetGenericHighlightContext(this, int index)`。
+整个函数只有一条读取指令，就是渲染取槽位值的地方。
+
+**紧邻的清空函数（RVA 0x20198A8）**
+
+```
+  C6 84 1F A0 02 00 00 FF   mov byte ptr [rdi+rbx+0x2A0], 0FFh
+```
+
+这解释了为什么清空槽位后的值是 `0xFF` —— 引擎的清空逻辑就是写 0xFF。
+也解释了训练场假人原生 `0xFF45FFFF` 是「三个槽被清空、槽2 有值」。
+
+### 208.13.2 函数二：高亮提交/入队逻辑
+
+```
+RVA 0x202DACC
+  40 53                     push rbx
+  48 83 EC 20               sub  rsp, 0x20
+  48 8D 54 24 38            lea  rdx, [rsp+0x38]
+  48 8B D9                  mov  rbx, rcx
+  E8 5D 16 74 00            call （某个前置判定，返回 al）
+  84 C0                     test al, al
+  0F 84 A2 00 00 00         jz   +0xA2          ← 判定失败则跳过整个提交
+  ...
+  8B 4B 58                  mov  ecx, [rbx+0x58]        ; 索引
+  0F B6 84 10 A0 02 00 00   movzx eax, [rax+rdx+0x2A0]  ; 读 contexts[索引]
+  48 B8 .. 00 18            mov  rax, 0x1800000000000000
+  4C 0B C0                  or   r8, rax                 ; 构造标记
+  8D 41 01                  lea  eax, [rcx+1]
+  89 43 58                  mov  [rbx+0x58], eax        ; 索引自增
+  48 8B 43 60               mov  rax, [rbx+0x60]
+  48 8B 0C C8               mov  rcx, [rax+rcx*8]
+  4C 89 04 D0               mov  [rax+rdx*8], r8        ; 写入队列
+```
+
+关键点：函数开头有一次 `call` + `test al,al` + `jz` 提前退出。
+**这个前置判定很可能就是实体类型/队伍准入检查** —— 判定失败直接跳过整个高亮提交。
+
+### 208.14 下一步的明确目标
+
+```
+目标函数一：RVA 0x202DACC 开头调用的那个判定（call 后紧跟 test al,al / jz）
+做法：
+  ① 读该 call 的目标地址（E8 rel32 在 RVA 0x202DADD）
+  ② dump 那个函数，看它是不是做实体类型 / 队伍比较
+  ③ 若是，找它的 false 分支；确认是「玩家被拦 / NPC 放行」
+
+目标函数二：谁调用 RVA 0x20198D3（GetGenericHighlightContext）
+做法：扫 E8 调用（需要在驱动里实现 callscan，用户态逐字节太慢）
+```
+
+**目前定位到的三个关键 RVA**
+
+```
+0x20198A8  清空槽位（写 0xFF）
+0x20198D3  读取槽位（GetGenericHighlightContext）
+0x202DACC  高亮提交，开头有准入判定
+```
