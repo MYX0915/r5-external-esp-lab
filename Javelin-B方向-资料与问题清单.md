@@ -15547,3 +15547,85 @@ RVA 0x202DACC
 0x20198D3  读取槽位（GetGenericHighlightContext）
 0x202DACC  高亮提交，开头有准入判定
 ```
+
+### 208.15 追踪 submit 函数的前置 call：不是队伍校验（2026-12-05 00:20）
+
+**定位过程**
+
+```
+submit 函数 RVA 0x202DACC
+  0x202DACC +0x12 处是 call E8 5D 16 74 00
+  rel32 = 0x74165D，下一条指令 0x202DAE4
+  目标 = 0x7FF68154F140，RVA 0x276F140
+```
+
+（注意：call 在 +0x12 而不是 +0x0D，因为前面是 push rbx / sub rsp,0x20 / lea rdx / mov rbx,rcx 共 0x12 字节）
+
+**目标函数分析（RVA 0x276F140）**
+
+```asm
+48 89 5C 24 08         mov  [rsp+8], rbx
+48 89 74 24 10         mov  [rsp+0x10], rsi
+57                     push rdi
+48 81 EC 50 01 00 00   sub  rsp, 0x150
+48 8B 41 40            mov  rax, [rcx+0x40]
+48 8B D9               mov  rbx, rcx
+48 8B FA               mov  rdi, rdx
+...
+48 8D 15 A9 EF A8 00   lea  rdx, [rip+0xA8EFA9]     ; ← 数据段指针（字符串）
+E8 E9 E4 00 00         call ...
+...
+48 8D 15 3B E3 A8 00   lea  rdx, [rip+0xA8E33B]     ; ← 又一个数据段指针
+48 8D 15 13 E3 A8 00   lea  rdx, [rip+0xA8E313]
+48 8D 15 14 E3 A8 00   lea  rdx, [rip+0xA8E314]
+...
+32 C0                  xor  al, al                   ; return false
+4C 8D 9C 24 50 01 00 00  lea r11, [rsp+0x150]
+49 8B E3               mov  rsp, r11
+5F                     pop  rdi
+C3                     ret
+```
+
+**结论：这不是队伍校验，是资源/样式查找函数。**
+
+依据：
+
+```
+· 函数体内多次 lea rdx, [rip+...] 指向数据段，是典型的字符串/资源名查找
+· 结构是「按名字查表 → 找到就返回句柄，找不到返回 false」
+· 没有任何 m_iTeamNum(+0x340) 的读取
+· 没有任何实体类型判断（虚表比较）
+```
+
+所以 submit 函数开头那次 `test al,al / jz` 判断的是
+「这个 highlight style 是否可用」，而不是「这个实体能不能渲染」。
+
+### 208.16 目前掌握的代码坐标
+
+```
+RVA 0x20198A8   清空槽位         mov byte ptr [rdi+rbx+0x2A0], 0FFh
+RVA 0x20198D3   读取槽位         movsxd rax,edx; movzx eax,[rax+rcx+0x2A0]; ret
+RVA 0x202DACC   高亮提交         内部有多个分支，开头 call 是样式查找
+RVA 0x276F140   样式查找函数     资源名查表，返回 bool
+```
+
+### 208.17 下一步建议
+
+队伍校验很可能不在 submit 函数开头的那个 call 里，而在：
+
+```
+① submit 函数内部其它分支（0x202DAE4 之后的逻辑）
+② 或者根本不在 submit 里，而在更上层「决定要不要调用 submit」的地方
+```
+
+继续追需要：
+
+```
+· 把 submit 函数完整反汇编（0x202DACC 起至少 0x200 字节）
+· 找出所有 test al,al / jz 组合，逐个判断哪个与实体类型相关
+· 或者从 m_iTeamNum(0x340) 的读取点反查：
+  搜 8B 8? 40 03 00 00（mov 读 +0x340），找附近带虚表比较的代码
+```
+
+**后一种（从 m_iTeamNum 读取点反查）比继续顺着 submit 往下挖更直接**，
+因为队伍校验必然要读 +0x340，而全模块读这个偏移的地方数量有限。
