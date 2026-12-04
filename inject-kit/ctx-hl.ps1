@@ -134,6 +134,7 @@ $lastRefresh = [datetime]::MinValue
 $localTeam = $local.Team
 $tick = 0
 $writtenTotal = 0
+$script:enumFail = 0
 
 try {
     while ($true) {
@@ -164,7 +165,17 @@ try {
                         }
                         $tmp += [PSCustomObject]@{ Inst = $key; D = $d }
                     }
-                    $enemies = $tmp
+                    # 只在真正读到字段时才替换列表，
+                    # 否则读取失败会把敌人列表清空
+                    if ($f.Count -gt 0) {
+                        $enemies = $tmp
+                        $script:enumFail = 0
+                    } else {
+                        $script:enumFail++
+                        if ($script:enumFail -eq 3) {
+                            Write-Host "  ! 实体枚举连续失败，保留上一轮列表" -ForegroundColor DarkYellow
+                        }
+                    }
                 }
             }
             $lastRefresh = $now
