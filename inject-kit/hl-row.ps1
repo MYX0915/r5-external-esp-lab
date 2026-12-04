@@ -49,6 +49,7 @@ param(
     [string]$Inside = '',
     [string]$Outside = '',
     [string]$Color = '',
+    [string]$Vis = '',
     [switch]$Post,
     [switch]$NoPost,
     [switch]$Dump,
@@ -123,6 +124,24 @@ if ($Color) {
         $w += @{ Addr = $ea + 0xC; Bytes = [BitConverter]::GetBytes([single]$parts[2]) }
     }
 }
+# ---- vis（+0x30）写入：先备份原值，写后校验，失败则回滚 ----
+$visOrig = $null
+if ($Vis) {
+    $visOrig = [BitConverter]::ToUInt32($b, 0x30)
+    $visNew = 0
+    $vs = $Vis -replace '^0[xX]', ''
+    if (-not [uint32]::TryParse($vs, [System.Globalization.NumberStyles]::HexNumber, $null, [ref]$visNew)) {
+        Write-Host "  -Vis 参数无法解析，已跳过 vis 写入" -ForegroundColor Red
+    } else {
+        $bk = 'C:\ProgramDatais_backup.txt'
+        ("row={0} addr={1:X} orig=0x{2:X8}" -f $Row, $ea, $visOrig) |
+            Set-Content -Path $bk -Encoding UTF8
+        Write-Host ("  vis 原值 0x{0:X8} 已备份到 {1}" -f $visOrig, $bk) -ForegroundColor DarkGray
+        $w += @{ Addr = $ea + 0x30; Bytes = [BitConverter]::GetBytes([uint32]$visNew) }
+        Write-Host ("  将把 vis 改为 0x{0:X8}" -f $visNew) -ForegroundColor Yellow
+    }
+}
+
 [void](Drv-WriteBatch $w)
 
 Start-Sleep -Milliseconds 300
@@ -134,4 +153,14 @@ if ($b2b) {
         $bits2, ($bits2 -band 0xFF), (($bits2 -shr 8) -band 0xFF), (($bits2 -shr 16) -band 0xFF), (($bits2 -shr 24) -band 0xFF)) -ForegroundColor Green
     Write-Host ("  color = ({0:N3}, {1:N3}, {2:N3})" -f `
         [BitConverter]::ToSingle($b2b, 4), [BitConverter]::ToSingle($b2b, 8), [BitConverter]::ToSingle($b2b, 0xC)) -ForegroundColor Green
+
+    if ($Vis -and $null -ne $visOrig) {
+        $visNow = [BitConverter]::ToUInt32($b2b, 0x30)
+        Write-Host ("  vis 现在 = 0x{0:X8}" -f $visNow) -ForegroundColor Green
+        if ($visNow -ne $visOrig -and $visNow -eq 0) {
+            Write-Host "  ⚠ vis 被引擎立刻改回 0，正在回滚" -ForegroundColor Yellow
+            [void](Drv-WriteBatch @(@{ Addr = $ea + 0x30; Bytes = [BitConverter]::GetBytes([uint32]$visOrig) }))
+            Write-Host ("  已回滚为 0x{0:X8}" -f $visOrig) -ForegroundColor Yellow
+        }
+    }
 }

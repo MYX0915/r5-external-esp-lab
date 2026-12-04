@@ -3452,21 +3452,36 @@ static VOID GlowSearch(PEPROCESS proc, U64 modBase)
         if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + off), PsGetCurrentProcess(),
                                             buf, CHUNK, KernelMode, &got)) || got < CHUNK)
             continue;
-        /* 以 4 字节对齐滑动，检查 ROWS 行 */
+        /* 以 4 字节对齐滑动，检查 ROWS 行
+         * 严格判据：每一行必须同时满足
+         *   ① +0x04 / +0x08 / +0x0C 三个 float 在 [0,1] 且非 NaN
+         *   ② functionBits 最高位（postProcess）置位
+         *   ③ +0x30 <= 8（DrawFunc / vis 小整数）
+         * 连续 ROWS 行全部满足才判为候选。
+         * 旧判据只要求「8 行里至少 3 行有 postProcess」，
+         * 在模块 .data 里会大量误报。 */
         for (i = 0; i + ROWS * STRIDE + 0x34 <= CHUNK; i += 4) {
-            ULONG r, ok = 0, drawOk = 0;
+            ULONG r, ok = 0;
             for (r = 0; r < ROWS; r++) {
                 ULONG b, d;
-                RtlCopyMemory(&b, buf + i + r * STRIDE, 4);
-                RtlCopyMemory(&d, buf + i + r * STRIDE + 0x30, 4);
-                if (b & 0x80000000u) ok++;
-                if (d <= 8) drawOk++;
+                float cr, cg, cb;
+                RtlCopyMemory(&b,  buf + i + r * STRIDE,        4);
+                RtlCopyMemory(&cr, buf + i + r * STRIDE + 0x04, 4);
+                RtlCopyMemory(&cg, buf + i + r * STRIDE + 0x08, 4);
+                RtlCopyMemory(&cb, buf + i + r * STRIDE + 0x0C, 4);
+                RtlCopyMemory(&d,  buf + i + r * STRIDE + 0x30, 4);
+                if (!(b & 0x80000000u)) break;
+                if (!(cr == cr) || !(cg == cg) || !(cb == cb)) break;   /* NaN */
+                if (cr < 0.0f || cr > 1.0f) break;
+                if (cg < 0.0f || cg > 1.0f) break;
+                if (cb < 0.0f || cb > 1.0f) break;
+                if (d > 8) break;
+                ok++;
             }
-            /* 至少 4 行有 postProcess 位，且 8 行 DrawFunc 都是小整数 */
-            if (ok >= 3 && drawOk >= ROWS) {
+            if (ok == ROWS) {
                 w = AppendFmt(w, txt + 0x4000,
-                              "  candidate rva=0x%X (postProcessRows=%lu/%lu)\n",
-                              off + i, ok, ROWS);
+                              "  candidate rva=0x%X (all %lu rows valid)\n",
+                              off + i, ROWS);
                 found++;
                 if (found >= 40) goto done;
             }
