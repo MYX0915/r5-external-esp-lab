@@ -227,7 +227,7 @@ if ($Hz -gt 0) {
     $cmd = "wrm " + ($enemies.Count * 2)
     foreach ($e in $enemies) {
         $cmd += (" {0:X} {1:X2}"      -f ($e.Inst + $targetOff), $ctxByte)
-        $cmd += (" {0:X} {1}"         -f ($e.Inst + $OFF_BITS), ($bitsVal.ToString('X8') -replace '^(.{2})(.{2})(.{2})(.{2})$','$4$3$2$1')))
+        $cmd += (" {0:X} {1}"         -f ($e.Inst + $OFF_BITS), ($bitsVal.ToString('X8') -replace '^(.{2})(.{2})(.{2})(.{2})$','$4$3$2$1'))
     }
     $cmd += "`r`n"
     $interval = [Math]::Max(1, [int](1000 / $Hz))
