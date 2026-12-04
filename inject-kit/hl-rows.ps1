@@ -75,7 +75,7 @@ if ($fb50 -eq $EXPECT) {
 }
 
 # 逐行读取（每批 20 行 = 20 段）
-$rows = New-Object System.Collections.ArrayList
+$rowList = New-Object System.Collections.ArrayList
 for ($k = 0; $k -lt $Rows; $k += 20) {
     $end = [Math]::Min($k + 19, $Rows - 1)
     $ops = @()
@@ -89,7 +89,7 @@ for ($k = 0; $k -lt $Rows; $k += 20) {
         if ($res.Count -le $idx -or $null -eq $res[$idx] -or $res[$idx].Length -lt 0x34) { continue }
         $b = $res[$idx]
         $fb = [BitConverter]::ToUInt32($b, 0)
-        [void]$rows.Add([PSCustomObject]@{
+        [void]$rowList.Add([PSCustomObject]@{
             Row      = $i
             Bits     = $fb
             Inside   = $fb -band 0xFF
@@ -107,9 +107,9 @@ for ($k = 0; $k -lt $Rows; $k += 20) {
     }
 }
 
-Write-Host ("`n读到 {0} 行" -f $rows.Count) -ForegroundColor Cyan
+Write-Host ("`n读到 {0} 行" -f $rowList.Count) -ForegroundColor Cyan
 
-$valid = $rows | Where-Object { $_.R -ge -0.01 -and $_.R -le 1.01 -and $_.G -ge -0.01 -and $_.G -le 1.01 }
+$valid = $rowList | Where-Object { $_.R -ge -0.01 -and $_.R -le 1.01 -and $_.G -ge -0.01 -and $_.G -le 1.01 }
 Write-Host ("其中颜色合理的 {0} 行`n" -f $valid.Count) -ForegroundColor Gray
 
 Write-Host "  行号   functionBits   in  out  rad  b3    rgb(0..1)              +0x24      +0x28      +0x2C      +0x30(vis)" -ForegroundColor Yellow
