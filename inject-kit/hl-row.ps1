@@ -155,12 +155,25 @@ if ($b2b) {
         [BitConverter]::ToSingle($b2b, 4), [BitConverter]::ToSingle($b2b, 8), [BitConverter]::ToSingle($b2b, 0xC)) -ForegroundColor Green
 
     if ($Vis -and $null -ne $visOrig) {
-        $visNow = [BitConverter]::ToUInt32($b2b, 0x30)
-        Write-Host ("  vis 现在 = 0x{0:X8}" -f $visNow) -ForegroundColor Green
-        if ($visNow -ne $visOrig -and $visNow -eq 0) {
-            Write-Host "  ⚠ vis 被引擎立刻改回 0，正在回滚" -ForegroundColor Yellow
+        # 引擎刷新高亮上下文需要一两帧，
+        # 所以多次采样后再判定，避免把有效值误回滚
+        $samples = @()
+        for ($t = 0; $t -lt 6; $t++) {
+            Start-Sleep -Milliseconds 250
+            $rv = Drv-ReadBatch @(@{ Addr = $ea + 0x30; Len = 4 }, @{ Addr = $ea + 0x30; Len = 4 })
+            $vn = 0
+            if ($rv -is [byte[]]) { $vn = [BitConverter]::ToUInt32($rv, 0) }
+            elseif ($rv -and $null -ne $rv[0] -and $rv[0].Length -ge 4) { $vn = [BitConverter]::ToUInt32($rv[0], 0) }
+            $samples += $vn
+        }
+        Write-Host ("  vis 采样（每 250ms）: " + (($samples | ForEach-Object { '0x{0:X8}' -f $_ }) -join ' ')) -ForegroundColor Green
+        $allZero = ($samples | Where-Object { $_ -ne 0 }).Count -eq 0
+        if ($allZero) {
+            Write-Host "  ⚠ 6 次采样全为 0，vis 确实被引擎强制回零，执行回滚" -ForegroundColor Yellow
             [void](Drv-WriteBatch @(@{ Addr = $ea + 0x30; Bytes = [BitConverter]::GetBytes([uint32]$visOrig) }))
             Write-Host ("  已回滚为 0x{0:X8}" -f $visOrig) -ForegroundColor Yellow
+        } else {
+            Write-Host "  ✓ vis 已生效（至少一次采样非 0），引擎未强制回滚" -ForegroundColor Green
         }
     }
 }
