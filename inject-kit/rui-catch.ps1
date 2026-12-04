@@ -39,7 +39,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'lib\drv.ps1')
 . (Join-Path $here 'lib\game.ps1')
 
-$strObjFile = 'C:\ProgramData\rui_str_obj.txt'
+$strObjFile = 'C:\ProgramData\rui_str.txt'
 $logFile    = 'C:\ProgramData\rui_catch.log'
 
 function Say([string]$m, [string]$c = 'Gray') {
@@ -120,7 +120,13 @@ if ($sobj -ne 0 -and (Test-StrObj $sobj)) {
     $sobj = $chars - 0x10
     if (-not (Test-StrObj $sobj)) { Say "定位到的地址校验失败" 'Red'; return }
     Say ("字符串对象 chars=0x{0:X}  obj=0x{1:X}" -f $chars, $sobj) 'Green'
-    $sobj.ToString('X') | Set-Content $strObjFile -Encoding UTF8
+    try {
+        Remove-Item $strObjFile -Force -ErrorAction SilentlyContinue
+        [System.IO.File]::WriteAllText($strObjFile, $sobj.ToString('X'), (New-Object System.Text.UTF8Encoding($false)))
+        Say "字符串对象地址已缓存" 'DarkGray'
+    } catch {
+        Say ("缓存写入失败（不影响本次运行）：" + $_.Exception.Message) 'DarkYellow'
+    }
 }
 $sobjHex = $sobj.ToString('X')
 
@@ -132,10 +138,12 @@ if ($Ranges) {
         $rangeList += [PSCustomObject]@{ Base = $p[0]; Size = [int64]$p[1] }
     }
 } else {
-    # 以字符串所在 64MB 区块为中心，上下各覆盖一段
-    $blk = $sobj -band 0x3FFFFFF
+    # 正确对齐：清掉低 26 位得到 64MB 块基址
+    $blk = $sobj - ($sobj % 67108864)
     $rangeList += [PSCustomObject]@{ Base = ('0x{0:X}' -f $blk); Size = 67108864 }
-    $rangeList += [PSCustomObject]@{ Base = ('0x{0:X}' -f [Math]::Max(0, $blk - 67108864)); Size = 67108864 }
+    if ($blk -ge 67108864) {
+        $rangeList += [PSCustomObject]@{ Base = ('0x{0:X}' -f ($blk - 67108864)); Size = 67108864 }
+    }
     $rangeList += [PSCustomObject]@{ Base = ('0x{0:X}' -f ($blk + 67108864)); Size = 67108864 }
 }
 foreach ($rg in $rangeList) { Say ("  搜索范围 {0} +{1}MB" -f $rg.Base, [int]($rg.Size / 1MB)) 'DarkGray' }
@@ -177,8 +185,17 @@ function Get-Local {
     return $null
 }
 
-$local = Get-Local
-if (-not $local) { Say "找不到本地玩家（未进对局？）" 'Red'; return }
+Say "等待进入对局..." 'Yellow'
+$local = $null
+$waitSec = 0
+while (-not $local -and $waitSec -lt 900) {
+    $local = Get-Local
+    if (-not $local) {
+        $waitSec += 4
+        if (($waitSec % 40) -eq 0) { Say ("  等待中 {0}s" -f $waitSec) 'DarkGray' }
+    }
+}
+if (-not $local) { Say "15 分钟内未找到本地玩家，退出" 'Red'; return }
 Say ("本地玩家 0x{0:X}  team={1}  hp={2}" -f $local.Inst, $local.Team, $local.Hp) 'Cyan'
 
 $vtm = Game-ReadVtables -Ents @([PSCustomObject]@{ Inst = $local.Inst; Idx = $local.Idx; Serial = $local.Serial })
