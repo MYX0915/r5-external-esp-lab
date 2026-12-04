@@ -49,6 +49,8 @@
 param(
     [int]$Context = 69,
     [int]$Slot = 2,
+    [string]$Ctx1 = '',
+    [string]$Ctx3 = '',
     [string]$TeamBits = 'FFFFFFFF',
     [int]$MaxDist = 400,
     [int]$WatchSec = 8,
@@ -69,7 +71,11 @@ $OFF_CTX  = 0x2A0
 $OFF_BITS = 0x1E4
 $BK = 'C:\ProgramData\ctx_team_backup.txt'
 
-if ($Slot -lt 0 -or $Slot -gt 3) { Write-Host "Slot 必须是 0~3" -ForegroundColor Red; return }
+if ($Slot -lt 1 -or $Slot -gt 3) {
+    Write-Host "Slot 只能是 1~3。槽 0(+0x2A0) 由引擎每帧维护，硬写会导致游戏崩溃（已实测两次 215MB dump）。" -ForegroundColor Red
+    Write-Host "槽位布局：0=引擎维护  1=空闲  2=空闲  3=空闲" -ForegroundColor Gray
+    return
+}
 $targetOff = $OFF_CTX + $Slot
 $bitsVal = [Convert]::ToUInt32(($TeamBits -replace '^0[xX]', ''), 16)
 
@@ -199,6 +205,8 @@ for ($k = 0; $k -lt $enemies.Count; $k += 40) {
                 $ctxOrig[$enemies[$j].Inst]  = $c4
                 $bitsOrig[$enemies[$j].Inst] = [BitConverter]::ToUInt32($b4, 0)
                 $bkLines += ("{0} ctx {1} {2:X2}" -f $enemies[$j].Inst.ToString('X'), $Slot, $c4[$Slot])
+                if ($Ctx1) { $bkLines += ("{0} ctx 1 {1:X2}" -f $enemies[$j].Inst.ToString('X'), $c4[1]) }
+                if ($Ctx3) { $bkLines += ("{0} ctx 3 {1:X2}" -f $enemies[$j].Inst.ToString('X'), $c4[3]) }
                 $bkLines += ("{0} bits {1:X8}" -f $enemies[$j].Inst.ToString('X'), $bitsOrig[$enemies[$j].Inst])
             }
         }
@@ -221,6 +229,8 @@ foreach ($e in ($enemies | Select-Object -First 5)) {
 
 # ---------- 写入 ----------
 $ctxByte = [byte]$Context
+$b1 = if ($Ctx1) { [byte]::Parse(($Ctx1 -replace '^0[xX]',''), 'HexNumber') } else { $null }
+$b3 = if ($Ctx3) { [byte]::Parse(($Ctx3 -replace '^0[xX]',''), 'HexNumber') } else { $null }
 Write-Host ""
 if ($Hz -gt 0) {
     Write-Host ("高频维持 {0} Hz，持续 {1} 秒..." -f $Hz, $WatchSec) -ForegroundColor Yellow
@@ -238,9 +248,16 @@ if ($Hz -gt 0) {
     Write-Host ("  发送 {0} 次，{1:N0} Hz" -f $sent, ($sent / $sw.Elapsed.TotalSeconds)) -ForegroundColor Gray
 } else {
     Write-Host "单次写入两个字段..." -ForegroundColor Yellow
+    if ($null -ne $b1 -or $null -ne $b3) {
+        Write-Host ("  附带：槽1={0}  槽3={1}  （槽0 保持原值不碰）" -f `
+            $(if ($null -ne $b1) { "0x{0:X2}" -f $b1 } else { "不变" }), `
+            $(if ($null -ne $b3) { "0x{0:X2}" -f $b3 } else { "不变" })) -ForegroundColor Gray
+    }
     $w = @()
     foreach ($e in $enemies) {
         $w += @{ Addr = $e.Inst + $targetOff; Bytes = [byte[]]@($ctxByte) }
+        if ($null -ne $b1) { $w += @{ Addr = $e.Inst + $OFF_CTX + 1; Bytes = [byte[]]@($b1) } }
+        if ($null -ne $b3) { $w += @{ Addr = $e.Inst + $OFF_CTX + 3; Bytes = [byte[]]@($b3) } }
         $w += @{ Addr = $e.Inst + $OFF_BITS;  Bytes = [BitConverter]::GetBytes([uint32]$bitsVal) }
     }
     for ($k = 0; $k -lt $w.Count; $k += 40) {
@@ -262,12 +279,14 @@ for ($t = 0; $t -lt $WatchSec * 2; $t++) {
     }
     $rr2 = Drv-ReadBatch $ops2
     if (-not $rr2 -or ($rr2 -is [byte[]])) { continue }
-    $okC = 0; $okB = 0
+    $okC = 0; $okB = 0; $ok1 = 0; $ok3 = 0
     for ($j = 0; $j -lt $enemies.Count; $j++) {
         $iC = $j * 2; $iB = $iC + 1
         if ($rr2.Count -gt $iB -and $null -ne $rr2[$iC] -and $null -ne $rr2[$iB]) {
             $c4 = [byte[]]$rr2[$iC]; $b4 = [byte[]]$rr2[$iB]
             if ($c4.Length -ge 4 -and $c4[$Slot] -eq $ctxByte) { $okC++ }
+            if ($null -ne $b1 -and $c4.Length -ge 2 -and $c4[1] -eq $b1) { $ok1++ }
+            if ($null -ne $b3 -and $c4.Length -ge 4 -and $c4[3] -eq $b3) { $ok3++ }
             if ($b4.Length -ge 4 -and [BitConverter]::ToUInt32($b4,0) -eq $bitsVal) { $okB++ }
         }
     }
