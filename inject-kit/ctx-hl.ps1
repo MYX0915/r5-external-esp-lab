@@ -98,11 +98,21 @@ if ($Restore) {
     if ($insts.Count -eq 0) { Write-Host "记录为空" -ForegroundColor Green; return }
     Write-Host ("记录有 {0} 个实体，逐个校验 vtable 后还原" -f $insts.Count) -ForegroundColor Gray
 
-    $vtList = @{}
-    $r = Drv-ReadBatch @(@{ Addr = $insts[0]; Len = 8 }, @{ Addr = $insts[0]; Len = 8 })
-    # vtable 从本地玩家取，没有就不动
+    # 先把本地玩家的 vtable 取出来，用作还原校验依据
     $localVt = [uint64]0
-    if ($script:PlayerVt) { $localVt = $script:PlayerVt }
+    $lp = Get-LocalPlayer
+    if ($lp) {
+        for ($try = 0; $try -lt 10 -and -not $localVt; $try++) {
+            $vtm = Game-ReadVtables -Ents @([PSCustomObject]@{ Inst = $lp.Inst; Idx = $lp.Idx; Serial = $lp.Serial })
+            if ($vtm -and $null -ne $vtm[$lp.Inst]) { $localVt = $vtm[$lp.Inst] }
+            if (-not $localVt) { Start-Sleep -Milliseconds 400 }
+        }
+    }
+    if ($localVt -eq 0) {
+        Write-Host "取不到存在玩家的 vtable（游戏未运行？），为安全起见不执行写入" -ForegroundColor Yellow
+        return
+    }
+    Write-Host ("校验 vtable = 0x{0:X}" -f $localVt) -ForegroundColor DarkGray
 
     $written = 0; $skipped = 0
     for ($k = 0; $k -lt $insts.Count; $k += 40) {
