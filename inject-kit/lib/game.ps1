@@ -35,8 +35,8 @@ $script:G_OFF = @{
     LifeState   = 0x698   # 实体：m_lifeState
     Camera      = 0x1F78  # 实体：camera_origin (3 float)
     Angles      = 0x1F84  # 实体：pitch / yaw (2 float)
-    Origin      = 0x376C  # 实体：origin (3 float)
-    Origin2     = 0x978   # 实体：坐标候选 1
+    Origin      = 0x7830  # 实体：origin (3 float)，其他玩家用这个
+    Origin2     = 0x376C  # 实体：本地玩家专用坐标
     Origin3     = 0x7830  # 实体：坐标候选 2
     Pos         = 0x170   # 实体：m_vecAbsOrigin (3 float)
 
@@ -194,7 +194,7 @@ function Game-ReadOrigin {
 
     if (-not $Ents -or $Ents.Count -eq 0) { return @{} }
     # 三个候选偏移，与驱动的 ReadEntPos 保持一致
-    $candOff = @(0x978, 0x7830, 0x376C)
+    $candOff = @(0x7830)   # 只用这个：其他玩家的 m_vecAbsOrigin，其它偏移会返回垃圾值
     $res = @{}
     $i = 0
     while ($i -lt $Ents.Count) {
@@ -207,16 +207,19 @@ function Game-ReadOrigin {
         $r = Drv-ReadBatch $ops
         for ($k = 0; $k -lt $chunk.Count; $k++) {
             $pick = $null
-            for ($c = 0; $c -lt 3; $c++) {
-                $idx = $k * 3 + $c
+            for ($c = 0; $c -lt $candOff.Count; $c++) {
+                $idx = $k * $candOff.Count + $c
                 if ($idx -ge $r.Count -or $null -eq $r[$idx]) { continue }
                 if ($r[$idx].Length -lt 12) { continue }
                 $x = [BitConverter]::ToSingle($r[$idx], 0)
                 $y = [BitConverter]::ToSingle($r[$idx], 4)
                 $z = [BitConverter]::ToSingle($r[$idx], 8)
-                if ([double]::IsNaN($x) -or [double]::IsNaN($y)) { continue }
-                if ([Math]::Abs($x) -lt 100 -and [Math]::Abs($y) -lt 100) { continue }   # 原点/未生成
-                if ([Math]::Abs($x) -gt 100000 -or [Math]::Abs($y) -gt 100000) { continue }
+                if ([double]::IsNaN($x) -or [double]::IsNaN($y) -or [double]::IsNaN($z)) { continue }
+                # 拒绝 (0,0,0) 与未生成
+                if ([Math]::Abs($x) -lt 1.0 -and [Math]::Abs($y) -lt 1.0 -and [Math]::Abs($z) -lt 1.0) { continue }
+                if ([Math]::Abs($x) -gt 60000 -or [Math]::Abs($y) -gt 60000 -or [Math]::Abs($z) -gt 60000) { continue }
+                if ([Math]::Abs($x) -lt 100 -and [Math]::Abs($y) -lt 100 -and [Math]::Abs($z) -lt 100) { continue }
+                if ([Math]::Abs($y) -lt 0.5) { continue }   # y 恰好为 0 是退化值
                 $pick = [PSCustomObject]@{ X = $x; Y = $y; Z = $z }
                 break
             }
