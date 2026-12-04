@@ -54,6 +54,10 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'lib\drv.ps1')
 . (Join-Path $here 'lib\game.ps1')
 
+# row 69 目标 functionBits = 0xC040A90C（shouldDraw + postProcess）
+# 注意：PowerShell 会把 0xC040A90C 解析成负 int32，不能直接 [uint32] 转换，
+# 所以直接写小端字节。
+$script:RowBitsBytes = [byte[]](0x0C, 0xA9, 0x40, 0xC0)
 $OFF_CTX = 0x2A0
 $NULL_CTX = [byte[]](0xFF, 0xFF, 0xFF, 0xFF)
 $CTX_BYTES = [byte[]](
@@ -167,13 +171,15 @@ try {
         }
 
         # 每轮重新应用行配置：引擎会把 functionBits 改回原始值
-        {
+        $tv = $script:RowTblCache
+        if (-not $tv) {
             $tv = (Get-Content 'C:\ProgramData\hl_tbl.txt' -Raw -ErrorAction SilentlyContinue).Trim()
-            if ($tv -match '^[0-9A-Fa-f]+$') {
-                $tb = [Convert]::ToUInt64($tv, 16)
-                $ra = $tb + [uint64]$Context * [uint64]0x34
-                [void](Drv-WriteBatch @(@{ Addr = $ra; Bytes = [BitConverter]::GetBytes([uint32]0xC040A90C) }))
-            }
+            if ($tv -match '^[0-9A-Fa-f]+$') { $script:RowTblCache = $tv } else { $tv = '' }
+        }
+        if ($tv) {
+            $tb = [Convert]::ToUInt64($tv, 16)
+            $ra = $tb + [uint64]$Context * [uint64]0x34
+            [void](Drv-WriteBatch @(@{ Addr = $ra; Bytes = $script:RowBitsBytes }))
         }
 
         # 写 context（同时校验 vtable）

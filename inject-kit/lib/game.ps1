@@ -210,6 +210,7 @@ function Game-ReadOrigin {
             for ($c = 0; $c -lt 3; $c++) {
                 $idx = $k * 3 + $c
                 if ($idx -ge $r.Count -or $null -eq $r[$idx]) { continue }
+                if ($r[$idx].Length -lt 12) { continue }
                 $x = [BitConverter]::ToSingle($r[$idx], 0)
                 $y = [BitConverter]::ToSingle($r[$idx], 4)
                 $z = [BitConverter]::ToSingle($r[$idx], 8)
