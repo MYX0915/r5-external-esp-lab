@@ -44,6 +44,7 @@ param(
     [switch]$Restore
 )
 
+
 $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 chcp 65001 | Out-Null
@@ -163,6 +164,16 @@ try {
                 }
             }
             $lastRefresh = $now
+        }
+
+        # 每轮重新应用行配置：引擎会把 functionBits 改回原始值
+        {
+            $tv = (Get-Content 'C:\ProgramData\hl_tbl.txt' -Raw -ErrorAction SilentlyContinue).Trim()
+            if ($tv -match '^[0-9A-Fa-f]+$') {
+                $tb = [Convert]::ToUInt64($tv, 16)
+                $ra = $tb + [uint64]$Context * [uint64]0x34
+                [void](Drv-WriteBatch @(@{ Addr = $ra; Bytes = [BitConverter]::GetBytes([uint32]0xC040A90C) }))
+            }
         }
 
         # 写 context（同时校验 vtable）
