@@ -236,6 +236,7 @@ while ((Get-Date) -lt $deadline) {
             foreach ($k in $f.Keys) {
                 $e = $f[$k]
                 if ($e.Hp -le 0 -or $e.Hp -gt 300) { continue }
+                if ($e.Team -lt 1 -or $e.Team -gt 60) { continue }   # 排除未初始化实体
                 if ($e.Team -eq $local.Team) { continue }
                 $enemies += [PSCustomObject]@{ Inst = $k; Hp = $e.Hp }
             }
@@ -248,20 +249,44 @@ while ((Get-Date) -lt $deadline) {
 
     if ($enemies.Count -eq 0) { Start-Sleep -Milliseconds 300; continue }
 
+    # 同时读 vtable 与 TeamBits：实体可能已被回收，
+    # 地址被别的对象复用，必须校验 vtable 才能信这个值
     $ops = @()
-    foreach ($e in $enemies) { $ops += @{ Addr = $e.Inst + 0x1E4; Len = 4 } }
+    foreach ($e in $enemies) {
+        $ops += @{ Addr = $e.Inst;           Len = 8 }   # 偶数下标 = vtable
+        $ops += @{ Addr = $e.Inst + 0x1E4;   Len = 4 }   # 奇数下标 = TeamBits
+    }
     $r = Drv-ReadBatch $ops
     $poll++
 
     $changed = $null
+    $deadCount = 0
     for ($k = 0; $k -lt $enemies.Count; $k++) {
-        $bits = 0
-        if (-not ($r -is [byte[]]) -and $r.Count -gt $k -and $null -ne $r[$k] -and $r[$k].Length -ge 4) {
-            $bits = [BitConverter]::ToUInt32($r[$k], 0)
-        }
+        $iVt   = $k * 2
+        $iBits = $k * 2 + 1
+        if ($r -is [byte[]]) { break }
+        if ($r.Count -le $iBits -or $null -eq $r[$iVt] -or $null -eq $r[$iBits]) { continue }
+
+        # vtable 校验：不匹配说明实体已回收 / 地址被复用
+        $vNow = [BitConverter]::ToUInt64($r[$iVt], 0)
+        if ($vNow -ne $vt) { $deadCount++; continue }
+
+        $bits = [BitConverter]::ToUInt32($r[$iBits], 0)
         $key = $enemies[$k].Inst
         if (-not $prevBits.ContainsKey($key)) { $prevBits[$key] = $bits; continue }
-        if ($bits -ne $prevBits[$key]) { $changed = [PSCustomObject]@{ Inst = $key; From = $prevBits[$key]; To = $bits }; $prevBits[$key] = $bits; break }
+        if ($bits -ne $prevBits[$key]) {
+            # 只有合理的 bit 位组合才算触发（避免 float 垃圾值）
+            $okFrom = ($prevBits[$key] -eq 0 -or $prevBits[$key] -lt 0x100000)
+            $okTo   = ($bits -eq 0 -or $bits -lt 0x100000)
+            if ($okFrom -and $okTo) {
+                $changed = [PSCustomObject]@{ Inst = $key; From = $prevBits[$key]; To = $bits }
+            }
+            $prevBits[$key] = $bits
+            if ($changed) { break }
+        }
+    }
+    if ($deadCount -gt 0 -and (($poll % 200) -eq 0)) {
+        Say ("  （{0} 个实体已回收，跳过）" -f $deadCount) 'DarkGray'
     }
 
     if ($changed) {
