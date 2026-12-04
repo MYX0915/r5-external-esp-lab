@@ -16090,3 +16090,125 @@ submit 函数族无人调用，说明「渲染提交」这条链在外部很难�
 
 **如果继续走路线 A，第一步应该是 dump .text 到磁盘**，
 后面的分析全部在 IDA/objdump 里做，不再用手搓脚本。
+
+### 208.36 突破性发现：完整的高亮原生接口清单（2026-12-05 01:05）
+
+从 `.rdata` 段提取全部 53060 条字符串后筛选，挖到了完整的原生函数名与枚举名。
+
+**按队伍控制的核心接口**
+
+```
+HighlightEnableForTeam            ← 按队伍启用高亮
+HighlightDisableForTeam           ← 按队伍禁用
+HighlightSetTeamBitField          ← 设置队伍位字段
+IsHighlightEnabledForTeam         ← 我们一直在找的那个校验函数
+```
+
+**队伍要求枚举（关键）**
+
+```
+HIGHLIGHT_FLAG_REQUIRE_SAME_TEAM
+HIGHLIGHT_FLAG_REQUIRE_DIFFERENT_TEAM
+HIGHLIGHT_FLAG_REQUIRE_FRIENDLY_TEAM
+HIGHLIGHT_FLAG_REQUIRE_ENEMY_TEAM
+HIGHLIGHT_FLAG_TEAM_AGNOSTIC        ← 「不做队伍检查」
+```
+
+这组标志位对应高亮行的 `flags`（行结构 +0x2C）。
+
+**完整的高亮状态接口**
+
+```
+Highlight_Enable / ResetFlags / SetFlag / GetFlag
+Highlight_SetGenericHighlightContext / GetGenericHighlightContext
+Highlight_SetCurrentContext / GetCurrentContext
+Highlight_SetInheritHighlight / GetInheritHighlight
+Highlight_ShowOutline / HideOutline / ShowInside / HideInside
+Highlight_SetVisibilityType
+Highlight_SetNearFadeDist / GetNearFadeDist
+Highlight_SetFarFadeDist  / GetFarFadeDist
+Highlight_SetFadeInTime / SetFadeOutTime / SetLifeTime
+Highlight_GetCurrentOutlineOpacity / GetCurrentInsideOpacity
+Highlight_PushPingedState / PopPingedState
+Highlight_OverrideParam / ClearOverrideParam
+CopyHighlightState
+```
+
+**highlight 相关的 netvar 字段（全部）**
+
+```
+m_highlightGenericContexts[0]    0x2A0   4 个 1 字节槽位
+m_highlightTeamBits[0]           0x1E4   队伍位字段
+m_highlightTeamIndex[0]          0x1D4   队伍索引
+m_highlightFocused
+m_highlightFadeDuration[0]
+m_highlightFadeParity
+```
+
+### 208.37 关键推论：m_highlightTeamBits 是队伍位字段
+
+之前我们通过 RVA 0x2017CE8 的反汇编判定 +0x1E4 是「实体句柄」，
+并据此认为偏移表命名错误。**现在需要修正这个结论**：
+
+```
+偏移表 L774-776 属于同一个 DT 类：
+  m_highlightGenericContexts = 0x2a0    ← 已实测正确（写入生效）
+  m_highlightTeamBits        = 0x1e4
+  m_highlightTeamIndex       = 0x1d4
+
+既然 0x2A0 在这个类里是对的，那么同一块的 0x1E4 / 0x1D4 大概率也是对的。
+RVA 0x2017CE8 那段代码操作的应该是**另一个类**的 +0x1E4（偏移复用），
+不能反过来否定偏移表。
+```
+
+而且 netvar 名字带 `[0]` 后缀（`m_highlightTeamBits[0]`），
+说明它是**数组/位字段**，正好对应 `HighlightSetTeamBitField` 这个接口。
+
+**`IsHighlightEnabledForTeam(contextId, team)` 很可能就是读这个位字段：**
+某位为 1 表示「该队伍可以看见这个 context 的高亮」。
+
+### 208.38 下次对局要做的验证（优先级最高）
+
+**测试设计**
+
+```
+① 进真实对局
+② 对敌人实体：
+   · 槽 2(+0x2A2) = 0x45       （context，已验证能稳定保持）
+   · +0x1E4 = 0xFFFFFFFF        （队伍位字段全开）
+③ 观察是否渲染
+
+如果渲染 → 找到根因，A 路线打通
+  后续收窄：只开自己队伍那一位（比如 1<<2 或 1<<(team-1)）
+如果仍不渲染 → 位字段不是开关，转 208.36 里的 flag 枚举方向
+```
+
+**为什么这次值得试**
+
+```
+之前写 +0x1E4 时：
+  · 只写过 4 这种小值（在假人上测试）
+  · 或者根本没和槽位一起配合写过
+  · 而且当时还没意识到它是位字段
+
+这次是「槽位 context + 队伍位字段全开」的组合，
+正好对应 HighlightEnableForTeam + Highlight_SetGenericHighlightContext 两个接口的作用。
+```
+
+**安全**
+
+```
+只写单个 dword（+0x1E4），有备份可回滚
+不影响 m_iTeamNum，没有 UI 污染风险
+```
+
+### 208.39 已提取的资产
+
+```
+C:\ProgramData\rdata_all.txt   53060 条 .rdata 字符串（可用于后续关键词检索）
+C:\ProgramData\rdata_str.txt   156 条渲染相关筛选结果
+callscan.ps1                   扫 E8 调用点（44.6MB / 6.2 秒）
+```
+
+**这个字符串库价值很大**：以后要找任何原生接口、枚举名、cvar，
+先在本地的 rdata_all.txt 里 grep，比 findstr 快几百倍，且不依赖游戏运行。
