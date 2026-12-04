@@ -87,19 +87,48 @@ function Get-LocalPlayer {
 
 # ---------- 清理模式 ----------
 if ($Restore) {
-    Write-Host "清理：把所有玩家实体的 context 写回 0xFFFFFFFF" -ForegroundColor Yellow
-    $mb = Drv-ModuleBase
-    $all = Game-AllEntities -ModBase $mb -ArrSize 0x200000
-    if (-not $all -or $all.Count -eq 0) { Write-Host "实体列表为空" -ForegroundColor Red; return }
-    $written = 0
-    for ($k = 0; $k -lt $all.Count; $k += 40) {
-        $end = [Math]::Min($k + 39, $all.Count - 1)
-        $ops = @()
-        for ($j = $k; $j -le $end; $j++) { $ops += @{ Addr = $all[$j].Inst + $OFF_CTX; Bytes = $NULL_CTX } }
-        [void](Drv-WriteBatch $ops)
-        $written += $ops.Count
+    Write-Host "清理：只还原本脚本真正修改过的实体" -ForegroundColor Yellow
+    $listFile = 'C:\ProgramData\ctx_modified.txt'
+    if (-not (Test-Path $listFile)) { Write-Host "没有修改记录，无需清理" -ForegroundColor Green; return }
+    $insts = @()
+    foreach ($l in (Get-Content $listFile -ErrorAction SilentlyContinue)) {
+        $t = $l.Trim()
+        if ($t -match '^[0-9A-Fa-f]+$') { $insts += [Convert]::ToUInt64($t, 16) }
     }
-    Write-Host ("已清理 {0} 个实体" -f $written) -ForegroundColor Green
+    if ($insts.Count -eq 0) { Write-Host "记录为空" -ForegroundColor Green; return }
+    Write-Host ("记录有 {0} 个实体，逐个校验 vtable 后还原" -f $insts.Count) -ForegroundColor Gray
+
+    $vtList = @{}
+    $r = Drv-ReadBatch @(@{ Addr = $insts[0]; Len = 8 }, @{ Addr = $insts[0]; Len = 8 })
+    # vtable 从本地玩家取，没有就不动
+    $localVt = [uint64]0
+    if ($script:PlayerVt) { $localVt = $script:PlayerVt }
+
+    $written = 0; $skipped = 0
+    for ($k = 0; $k -lt $insts.Count; $k += 40) {
+        $end = [Math]::Min($k + 39, $insts.Count - 1)
+        $chunk = $insts[$k..$end]
+        # 先读 vtable 校验，不对就跳过
+        $opsV = @()
+        foreach ($x in $chunk) { $opsV += @{ Addr = $x; Len = 8 } }
+        $rv = Drv-ReadBatch $opsV
+        $opsW = @()
+        for ($j = 0; $j -lt $chunk.Count; $j++) {
+            $v = $null
+            if ($rv -and -not ($rv -is [byte[]]) -and $rv.Count -gt $j -and $null -ne $rv[$j] -and $rv[$j].Length -ge 8) {
+                $v = [BitConverter]::ToUInt64($rv[$j], 0)
+            }
+            if ($null -eq $v) { $skipped++; continue }
+            if ($localVt -ne 0 -and $v -ne $localVt) { $skipped++; continue }
+            $opsW += @{ Addr = $chunk[$j] + $OFF_CTX; Bytes = $NULL_CTX }
+        }
+        if ($opsW.Count -gt 0) {
+            [void](Drv-WriteBatch $opsW)
+            $written += $opsW.Count
+        }
+    }
+    Remove-Item $listFile -Force -ErrorAction SilentlyContinue
+    Write-Host ("已还原 {0} 个，跳过 {1} 个（实体已失效）" -f $written, $skipped) -ForegroundColor Green
     return
 }
 
@@ -120,10 +149,16 @@ for ($w = 0; $w -lt 120 -and -not $local; $w++) {
 if (-not $local) { Write-Host "未找到本地玩家" -ForegroundColor Red; return }
 Write-Host ("本地玩家 0x{0:X}  team={1}" -f $local.Inst, $local.Team) -ForegroundColor Cyan
 
-$vtm = Game-ReadVtables -Ents @([PSCustomObject]@{ Inst = $local.Inst; Idx = $local.Idx; Serial = $local.Serial })
-$vt = $vtm[$local.Inst]
-if (-not $vt) { Write-Host "vtable 读取失败" -ForegroundColor Red; return }
+# vtable 读取会偶发失败（驱动大块读取的已知问题），重试到成功
+$vt = [uint64]0
+for ($try = 0; $try -lt 15 -and -not $vt; $try++) {
+    $vtm = Game-ReadVtables -Ents @([PSCustomObject]@{ Inst = $local.Inst; Idx = $local.Idx; Serial = $local.Serial })
+    if ($vtm -and $null -ne $vtm[$local.Inst]) { $vt = $vtm[$local.Inst] }
+    if (-not $vt) { Start-Sleep -Milliseconds 500 }
+}
+if (-not $vt) { Write-Host "vtable 读取失败（已重试 15 次）" -ForegroundColor Red; return }
 Write-Host ("vtable 0x{0:X}" -f $vt) -ForegroundColor DarkGray
+$script:PlayerVt = $vt
 
 Write-Host ""
 Write-Host ("context = {0}   距离上限 = {1} 米   刷新 = {2}s   写入间隔 = {3}ms" -f $Context, $MaxDist, $RefreshSec, $TickMs) -ForegroundColor Green
@@ -136,6 +171,8 @@ $localTeam = $local.Team
 $tick = 0
 $writtenTotal = 0
 $script:enumFail = 0
+$script:Modified = @{}
+$script:ModFile = 'C:\ProgramData\ctx_modified.txt'
 
 try {
     while ($true) {
@@ -228,6 +265,7 @@ try {
                     $cur = [BitConverter]::ToUInt32($r[$iC], 0)
                     if ($cur -ne $CTX_U32) {
                         $valid += @{ Addr = $enemies[$k].Inst + $OFF_CTX; Bytes = $CTX_BYTES }
+                        $script:Modified[$enemies[$k].Inst] = $true
                     }
                 }
             }
@@ -242,6 +280,12 @@ try {
 
         $tick++
         if (($tick % 25) -eq 0) {
+            try {
+                if ($script:Modified.Count -gt 0) {
+                    ($script:Modified.Keys | ForEach-Object { $_.ToString('X') }) |
+                        Set-Content -Path $script:ModFile -Encoding ASCII -ErrorAction SilentlyContinue
+                }
+            } catch { }
             Write-Host ("  [{0:HH:mm:ss}] 敌人 {1} 个   累计写入 {2}" -f $now, $enemies.Count, $writtenTotal) -ForegroundColor DarkGray
         }
         Start-Sleep -Milliseconds $TickMs
@@ -249,13 +293,28 @@ try {
 } finally {
     Write-Host ""
     Write-Host "停止，正在清理..." -ForegroundColor Yellow
-    if ($enemies.Count -gt 0) {
-        $ops = @()
-        foreach ($e in $enemies) { $ops += @{ Addr = $e.Inst + $OFF_CTX; Bytes = $NULL_CTX } }
-        for ($k = 0; $k -lt $ops.Count; $k += 40) {
-            $end = [Math]::Min($k + 39, $ops.Count - 1)
-            [void](Drv-WriteBatch $ops[$k..$end])
+    $insts = @($script:Modified.Keys)
+    if ($insts.Count -gt 0 -and $script:PlayerVt) {
+        $n = 0
+        for ($k = 0; $k -lt $insts.Count; $k += 40) {
+            $end = [Math]::Min($k + 39, $insts.Count - 1)
+            $chunk = $insts[$k..$end]
+            # 先校验 vtable，实体已失效就不动
+            $opsV = @()
+            foreach ($x in $chunk) { $opsV += @{ Addr = $x; Len = 8 } }
+            $rv = Drv-ReadBatch $opsV
+            $opsW = @()
+            for ($j = 0; $j -lt $chunk.Count; $j++) {
+                if ($rv -and -not ($rv -is [byte[]]) -and $rv.Count -gt $j -and $null -ne $rv[$j] -and $rv[$j].Length -ge 8) {
+                    if ([BitConverter]::ToUInt64($rv[$j], 0) -eq $script:PlayerVt) {
+                        $opsW += @{ Addr = $chunk[$j] + $OFF_CTX; Bytes = $NULL_CTX }
+                    }
+                }
+            }
+            if ($opsW.Count -gt 0) { [void](Drv-WriteBatch $opsW); $n += $opsW.Count }
         }
+        Write-Host ("已还原 {0} 个实体" -f $n) -ForegroundColor Green
+    } else {
+        Write-Host "没有需要还原的实体" -ForegroundColor Green
     }
-    Write-Host "已清理" -ForegroundColor Green
 }
