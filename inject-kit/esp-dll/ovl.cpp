@@ -1,11 +1,17 @@
-// ovl.cpp -- external ESP overlay: ImGui + D3D11 layered window + kernel shared memory
+// ovl.cpp -- external ESP overlay
+//   D3D11 分层窗口 + ImGui，数据来自驱动共享内存
 //
-// 视觉规范 v1.0
-//   敌人 #FF3B3B / 友方 #4A9DFF / 物资 #FFD166 / 补给仓 #3FFFB5 / 死亡盒 #B794F6
-//   距离分级：0~50 完整  50~150 简化  150~300 极简  >300 关闭
-//   绘制顺序：连线 -> 方框 -> 血条/图标 -> 文字 -> 菜单
+// 性能设计（对应 UC 社区主流方案第 1/2/3 名）
+//   ① 双线程分离
+//        数据线程：读共享内存 -> W2S 投影 -> 写入 DrawCmd 列表，锁 60Hz
+//        渲染线程：只按 DrawCmd 列表绘制 + Present，不做任何内存读取和矩阵运算
+//   ② 渲染锁帧（默认 60），不再无限 while 全速跑
+//   ③ SetWindowPos 只在游戏窗口位置/尺寸变化时调用
+//        （每帧调用会强制 DWM 反复重整合屏，是隐形掉帧主因）
+//   ④ 分层窗口属性只在初始化设置一次
+//   ⑤ 调试文字默认关闭，F1 可开关
 //
-// 数据来自驱动共享内存 Global\mdump_shmV1（布局必须与 test/mdump.c 的 SHM 一致）
+// 快捷键：INSERT 菜单   F1 调试信息   END 退出
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -24,14 +30,10 @@
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 
-// ---------------- 共享内存布局 ----------------
-#define SHM_NAME    L"Global\\mdump_shmV1"
+// ---------------- 共享内存布局（必须与 test/mdump.c 一致）----------------
+#define SHM_MAGIC_ 0x4853444DUL
 #define SHM_MAXENT  256
-#define SHM_BONEMAX 18
-#ifndef SHM_MAGIC
-#define SHM_MAGIC 0x4853444DUL
-#endif
-#define SHM_VER_EXPECT 2   // 驱动侧 SHM_ENT 64 字节 / SHM_MAXENT 128
+#define SHM_VERSION 2
 
 #pragma pack(push, 8)
 struct SHM_ENT {
@@ -39,45 +41,57 @@ struct SHM_ENT {
     float X, Y, Z;             // +0x08
     int   Hp;                  // +0x14
     int   Team;                // +0x18
-    unsigned long Kind;        // +0x1C 0=玩家 1=物资 2=交互物 3=其它
+    unsigned long Kind;        // +0x1C 0=玩家 1=物资 2=交互 3=其它
     char  Name[24];            // +0x20
     unsigned long Pad[2];      // +0x38
-};                             // 64 字节
-
+};
 struct SHM_HDR {
     volatile LONG Seq;         // +0x00
     unsigned long Magic;       // +0x04
     unsigned long Version;     // +0x08
     unsigned long Count;       // +0x0C
     float Cam[3];              // +0x10
-    float Ang[3];              // +0x1C  [0]=pitch [1]=yaw
+    float Ang[3];              // +0x1C
     float Pos[3];              // +0x28
     unsigned long Pad0;        // +0x34
     unsigned long long LocalInst; // +0x38
     unsigned long long Tick;      // +0x40
     unsigned long Ok;          // +0x48
     unsigned long Pad1;        // +0x4C
-    SHM_ENT Ent[SHM_MAXENT];   // +0x50   128*64 = 0x2000 -> 0x2050
+    SHM_ENT Ent[SHM_MAXENT];   // +0x50
 };
 #pragma pack(pop)
 
-struct Snap {
-    unsigned long count, ok;
-    float cam[3], ang[3];
-    SHM_ENT ent[SHM_MAXENT];
+// ---------------- 视觉规范 ----------------
+#define COL_ENEMY   IM_COL32(255, 59, 59, 255)
+#define COL_TEAM    IM_COL32(74, 157, 255, 255)
+#define COL_LOOT    IM_COL32(255, 209, 102, 255)
+#define COL_SUPPLY  IM_COL32(63, 255, 181, 255)
+#define COL_TRAP    IM_COL32(183, 148, 246, 255)
+#define COL_TEXT    IM_COL32(255, 255, 255, 255)
+#define COL_DEBUG   IM_COL32(0, 255, 180, 200)
+
+#define ENT_HEIGHT  72.0f          // Apex 站立高度（世界单位）
+
+// ---------------- 线程间数据（数据线程写，渲染线程读）----------------
+struct DrawCmd {
+    float sx;          // 水平中心
+    float syFeet;      // 脚底屏幕 y
+    float syHead;      // 头顶屏幕 y
+    float boxW;
+    float distM;
+    int   hp;
+    int   team;
+    unsigned long kind;
+    bool  enemy;
+    char  name[24];
 };
 
-// ---------------- 视觉规范 ----------------
-#define COL_ENEMY     IM_COL32(255, 59, 59, 255)    // #FF3B3B
-#define COL_TEAM      IM_COL32(74, 157, 255, 255)   // #4A9DFF
-#define COL_LOOT      IM_COL32(255, 209, 102, 255)  // #FFD166
-#define COL_SUPPLY    IM_COL32(63, 255, 181, 255)   // #3FFFB5
-#define COL_TRAP      IM_COL32(183, 148, 246, 255)  // #B794F6
-#define COL_TEXT      IM_COL32(255, 255, 255, 255)  // #FFFFFF
-#define COL_DEBUG     IM_COL32(0, 255, 180, 200)
-
-// Apex 角色站立高度（世界单位）。m_vecAbsOrigin 是脚底，头顶要自己加。
-#define ENT_HEIGHT    72.0f
+static DrawCmd      g_cmd[SHM_MAXENT];
+static int          g_cmdCount = 0;
+static SRWLOCK      g_cmdLock  = SRWLOCK_INIT;
+static volatile LONG g_dataFrames = 0;
+static volatile LONG g_running = 1;
 
 // ---------------- 全局 ----------------
 static ID3D11Device*           g_dev = nullptr;
@@ -86,26 +100,27 @@ static IDXGISwapChain*         g_sc = nullptr;
 static ID3D11RenderTargetView* g_rtv = nullptr;
 static HWND                    g_win = nullptr;
 static HWND                    g_game = nullptr;
+static bool                    g_shmBad = false;
 
-static bool     g_shm_bad = false;
 static HANDLE   g_map = nullptr;
 static SHM_HDR* g_shm = nullptr;
 
 static int g_w = 0, g_h = 0;
 
-// 可调参数（菜单里改）
-static float g_fovH      = 90.0f;
-static float g_maxEnt    = 300.0f;   // 玩家最大距离
-static float g_maxLoot   = 120.0f;   // 物资最大距离
-static float g_thick     = 1.5f;
-static bool  g_enemy     = true;
-static bool  g_team      = true;
-static bool  g_snap      = true;
-static int   g_snapMax   = 3;
-static bool  g_loot      = true;
-static bool  g_headDot   = true;
-static bool  g_showMenu  = false;
-static bool  g_debug     = true;
+// 可调参数
+static float g_fovH     = 90.0f;
+static float g_maxEnt   = 300.0f;
+static float g_maxLoot  = 120.0f;
+static float g_thick    = 1.5f;
+static int   g_fpsCap   = 60;
+static bool  g_enemyBox = true;
+static bool  g_teamBox  = true;
+static bool  g_snap     = true;
+static int   g_snapMax  = 3;
+static bool  g_loot     = true;
+static bool  g_headDot  = true;
+static bool  g_showMenu = false;
+static bool  g_debug    = false;
 
 static void Log(const char* fmt, ...)
 {
@@ -120,8 +135,6 @@ static void Log(const char* fmt, ...)
 }
 
 // ---------------- 共享内存 ----------------
-// 驱动每代写自己的段，并把这个代号发布到 mdump_shm_current。
-// 先读代号再打开对应段，旧实例（无法卸载）写自己的段也不会污染。
 static bool ShmOpen()
 {
     wchar_t name[64] = { 0 };
@@ -134,51 +147,26 @@ static bool ShmOpen()
         unsigned long* cv = (unsigned long*)MapViewOfFile(cur, FILE_MAP_READ, 0, 0, 8);
         if (cv) {
             unsigned long magic = cv[0], gen = cv[1];
-            if (magic == SHM_MAGIC && gen > 0 && gen < 100000) {
+            if (magic == SHM_MAGIC_ && gen > 0 && gen < 100000) {
                 swprintf_s(name, L"Global\\mdump_shm_v%lu", gen);
                 g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
-                if (!g_map) {
-                    swprintf_s(name, L"mdump_shm_v%lu", gen);
-                    g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
-                }
             }
             UnmapViewOfFile(cv);
         }
         CloseHandle(cur);
     }
-    if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, SHM_NAME);
+    if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\mdump_shmV1");
     if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shmV1");
     if (!g_map) return false;
+
     g_shm = (SHM_HDR*)MapViewOfFile(g_map, FILE_MAP_READ, 0, 0, sizeof(SHM_HDR));
     if (!g_shm) { CloseHandle(g_map); g_map = nullptr; return false; }
-    Log("shm ok magic=0x%X ver=%lu", g_shm->Magic, g_shm->Version);
-    if (g_shm->Version != SHM_VER_EXPECT) {
-        Log("shm VERSION MISMATCH: got %lu expect %d (driver too old)", g_shm->Version, SHM_VER_EXPECT);
-        g_shm_bad = true;
-    } else {
-        g_shm_bad = false;
-    }
+    g_shmBad = (g_shm->Magic != SHM_MAGIC_ || g_shm->Version != SHM_VERSION);
+    Log("shm ok magic=0x%X ver=%lu%s", g_shm->Magic, g_shm->Version, g_shmBad ? " MISMATCH" : "");
     return true;
 }
 
-static bool ShmRead(Snap& s)
-{
-    if (!g_shm) return false;
-    for (int t = 0; t < 4; t++) {
-        LONG a = g_shm->Seq;
-        if (a & 1) { YieldProcessor(); continue; }
-        s.count = g_shm->Count;
-        s.ok = g_shm->Ok;
-        memcpy(s.cam, g_shm->Cam, sizeof(s.cam));
-        memcpy(s.ang, g_shm->Ang, sizeof(s.ang));
-        if (s.count > SHM_MAXENT) s.count = SHM_MAXENT;
-        memcpy(s.ent, g_shm->Ent, sizeof(SHM_ENT) * s.count);
-        if (g_shm->Seq == a) return true;
-    }
-    return false;
-}
-
-// ---------------- 找游戏窗口 ----------------
+// ---------------- 游戏窗口 ----------------
 static BOOL CALLBACK EnumProc(HWND h, LPARAM lp)
 {
     DWORD pid = 0;
@@ -203,6 +191,117 @@ static HWND FindGame()
     return h;
 }
 
+// ---------------- 投影 ----------------
+struct Proj { float fx, fy; };
+
+static bool W2S(const float cam[3], const float ang[3], float wx, float wy, float wz,
+                const Proj& pr, int sw, int sh, float& ox, float& oy)
+{
+    float dx = wx - cam[0], dy = wy - cam[1], dz = wz - cam[2];
+    float horiz = sqrtf(dx * dx + dy * dy);
+    if (horiz < 1.0f) return false;
+    float tYaw = atan2f(dy, dx) * 180.0f / 3.14159265f;
+    float tPitch = -atan2f(dz, horiz) * 180.0f / 3.14159265f;
+    float dYaw = tYaw - ang[1];
+    while (dYaw > 180.0f) dYaw -= 360.0f;
+    while (dYaw < -180.0f) dYaw += 360.0f;
+    float dPitch = tPitch - ang[0];
+    if (fabsf(dYaw) > 85.0f) return false;
+    ox = (sw / 2.0f) + tanf(dYaw * 3.14159265f / 180.0f) * pr.fx;
+    oy = (sh / 2.0f) - tanf(dPitch * 3.14159265f / 180.0f) * pr.fy;
+    return true;
+}
+
+static ImU32 HpColor(float frac)
+{
+    if (frac < 0.0f) frac = 0.0f;
+    if (frac > 1.0f) frac = 1.0f;
+    int r, g;
+    if (frac < 0.5f) { r = 255; g = (int)(frac * 2.0f * 214.0f); }
+    else { r = (int)(255.0f - (frac - 0.5f) * 2.0f * 196.0f); g = 255; }
+    return IM_COL32(r, g, 59, 255);
+}
+
+// ================= 数据线程：读共享内存 + 投影 =================
+static DWORD WINAPI DataThread(LPVOID)
+{
+    Log("data thread start");
+    while (g_running) {
+        DWORD t0 = GetTickCount();
+
+        if (!g_shm && !ShmOpen()) { Sleep(200); continue; }
+
+        int sw = g_w, sh = g_h;
+        if (sw <= 0 || sh <= 0) { Sleep(50); continue; }
+
+        // 快照（Seq 双读防撕裂）
+        static SHM_HDR snap;
+        bool got = false;
+        for (int t = 0; t < 3; t++) {
+            LONG a = g_shm->Seq;
+            if (a & 1) { YieldProcessor(); continue; }
+            memcpy(&snap, (const void*)g_shm, sizeof(SHM_HDR));
+            if (g_shm->Seq == a) { got = true; break; }
+        }
+        if (!got) { Sleep(1); continue; }
+
+        int n = 0;
+        if (snap.Ok && snap.Count) {
+            const float fovRad = g_fovH * 3.14159265f / 180.0f;
+            Proj pr;
+            pr.fx = (sw / 2.0f) / tanf(fovRad / 2.0f);
+            float fovV = 2.0f * atanf(tanf(fovRad / 2.0f) * ((float)sh / (float)sw));
+            pr.fy = (sh / 2.0f) / tanf(fovV / 2.0f);
+
+            unsigned cnt = snap.Count;
+            if (cnt > SHM_MAXENT) cnt = SHM_MAXENT;
+
+            for (unsigned i = 0; i < cnt; i++) {
+                const SHM_ENT& e = snap.Ent[i];
+                float dx = e.X - snap.Cam[0], dy = e.Y - snap.Cam[1], dz = e.Z - snap.Cam[2];
+                float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+                float distM = dist / 39.37f;
+
+                bool player = (e.Kind == 0);
+                if (player) { if (e.Hp <= 0 || distM > g_maxEnt) continue; }
+                else        { if (distM > g_maxLoot) continue; }
+
+                float sxF, syF, sxH, syH;
+                if (!W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z, pr, sw, sh, sxF, syF)) continue;
+                if (!W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z + ENT_HEIGHT, pr, sw, sh, sxH, syH)) continue;
+
+                float boxH = syF - syH;
+                if (boxH < 3.0f || boxH > sh * 2.5f) continue;
+                float boxW = boxH * 0.45f;
+                if (sxF + boxW < 0 || sxF - boxW > sw) continue;
+                if (syF < 0 || syH > sh) continue;
+
+                DrawCmd& c = g_cmd[n];
+                c.sx = sxF; c.syFeet = syF; c.syHead = syH;
+                c.boxW = boxW; c.distM = distM;
+                c.hp = e.Hp; c.team = e.Team; c.kind = e.Kind;
+                c.enemy = player;
+                memcpy(c.name, e.Name, 24);
+                c.name[23] = 0;
+                n++;
+                if (n >= SHM_MAXENT) break;
+            }
+        }
+
+        AcquireSRWLockExclusive(&g_cmdLock);
+        g_cmdCount = n;
+        ReleaseSRWLockExclusive(&g_cmdLock);
+        InterlockedIncrement(&g_dataFrames);
+
+        // 数据线程锁 60Hz
+        DWORD el = GetTickCount() - t0;
+        DWORD period = (g_fpsCap > 0) ? (1000 / g_fpsCap) : 16;
+        if (el < period) Sleep(period - el); else Sleep(1);
+    }
+    Log("data thread exit");
+    return 0;
+}
+
 // ---------------- D3D / 窗口 ----------------
 static bool InitWindow()
 {
@@ -224,6 +323,7 @@ static bool InitWindow()
     g_game = FindGame();
     if (g_game) SetWindowLongPtrA(g_win, GWLP_HWNDPARENT, (LONG_PTR)g_game);
 
+    // 分层窗口属性只在这里设置一次，不每帧重复
     SetLayeredWindowAttributes(g_win, 0, 255, LWA_ALPHA);
     MARGINS m = { -1, -1, -1, -1 };
     DwmExtendFrameIntoClientArea(g_win, &m);
@@ -262,21 +362,37 @@ static bool InitD3D()
     return true;
 }
 
+// 只在游戏窗口位置/尺寸真的变化时才调 SetWindowPos。
+// 每帧调用会强制 DWM 反复重整合屏，是隐形掉帧主因。
 static void SyncWindow()
 {
+    static int  lastX = -99999, lastY = -99999, lastW = -1, lastH = -1;
+    static DWORD lastChk = 0;
+    static HWND  lastGame = nullptr;
+
+    DWORD now = GetTickCount();
+    if (now - lastChk < 500) return;      // 每 500ms 检查一次就够
+    lastChk = now;
+
     if (!g_game || !IsWindow(g_game) || !IsWindowVisible(g_game)) {
         g_game = FindGame();
         if (!g_game) return;
         SetWindowLongPtrA(g_win, GWLP_HWNDPARENT, (LONG_PTR)g_game);
     }
+
     RECT r;
     if (!GetClientRect(g_game, &r)) return;
     POINT tl = { 0, 0 };
     ClientToScreen(g_game, &tl);
     int w = r.right - r.left, h = r.bottom - r.top;
     if (w <= 0 || h <= 0) return;
-    if (w != g_w || h != g_h) { g_w = w; g_h = h; }
-    SetWindowPos(g_win, HWND_TOPMOST, tl.x, tl.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+
+    if (tl.x == lastX && tl.y == lastY && w == lastW && h == lastH && g_game == lastGame) return;
+
+    lastX = tl.x; lastY = tl.y; lastW = w; lastH = h; lastGame = g_game;
+    g_w = w; g_h = h;
+    SetWindowPos(g_win, HWND_TOPMOST, tl.x, tl.y, w, h, SWP_NOACTIVATE);
+    Log("window synced %d,%d %dx%d", tl.x, tl.y, w, h);
 }
 
 static void SetClickThrough(bool on)
@@ -286,49 +402,7 @@ static void SetClickThrough(bool on)
     else     SetWindowLongPtrA(g_win, GWL_EXSTYLE, st & ~WS_EX_TRANSPARENT);
 }
 
-// ---------------- W2S ----------------
-struct Proj { float fx, fy; };
-
-static bool W2S(const float cam[3], const float ang[3], float wx, float wy, float wz,
-                const Proj& pr, float& ox, float& oy)
-{
-    float dx = wx - cam[0], dy = wy - cam[1], dz = wz - cam[2];
-    float horiz = sqrtf(dx * dx + dy * dy);
-    if (horiz < 1.0f) return false;
-    float tYaw = atan2f(dy, dx) * 180.0f / 3.14159265f;
-    float tPitch = -atan2f(dz, horiz) * 180.0f / 3.14159265f;
-    float dYaw = tYaw - ang[1];
-    while (dYaw > 180.0f) dYaw -= 360.0f;
-    while (dYaw < -180.0f) dYaw += 360.0f;
-    float dPitch = tPitch - ang[0];
-    if (fabsf(dYaw) > 85.0f) return false;
-    ox = (g_w / 2.0f) + tanf(dYaw * 3.14159265f / 180.0f) * pr.fx;
-    oy = (g_h / 2.0f) - tanf(dPitch * 3.14159265f / 180.0f) * pr.fy;
-    return true;
-}
-
-// 血条渐变：红 -> 黄 -> 绿
-static ImU32 HpColor(float frac)
-{
-    if (frac < 0.0f) frac = 0.0f;
-    if (frac > 1.0f) frac = 1.0f;
-    int r, g;
-    if (frac < 0.5f) { r = 255; g = (int)(frac * 2.0f * 214.0f); }
-    else { r = (int)(255.0f - (frac - 0.5f) * 2.0f * 196.0f); g = 255; }
-    return IM_COL32(r, g, 59, 255);
-}
-
-// ---------------- 绘制 ----------------
-struct EntDraw {
-    int   idx;
-    float distM;
-    float sx;        // 水平中心（脚底与头顶的 x 相同）
-    float syFeet;    // 脚底屏幕 y（m_vecAbsOrigin 投影）
-    float syHead;    // 头顶屏幕 y（origin.z + ENT_HEIGHT 投影）
-    float boxW;
-    bool  enemy;
-};
-
+// ================= 渲染线程：只画，不读内存 =================
 static void DrawFrame()
 {
     float clear[4] = { 0.f, 0.f, 0.f, 0.f };
@@ -339,177 +413,90 @@ static void DrawFrame()
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
 
-    Snap s;
-    bool have = ShmRead(s) && s.ok && s.count;
+    static DrawCmd local[SHM_MAXENT];
+    int n = 0;
+    AcquireSRWLockShared(&g_cmdLock);
+    n = g_cmdCount;
+    if (n > SHM_MAXENT) n = SHM_MAXENT;
+    if (n > 0) memcpy(local, g_cmd, sizeof(DrawCmd) * n);
+    ReleaseSRWLockShared(&g_cmdLock);
+
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
 
-    if (have) {
-        const float fovRad = g_fovH * 3.14159265f / 180.0f;
-        Proj pr;
-        pr.fx = (g_w / 2.0f) / tanf(fovRad / 2.0f);
-        float fovV = 2.0f * atanf(tanf(fovRad / 2.0f) * ((float)g_h / (float)g_w));
-        pr.fy = (g_h / 2.0f) / tanf(fovV / 2.0f);
-
-        EntDraw arr[SHM_MAXENT];
-        int nEnt = 0;
-        int nEnemy = 0;
-        int drawn = 0;
-        int myTeam = -1;
-
-        // ---- 第一遍：算出屏幕位置，玩家实体优先 ----
-        for (unsigned i = 0; i < s.count; i++) {
-            const SHM_ENT& e = s.ent[i];
-            if (e.Kind != 0) continue;          // 先处理玩家类
-            if (e.Hp <= 0) continue;
-            if (myTeam < 0 && e.Team > 0) { /* 队伍靠 overlay 选项控制 */ }
-
-            float dx = e.X - s.cam[0], dy = e.Y - s.cam[1], dz = e.Z - s.cam[2];
-            float dist = sqrtf(dx * dx + dy * dy + dz * dz);
-            float distM = dist / 39.37f;
-            if (distM > g_maxEnt) continue;
-
-            /* 投影脚底与头顶两个点，而不是「原点 + 按距离估算高度」。
-             * m_vecAbsOrigin 是脚底，原来以脚底为中心画框会让框下移半个身高，
-             * 距离越近越明显。两点投影同时天然处理了俯仰角造成的纵向压缩。 */
-            float sxF, syF, sxH, syH;
-            if (!W2S(s.cam, s.ang, e.X, e.Y, e.Z, pr, sxF, syF)) continue;
-            if (!W2S(s.cam, s.ang, e.X, e.Y, e.Z + ENT_HEIGHT, pr, sxH, syH)) continue;
-
-            float boxH = syF - syH;
-            if (boxH < 4.0f || boxH > g_h * 2.0f) continue;
-            float boxW = boxH * 0.45f;
-            if (sxF + boxW < 0 || sxF - boxW > g_w) continue;
-            if (syF < 0 || syH > g_h) continue;
-
-            EntDraw d;
-            d.idx = (int)i;
-            d.distM = distM;
-            d.sx = sxF;
-            d.syFeet = syF;
-            d.syHead = syH;
-            d.boxW = boxW;
-            d.enemy = true;
-            arr[nEnt++] = d;
-            if (d.enemy && nEnemy < g_snapMax) nEnemy++;
-        }
-
-        // ---- 第二层：连线（最底层）----
+    if (n > 0) {
+        // 1) 连线（最底层）
         if (g_snap) {
-            int cnt = 0;
-            for (int i = 0; i < nEnt && cnt < g_snapMax; i++) {
-                EntDraw& d = arr[i];
+            int c = 0;
+            for (int i = 0; i < n && c < g_snapMax; i++) {
+                const DrawCmd& d = local[i];
                 if (!d.enemy) continue;
                 int alpha = (int)(160.0f * (1.0f - d.distM / g_maxEnt));
                 if (alpha < 30) alpha = 30;
-                ImU32 c = IM_COL32(255, 59, 59, alpha);
-                dl->AddLine(ImVec2(g_w / 2.0f, (float)g_h),
-                            ImVec2(d.sx, d.syFeet), c, 0.8f);
-                cnt++;
+                dl->AddLine(ImVec2(g_w / 2.0f, (float)g_h), ImVec2(d.sx, d.syFeet),
+                            IM_COL32(255, 59, 59, alpha), 0.8f);
+                c++;
             }
         }
-
-        // ---- 第三层：方框 + 血条 + 头部标记 ----
-        for (int i = 0; i < nEnt; i++) {
-            EntDraw& d = arr[i];
-            const SHM_ENT& e = s.ent[d.idx];
+        // 2) 方框 + 血条 + 头标
+        for (int i = 0; i < n; i++) {
+            const DrawCmd& d = local[i];
             float x0 = d.sx - d.boxW / 2.0f;
-            float y0 = d.syHead;            // 顶部 = 头顶投影
+            float y0 = d.syHead, y1 = d.syFeet;
             float x1 = x0 + d.boxW;
-            float y1 = d.syFeet;            // 底部 = 脚底投影
 
             if (d.enemy) {
-                if (!g_enemy) continue;
+                if (!g_enemyBox) continue;
                 dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), COL_ENEMY, 0.f, 0, g_thick);
             } else {
-                if (!g_team) continue;
-                dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), COL_TEAM, 0.f, 0, g_thick);
+                if (!g_loot) continue;
+                ImU32 col = (d.kind == 1) ? COL_LOOT : COL_SUPPLY;
+                if (strstr(d.name, "death_box")) col = COL_TRAP;
+                dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), col, 0.f, 0, 1.0f);
             }
 
-            // 血条
-            float frac = e.Hp > 100 ? 1.0f : e.Hp / 100.0f;
-            float barH = y1 - y0;
-            float hpH = barH * frac;
-            dl->AddRectFilled(ImVec2(x0 - 5.0f, y1 - hpH), ImVec2(x0 - 2.0f, y1), HpColor(frac));
-
-            // 头部标记（仅敌人且 150m 内）
+            if (d.enemy && d.hp > 0) {
+                float frac = d.hp > 100 ? 1.0f : d.hp / 100.0f;
+                float barH = y1 - y0;
+                dl->AddRectFilled(ImVec2(x0 - 5.0f, y1 - barH * frac), ImVec2(x0 - 2.0f, y1), HpColor(frac));
+            }
             if (g_headDot && d.enemy && d.distM < 150.0f) {
                 float r = 10.0f + 6.0f * (1.0f - d.distM / 150.0f);
                 dl->AddCircle(ImVec2(d.sx, d.syHead), r, COL_ENEMY, 16, 1.2f);
             }
         }
-
-        // ---- 第四层：文字（按距离分级）----
-        for (int i = 0; i < nEnt; i++) {
-            EntDraw& d = arr[i];
-            const SHM_ENT& e = s.ent[d.idx];
+        // 3) 文字（按距离分级）
+        for (int i = 0; i < n; i++) {
+            const DrawCmd& d = local[i];
             float x0 = d.sx - d.boxW / 2.0f;
             float y0 = d.syHead;
-
-            if (d.distM <= 50.0f) {
+            if (d.enemy) {
                 char t[64];
-                sprintf_s(t, "%s %dm", e.Name[0] ? e.Name : "", (int)d.distM);
+                if (d.distM <= 50.0f)      sprintf_s(t, "%s %dm", d.name[0] ? d.name : "", (int)d.distM);
+                else if (d.distM <= 300.0f) sprintf_s(t, "%dm", (int)d.distM);
+                else continue;
                 dl->AddText(ImVec2(x0, y0 - 16.0f), COL_TEXT, t);
-            } else if (d.distM <= 150.0f) {
-                char t[32];
-                sprintf_s(t, "%dm", (int)d.distM);
-                dl->AddText(ImVec2(x0, y0 - 16.0f), COL_TEXT, t);
-            } else if (d.distM <= 300.0f) {
-                char t[32];
-                sprintf_s(t, "%dm", (int)d.distM);
-                dl->AddText(ImVec2(d.sx - 8.0f, y0 - 14.0f), COL_TEXT, t);
-            }
-            drawn++;
-        }
-
-        // ---- 物资 / 交互物 ----
-        if (g_loot) {
-            int nLoot = 0;
-            for (unsigned i = 0; i < s.count && nLoot < 20; i++) {
-                const SHM_ENT& e = s.ent[i];
-                if (e.Kind == 0) continue;
-                float dx = e.X - s.cam[0], dy = e.Y - s.cam[1], dz = e.Z - s.cam[2];
-                float distM = sqrtf(dx * dx + dy * dy + dz * dz) / 39.37f;
-                if (distM > g_maxLoot) continue;
-                float sx, sy;
-                if (!W2S(s.cam, s.ang, e.X, e.Y, e.Z, pr, sx, sy)) continue;
-                if (sx < 0 || sx > g_w || sy < 0 || sy > g_h) continue;
-
-                ImU32 col = (e.Kind == 1) ? COL_LOOT : COL_SUPPLY;
-                const char* tag = (e.Kind == 1) ? "+" : "?";
-                if (strstr(e.Name, "death_box")) { col = COL_TRAP; tag = "X"; }
-                else if (strstr(e.Name, "survival")) { col = COL_LOOT; tag = "+"; }
-
-                dl->AddText(ImVec2(sx - 4.0f, sy - 8.0f), col, tag);
+            } else {
                 char t[48];
-                sprintf_s(t, "%dm", (int)distM);
-                dl->AddText(ImVec2(sx + 6.0f, sy - 8.0f), COL_TEXT, t);
-                nLoot++;
+                sprintf_s(t, "%s %dm", d.name[0] ? d.name : "?", (int)d.distM);
+                dl->AddText(ImVec2(x0, y0 - 14.0f), COL_TEXT, t);
             }
         }
-
-        if (g_debug) {
-            char st[160];
-            sprintf_s(st, "ent=%lu draw=%d  yaw=%.0f pitch=%.0f  fps=%.0f",
-                      s.count, drawn, s.ang[1], s.ang[0], ImGui::GetIO().Framerate);
-            dl->AddText(ImVec2(8, 8), COL_DEBUG, st);
-        }
-    } else if (g_shm_bad) {
-        char m[160];
-        sprintf_s(m, "driver/overlay mismatch: shm ver=%lu, expect %d - remap mdump.sys",
-                  g_shm ? g_shm->Version : 0UL, SHM_VER_EXPECT);
-        dl->AddText(ImVec2(8, 8), IM_COL32(255, 80, 80, 240), m);
-    } else {
-        const char* msg = g_shm ? "waiting for entities (enter training range)"
-                                : "shared memory not found - is the driver loaded?";
+    } else if (g_debug) {
+        const char* msg = g_shmBad ? "shm version mismatch - remap driver"
+                        : (g_shm ? "waiting for entities" : "shm not found");
         dl->AddText(ImVec2(8, 8), IM_COL32(255, 180, 0, 220), msg);
     }
 
-    // ---- 菜单（顶层）----
+    if (g_debug) {
+        char st[128];
+        sprintf_s(st, "draw=%d data=%ld fps=%.0f", n, g_dataFrames, ImGui::GetIO().Framerate);
+        dl->AddText(ImVec2(8, 8), COL_DEBUG, st);
+    }
+
     if (g_showMenu) {
-        ImGui::SetNextWindowSize(ImVec2(360, 420), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(340, 400), ImGuiCond_FirstUseEver);
         ImGui::Begin("mdump ESP", &g_showMenu);
-        ImGui::Checkbox("敌人", &g_enemy);
-        ImGui::Checkbox("队友", &g_team);
+        ImGui::Checkbox("敌人", &g_enemyBox);
         ImGui::Checkbox("连线", &g_snap);
         ImGui::SliderInt("连线数", &g_snapMax, 1, 10);
         ImGui::Checkbox("头部标记", &g_headDot);
@@ -519,8 +506,9 @@ static void DrawFrame()
         ImGui::SliderFloat("玩家距离", &g_maxEnt, 50.0f, 500.0f, "%.0fm");
         ImGui::SliderFloat("物资距离", &g_maxLoot, 20.0f, 300.0f, "%.0fm");
         ImGui::SliderFloat("线宽", &g_thick, 0.5f, 4.0f, "%.1f");
+        ImGui::SliderInt("帧率上限", &g_fpsCap, 30, 144);
         ImGui::Separator();
-        ImGui::Text("INSERT 开关菜单   END 退出");
+        ImGui::Text("INSERT 菜单  F1 调试  END 退出");
         ImGui::End();
     }
 
@@ -532,7 +520,6 @@ static void DrawFrame()
 // ---------------- main ----------------
 int main(int argc, char** argv)
 {
-    // DPI 感知：必须在任何窗口创建前
     {
         HMODULE u32 = GetModuleHandleW(L"user32.dll");
         if (u32) {
@@ -550,6 +537,8 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; i++) {
         if (!_stricmp(argv[i], "-fov") && i + 1 < argc) g_fovH = (float)atof(argv[++i]);
         else if (!_stricmp(argv[i], "-max") && i + 1 < argc) g_maxEnt = (float)atof(argv[++i]);
+        else if (!_stricmp(argv[i], "-fps") && i + 1 < argc) g_fpsCap = atoi(argv[++i]);
+        else if (!_stricmp(argv[i], "-debug")) g_debug = true;
     }
 
     if (!InitWindow()) return 1;
@@ -565,13 +554,23 @@ int main(int argc, char** argv)
     if (!ImGui_ImplDX11_Init(g_dev, g_ctx)) { Log("ImGui_ImplDX11_Init failed"); return 1; }
 
     ShmOpen();
-    Log("overlay running fov=%.1f max=%.0f", g_fovH, g_maxEnt);
+    SyncWindow();
 
-    bool prevIns = false;
+    // 数据线程：独立于渲染，锁 60Hz
+    HANDLE th = CreateThread(nullptr, 0, DataThread, nullptr, 0, nullptr);
+    if (!th) Log("data thread create failed");
+
+    Log("overlay running fov=%.1f max=%.0f fps=%d", g_fovH, g_maxEnt, g_fpsCap);
+
+    bool prevIns = false, prevF1 = false;
     MSG msg;
-    for (;;) {
+    LARGE_INTEGER freq, prev;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&prev);
+
+    while (g_running) {
         while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) goto done;
+            if (msg.message == WM_QUIT) { g_running = 0; break; }
             TranslateMessage(&msg);
             DispatchMessageA(&msg);
         }
@@ -581,11 +580,29 @@ int main(int argc, char** argv)
         if (ins && !prevIns) { g_showMenu = !g_showMenu; SetClickThrough(!g_showMenu); }
         prevIns = ins;
 
-        if (!g_shm) ShmOpen();
+        bool f1 = (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
+        if (f1 && !prevF1) g_debug = !g_debug;
+        prevF1 = f1;
+
         SyncWindow();
         DrawFrame();
+
+        // 渲染锁帧：把本帧剩余时间睡掉，避免全速 while 抢 CPU
+        if (g_fpsCap > 0) {
+            LARGE_INTEGER now;
+            QueryPerformanceCounter(&now);
+            double elapsed = (double)(now.QuadPart - prev.QuadPart) / (double)freq.QuadPart;
+            double target = 1.0 / (double)g_fpsCap;
+            if (elapsed < target) {
+                Sleep((DWORD)((target - elapsed) * 1000.0));
+            }
+            QueryPerformanceCounter(&prev);
+        }
     }
-done:
+
+    g_running = 0;
+    if (th) { WaitForSingleObject(th, 1000); CloseHandle(th); }
+
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
