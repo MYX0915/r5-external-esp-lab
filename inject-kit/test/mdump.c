@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 24
+#define BUILD_GEN 25
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -2329,53 +2329,71 @@ static HANDLE g_shmH = NULL;
 static PVOID  g_shmV = NULL;
 static SHM*   g_shm  = NULL;
 
-static BOOLEAN ShmInit(void)
+static NTSTATUS ShmMapNamed(const WCHAR* name, SIZE_T size, HANDLE* outH, PVOID* outV)
 {
     UNICODE_STRING nm; OBJECT_ATTRIBUTES oa; LARGE_INTEGER mx;
-    NTSTATUS st; SIZE_T vs = SHM_SIZE;
+    NTSTATUS st; SIZE_T vs = size;
+    HANDLE h = NULL;
 
-    if (g_shm) return TRUE;
-    RtlInitUnicodeString(&nm, SHM_NAME);
+    RtlInitUnicodeString(&nm, (PWSTR)name);
     InitializeObjectAttributes(&oa, &nm, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    mx.QuadPart = SHM_SIZE;
-    st = ZwCreateSection(&g_shmH, SECTION_ALL_ACCESS, &oa, &mx, PAGE_READWRITE, SEC_COMMIT, NULL);
+    mx.QuadPart = (LONGLONG)size;
+    st = ZwCreateSection(&h, SECTION_ALL_ACCESS, &oa, &mx, PAGE_READWRITE, SEC_COMMIT, NULL);
     if (!NT_SUCCESS(st)) {
-        /* 0xC0000035 = 名字已存在：旧驱动实例还占着这个段，直接打开复用，
-         * 这样新旧实例共享同一块内存，不会互相干扰 */
-        KF("[shm] create 0x%X, trying open existing\n", (ULONG)st);
-        if (NT_SUCCESS(ZwOpenSection(&g_shmH, SECTION_ALL_ACCESS, &oa))) {
-            KF("[shm] opened existing section\n");
-        } else {
-            KF("[shm] open also failed\n");
-            g_shmH = NULL; return FALSE;
-        }
+        if (!NT_SUCCESS(ZwOpenSection(&h, SECTION_ALL_ACCESS, &oa))) return st;
     }
-    /* 必须映射到系统空间：
-     * 之前用 ZwMapViewOfSection(NtCurrentProcess()) 映射进「当前进程」，
-     * 而当前进程是 kdmapper 的宿主，加载完就退出，视图随之失效，
-     * 线程再访问 g_shm 就会 MEMORY_MANAGEMENT 蓝屏（BugCheck 0x1A）。
-     * MmMapViewInSystemSpace 把视图放进系统地址空间，所有上下文都有效。
-     */
     {
         PVOID secObj = NULL;
-        st = ObReferenceObjectByHandle(g_shmH, SECTION_ALL_ACCESS, NULL, KernelMode, &secObj, NULL);
-        if (!NT_SUCCESS(st) || !secObj) {
-            KF("[shm] ObReferenceObjectByHandle failed 0x%X\n", (ULONG)st);
-            ZwClose(g_shmH); g_shmH = NULL; return FALSE;
-        }
-        vs = SHM_SIZE;
-        st = MmMapViewInSystemSpace(secObj, &g_shmV, &vs);
+        st = ObReferenceObjectByHandle(h, SECTION_ALL_ACCESS, NULL, KernelMode, &secObj, NULL);
+        if (!NT_SUCCESS(st) || !secObj) { ZwClose(h); return st; }
+        vs = size;
+        st = MmMapViewInSystemSpace(secObj, outV, &vs);
         ObDereferenceObject(secObj);
-        if (!NT_SUCCESS(st) || !g_shmV) {
-            KF("[shm] MmMapViewInSystemSpace failed 0x%X\n", (ULONG)st);
-            ZwClose(g_shmH); g_shmH = NULL; g_shmV = NULL; return FALSE;
-        }
+        if (!NT_SUCCESS(st) || !*outV) { ZwClose(h); *outV = NULL; return st; }
+    }
+    *outH = h;
+    return STATUS_SUCCESS;
+}
+
+/* 每代实例创建自己的段 \BaseNamedObjects\mdump_shm_v<BUILD_GEN>，
+ * 并把代号写进 \BaseNamedObjects\mdump_shm_current。
+ * 这样旧实例（无法卸载）继续写自己的段也不会污染新实例的数据。
+ */
+static BOOLEAN ShmInit(void)
+{
+    WCHAR nameBuf[64];
+    const WCHAR* pre = L"\\BaseNamedObjects\\mdump_shm_v";
+    ULONG i = 0, gen = (ULONG)BUILD_GEN;
+    WCHAR dg[8]; ULONG gl = 0;
+
+    if (g_shm) return TRUE;
+
+    while (pre[i] && i < 40) { nameBuf[i] = pre[i]; i++; }
+    do { dg[gl++] = (WCHAR)(L'0' + (gen % 10)); gen /= 10; } while (gen);
+    while (gl) nameBuf[i++] = dg[--gl];
+    nameBuf[i] = 0;
+
+    if (!NT_SUCCESS(ShmMapNamed(nameBuf, SHM_SIZE, &g_shmH, &g_shmV))) {
+        K("[shm] map own section failed\n");
+        g_shmH = NULL; g_shmV = NULL; return FALSE;
     }
     RtlZeroMemory(g_shmV, SHM_SIZE);
     g_shm = (SHM*)g_shmV;
     g_shm->Magic = SHM_MAGIC;
-    g_shm->Version = 2;   /* 2 = SHM_ENT 64 字节 / SHM_MAXENT 128 */
-    KF("[shm] ready (system space) view=%p size=0x%X\n", g_shmV, (ULONG)vs);
+    g_shm->Version = 2;
+    KF("[shm] own section ready view=%p gen=%lu\n", g_shmV, (ULONG)BUILD_GEN);
+
+    /* 发布当前代号 */
+    {
+        HANDLE ch = NULL; PVOID cv = NULL;
+        if (NT_SUCCESS(ShmMapNamed(L"\\BaseNamedObjects\\mdump_shm_current", 0x1000, &ch, &cv)) && cv) {
+            *(ULONG*)((PUCHAR)cv + 0) = SHM_MAGIC;
+            *(ULONG*)((PUCHAR)cv + 4) = (ULONG)BUILD_GEN;
+            KF("[shm] current gen published = %lu\n", (ULONG)BUILD_GEN);
+        } else {
+            K("[shm] publish current failed\n");
+        }
+    }
     return TRUE;
 }
 
@@ -6237,7 +6255,11 @@ static VOID FeedThread(PVOID ctx)
                         if (!localInst) {
                             if (NT_SUCCESS(MemRead(proc, inst + 0x1F78ULL, c, 12))) {
                                 float y, pi;
-                                if (c[0] > -100000.0f && c[0] < 100000.0f &&
+                                /* 收紧：之前只要求非零，垃圾值 3.7e15 也能通过，
+                                 * 会把错误的实体误判成本地玩家，导致相机和后续全部错乱 */
+                                if (c[0] > -20000.0f && c[0] < 20000.0f &&
+                                    c[1] > -20000.0f && c[1] < 20000.0f &&
+                                    c[2] > -3000.0f  && c[2] < 3000.0f &&
                                     (c[0] > 1.0f || c[0] < -1.0f) &&
                                     (c[1] > 1.0f || c[1] < -1.0f) &&
                                     NT_SUCCESS(MemRead(proc, inst + 0x1F84ULL, &y, 4)) &&

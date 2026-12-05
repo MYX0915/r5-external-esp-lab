@@ -28,6 +28,9 @@
 #define SHM_NAME    L"Global\\mdump_shmV1"
 #define SHM_MAXENT  128
 #define SHM_BONEMAX 18
+#ifndef SHM_MAGIC
+#define SHM_MAGIC 0x4853444DUL
+#endif
 #define SHM_VER_EXPECT 2   // 驱动侧 SHM_ENT 64 字节 / SHM_MAXENT 128
 
 #pragma pack(push, 8)
@@ -114,10 +117,33 @@ static void Log(const char* fmt, ...)
 }
 
 // ---------------- 共享内存 ----------------
+// 驱动每代写自己的段，并把这个代号发布到 mdump_shm_current。
+// 先读代号再打开对应段，旧实例（无法卸载）写自己的段也不会污染。
 static bool ShmOpen()
 {
+    wchar_t name[64] = { 0 };
+    HANDLE cur = nullptr;
     if (g_shm) return true;
-    g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, SHM_NAME);
+
+    cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\mdump_shm_current");
+    if (!cur) cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shm_current");
+    if (cur) {
+        unsigned long* cv = (unsigned long*)MapViewOfFile(cur, FILE_MAP_READ, 0, 0, 8);
+        if (cv) {
+            unsigned long magic = cv[0], gen = cv[1];
+            if (magic == SHM_MAGIC && gen > 0 && gen < 100000) {
+                swprintf_s(name, L"Global\\mdump_shm_v%lu", gen);
+                g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+                if (!g_map) {
+                    swprintf_s(name, L"mdump_shm_v%lu", gen);
+                    g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+                }
+            }
+            UnmapViewOfFile(cv);
+        }
+        CloseHandle(cur);
+    }
+    if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, SHM_NAME);
     if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shmV1");
     if (!g_map) return false;
     g_shm = (SHM_HDR*)MapViewOfFile(g_map, FILE_MAP_READ, 0, 0, sizeof(SHM_HDR));
