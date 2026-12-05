@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 21
+#define BUILD_GEN 24
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -6198,30 +6198,40 @@ static VOID FeedThread(PVOID ctx)
     for (;;) {
         PEPROCESS proc = g_espProc;
         U64 modBase = (U64)g_modBase;
-        if (!proc || !TGT_ALIVE() || !modBase) { SleepMs(200); continue; }
+        if (!proc || !TGT_ALIVE() || !modBase) {
+            /* 游戏重启后 g_espProc 会指向已经退出的旧进程，
+             * 这里必须主动重新接管，否则本线程会永远空转（ent 恒为 0）。
+             * Waiter 线程只在启动时接管一次就 break 了，管不到重开游戏。 */
+            if (TryReattach()) modBase = (U64)g_modBase;
+            SleepMs(200);
+            continue;
+        }
 
         if ((tick % 250) == 0) {
             U64 arrVa = modBase + RVA_ENTITY_ARRAY;
             PUCHAR buf;
+            ULONG slots = 0, chunksOk = 0;
             FeedLoadCfg();
             localInst = 0; nent = 0;
-            buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'fdrB');
+            slots = 0; chunksOk = 0;
+            /* 用 MemRead 分块读实体数组，不用 MmCopyVirtualMemory：
+             * 后者在 FeedThread 自己的线程上下文里会失败（同样的调用在
+             * ServeRequests 里却正常），而 MemRead 在两边都验证可用。 */
+            buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x1000, 'fdrB');
             if (buf) {
                 U64 off;
-                for (off = 0; off < 0x200000; off += 0x10000) {
-                    SIZE_T got = 0;
+                for (off = 0; off < 0x200000; off += 0x1000) {
                     ULONG k;
-                    if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off),
-                                                        PsGetCurrentProcess(), buf, 0x10000,
-                                                        KernelMode, &got)) || got != 0x10000)
-                        continue;
-                    for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
+                    if (!NT_SUCCESS(MemRead(proc, arrVa + off, buf, 0x1000))) continue;
+                    chunksOk++;
+                    for (k = 0; k + 0x20 <= 0x1000; k += 0x20) {
                         U64 inst = *(U64*)(buf + k);
                         U64 vt = 0;
                         float c[3];
                         ULONG kind = 3;
                         CHAR  nm24[24];
                         if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+                        slots++;
                         if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || !vt) continue;
 
                         if (!localInst) {
@@ -6251,7 +6261,7 @@ static VOID FeedThread(PVOID ctx)
                 }
                 ExFreePoolWithTag(buf, 'fdrB');
             }
-            KF("[mdump] feed scan local=0x%llX ent=%lu\n", localInst, nent);
+            KF("[mdump] feed scan mb=0x%llX arr=0x%llX local=0x%llX ent=%lu chunks=%lu slots=%lu\n", modBase, arrVa, localInst, nent, chunksOk, slots);
         }
 
         if (localInst) {
