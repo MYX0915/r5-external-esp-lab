@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 15
+#define BUILD_GEN 16
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -6233,7 +6233,7 @@ static VOID FeedThread(PVOID ctx)
                             if (NT_SUCCESS(MemRead(proc, inst + 0x330ULL, &hp2, 4)) &&
                                 hp2 > 0 && hp2 <= 300 &&
                                 NT_SUCCESS(MemRead(proc, inst + 0x340ULL, &tm2, 4)) &&
-                                tm2 >= 1 && tm2 <= 60 &&
+                                tm2 >= 1 && tm2 <= 255 &&
                                 FeedPos(proc, inst, c)) {
                                 s_ent[nent++] = inst;
                             }
