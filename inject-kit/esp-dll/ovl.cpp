@@ -320,6 +320,22 @@ static void DrawFrame()
 // ---------------- main ----------------
 int main(int argc, char** argv)
 {
+    // 必须最先设置：否则在 125% 缩放的屏幕上，进程会被虚拟化成 1536x864，
+    // 而游戏实际渲染在 1920x1080，方框坐标会整体偏移
+    {
+        HMODULE u32 = GetModuleHandleW(L"user32.dll");
+        if (u32) {
+            typedef BOOL (WINAPI *PFN_SPDAC)(HANDLE);
+            PFN_SPDAC p = (PFN_SPDAC)GetProcAddress(u32, "SetProcessDpiAwarenessContext");
+            if (p) {
+                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+                if (!p((HANDLE)(LONG_PTR)-4)) p((HANDLE)(LONG_PTR)-3);
+            } else {
+                BOOL (WINAPI *q)(void) = (BOOL (WINAPI*)(void))GetProcAddress(u32, "SetProcessDPIAware");
+                if (q) q();
+            }
+        }
+    }
     DeleteFileA("C:\\ProgramData\\ovl_log.txt");
 
     for (int i = 1; i < argc; i++) {
