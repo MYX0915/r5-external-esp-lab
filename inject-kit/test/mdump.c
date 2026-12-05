@@ -31,6 +31,9 @@ NTSYSAPI NTSTATUS NTAPI ZwQuerySystemInformation(ULONG, PVOID, ULONG, PULONG);
 NTSYSAPI NTSTATUS NTAPI ZwQueryVirtualMemory(HANDLE, PVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
 NTSYSAPI NTSTATUS NTAPI MmCopyVirtualMemory(PEPROCESS, PVOID, PEPROCESS, PVOID, SIZE_T, KPROCESSOR_MODE, PSIZE_T);
 NTSYSAPI PVOID NTAPI PsGetProcessPeb(PEPROCESS);
+NTSYSAPI NTSTATUS NTAPI ZwAllocateVirtualMemory(HANDLE, PVOID*, ULONG_PTR, PSIZE_T, ULONG, ULONG);
+NTSYSAPI NTSTATUS NTAPI RtlCreateUserThread(HANDLE, PSECURITY_DESCRIPTOR, BOOLEAN, ULONG,
+                                            PULONG, PULONG, PVOID, PVOID, PHANDLE, PCLIENT_ID);
 NTSYSAPI PVOID NTAPI PsGetProcessSectionBaseAddress(PEPROCESS);
 NTSYSAPI PVOID NTAPI MmGetSystemRoutineAddress(PUNICODE_STRING);
 
@@ -724,6 +727,8 @@ static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b
 static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb);
 static VOID GrenadeReport(float d2, float h, U64 target);
 static VOID HeldItem(PEPROCESS proc, U64 modBase);
+static VOID LogPeb(PEPROCESS proc);
+static VOID InjectBytes(PEPROCESS proc, const UCHAR* s, ULONG n);
 static VOID NearAll(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx);
 static VOID FindWeapon(PEPROCESS proc, U64 modBase);
@@ -752,6 +757,65 @@ static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le);
 static VOID MultiWrite(PEPROCESS proc, UCHAR* p, UCHAR* le);
 static VOID FindTeam(PEPROCESS proc, U64 arrVa, int wantTeam);
 static VOID FindLocal(PEPROCESS proc, U64 arrVa);
+/* ================= 进程内代码注入 ================= */
+
+static int HexNibInj(CHAR c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static VOID LogPeb(PEPROCESS proc)
+{
+    PVOID peb = PsGetProcessPeb(proc);
+    KF("[inject] peb=0x%llX\n", (U64)(ULONG_PTR)peb);
+}
+
+/* 在目标进程分配 RWX 内存，写入 hex 字节，创建线程从起始处执行 */
+static VOID InjectBytes(PEPROCESS proc, const UCHAR* s, ULONG n)
+{
+    UCHAR  buf[8192];
+    ULONG  bl = 0, i = 0;
+    KAPC_STATE apc;
+    PVOID  base = NULL;
+    SIZE_T sz;
+    HANDLE hThread = NULL;
+    NTSTATUS stA = STATUS_UNSUCCESSFUL;
+    NTSTATUS stT = STATUS_UNSUCCESSFUL;
+
+    while (i < n && bl < sizeof(buf)) {
+        CHAR c = (CHAR)s[i];
+        int hi, lo;
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { i++; continue; }
+        hi = HexNibInj(c);
+        if (hi < 0 || (i + 1) >= n) break;
+        lo = HexNibInj((CHAR)s[i + 1]);
+        if (lo < 0) break;
+        buf[bl++] = (UCHAR)((hi << 4) | lo);
+        i += 2;
+    }
+    if (bl == 0) { K("[inject] no bytes\n"); return; }
+    if (bl < sizeof(buf)) { buf[bl] = 0; }
+
+    KeStackAttachProcess(proc, &apc);
+    sz = (SIZE_T)(((bl + 0xFFFu) & ~0xFFFu));
+    stA = ZwAllocateVirtualMemory(ZwCurrentProcess(), &base, 0, &sz,
+                                  MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (NT_SUCCESS(stA) && base) {
+        RtlCopyMemory(base, buf, bl);
+        stT = RtlCreateUserThread(ZwCurrentProcess(), NULL, FALSE, 0,
+                                  NULL, NULL, base, NULL, &hThread, NULL);
+    }
+    KeUnstackDetachProcess(&apc);
+
+    if (hThread) { ZwClose(hThread); }
+    KF("[inject] len=%lu base=0x%llX stA=0x%X stT=0x%X\n",
+       bl, (U64)(ULONG_PTR)base, (ULONG)stA, (ULONG)stT);
+}
+
+
 static VOID GlowSearch(PEPROCESS proc, U64 modBase);
 static VOID ModInfo(PEPROCESS proc, U64 modBase);
 static VOID RowSet(PEPROCESS proc, U64 globalVa, ULONG row, ULONG fieldOff, const UCHAR* hex, ULONG hexLen);
@@ -1780,6 +1844,12 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         }
                         else if (PrefixIs(p, le, "modinfo")) {
                             ModInfo(proc, modBaseForNpc);
+                        }
+                        else if (PrefixIs(p, le, "peb")) {
+                            LogPeb(proc);
+                        }
+                        else if (PrefixIs(p, le, "inject")) {
+                            InjectBytes(proc, p + 6, (ULONG)(le - (p + 6)));
                         }
                         else if (PrefixIs(p, le, "rowset")) {
                             const UCHAR* qr = p + 6;
