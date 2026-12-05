@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 13
+#define BUILD_GEN 15
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -2293,6 +2293,7 @@ typedef struct _FEED {
 #define SHM_SIZE  0x20000
 #define SHM_MAGIC 0x4853444DUL   /* 'MDSH' */
 #define SHM_MAXENT 64
+#define SHM_BONEMAX 18
 
 #pragma pack(push, 8)
 typedef struct _SHM_ENT {
@@ -2316,7 +2317,9 @@ typedef struct _SHM {
     U64    Tick;          /* +0x40 */
     ULONG  Ok;            /* +0x48 */
     ULONG  Pad1;          /* +0x4C */
-    SHM_ENT Ent[SHM_MAXENT]; /* +0x50 */
+    SHM_ENT Ent[SHM_MAXENT];            /* +0x50  64*32 = 0x800  */
+    ULONG   BoneOk[SHM_MAXENT];         /* +0x850 64*4  = 0x100  */
+    float   Bones[SHM_MAXENT][SHM_BONEMAX][3]; /* +0x950 64*18*3*4 = 0x3600 */
 } SHM;
 #pragma pack(pop)
 
@@ -6120,6 +6123,47 @@ static VOID FeedPublish(PEPROCESS proc, U64 modBase,
         e->Inst = ent[i];
         e->X = p[0]; e->Y = p[1]; e->Z = p[2];
         e->Hp = hp; e->Team = team; e->Pad = 0;
+        /* 骨骼：UC 路径 entity+0xDB8+0x48（= entity+0xE00）取 bone_array，
+         * 每根 3x4 矩阵 48 字节，平移在 +0x0C / +0x1C / +0x2C。
+         * 备用解释：entity+0xDB8 是指针，再 +0x48。两条都试。
+         * 指针为空要跳过（死亡/倒地实体会是空）。 */
+        {
+            U64 bp = 0, p1 = 0;
+            MemRead(proc, ent[i] + 0xE00ULL, &bp, 8);
+            if (!bp || bp < 0x10000 || (bp >> 47)) {
+                bp = 0;
+                if (NT_SUCCESS(MemRead(proc, ent[i] + 0xDB8ULL, &p1, 8)) &&
+                    p1 > 0x10000 && !(p1 >> 47)) {
+                    MemRead(proc, p1 + 0x48ULL, &bp, 8);
+                    if (bp < 0x10000 || (bp >> 47)) bp = 0;
+                }
+            }
+            g_shm->BoneOk[n] = 0;
+            if (bp) {
+                UCHAR bb[SHM_BONEMAX * 0x30];
+                if (NT_SUCCESS(MemRead(proc, bp, bb, sizeof(bb)))) {
+                    ULONG bi; ULONG good = 0;
+                    for (bi = 0; bi < SHM_BONEMAX; bi++) {
+                        float bx, by, bz;
+                        RtlCopyMemory(&bx, bb + bi * 0x30 + 0x0C, 4);
+                        RtlCopyMemory(&by, bb + bi * 0x30 + 0x1C, 4);
+                        RtlCopyMemory(&bz, bb + bi * 0x30 + 0x2C, 4);
+                        if (bx == bx && by == by && bz == bz &&
+                            bx > -1.0e5f && bx < 1.0e5f) {
+                            g_shm->Bones[n][bi][0] = bx;
+                            g_shm->Bones[n][bi][1] = by;
+                            g_shm->Bones[n][bi][2] = bz;
+                            good++;
+                        } else {
+                            g_shm->Bones[n][bi][0] = 0.0f;
+                            g_shm->Bones[n][bi][1] = 0.0f;
+                            g_shm->Bones[n][bi][2] = 0.0f;
+                        }
+                    }
+                    if (good >= 6) g_shm->BoneOk[n] = good;
+                }
+            }
+        }
         n++;
     }
     g_shm->Count = n;
@@ -6180,8 +6224,19 @@ static VOID FeedThread(PVOID ctx)
                                 }
                             }
                         }
-                        if (localVt && vt == localVt && inst != localInst && nent < 128) {
-                            if (FeedPos(proc, inst, c)) s_ent[nent++] = inst;
+                        /* 不用 vtable 匹配：训练场假人是 NPC_Dummie，vtable 与
+                         * 玩家 (CPlayer) 不同，会被全部过滤掉。
+                         * 改用血量 (0x330) + 队伍 (0x340) + 坐标合法性筛选，
+                         * 对假人和真实玩家都成立。 */
+                        if (inst != localInst && nent < 128) {
+                            INT32 hp2 = 0, tm2 = 0;
+                            if (NT_SUCCESS(MemRead(proc, inst + 0x330ULL, &hp2, 4)) &&
+                                hp2 > 0 && hp2 <= 300 &&
+                                NT_SUCCESS(MemRead(proc, inst + 0x340ULL, &tm2, 4)) &&
+                                tm2 >= 1 && tm2 <= 60 &&
+                                FeedPos(proc, inst, c)) {
+                                s_ent[nent++] = inst;
+                            }
                         }
                     }
                 }

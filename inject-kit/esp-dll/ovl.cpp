@@ -25,6 +25,7 @@
 // ---------------- 共享内存布局（必须与 test/mdump.c 的 SHM 一致）----------------
 #define SHM_NAME   L"Global\\mdump_shmV1"
 #define SHM_MAXENT 64
+#define SHM_BONEMAX 18
 
 #pragma pack(push, 8)
 struct SHM_ENT {
@@ -48,6 +49,8 @@ struct SHM_HDR {
     unsigned long  Ok;         // +0x48
     unsigned long  Pad1;       // +0x4C
     SHM_ENT Ent[SHM_MAXENT];   // +0x50
+    unsigned long  BoneOk[SHM_MAXENT];            // +0x850
+    float Bones[SHM_MAXENT][SHM_BONEMAX][3];      // +0x950
 };
 #pragma pack(pop)
 
@@ -55,6 +58,8 @@ struct Snap {
     unsigned long count, ok;
     float cam[3], ang[3];
     SHM_ENT ent[SHM_MAXENT];
+    unsigned long boneOk[SHM_MAXENT];
+    float bones[SHM_MAXENT][SHM_BONEMAX][3];
 };
 
 // ---------------- 全局 ----------------
@@ -72,6 +77,7 @@ static float g_fovH = 90.0f;
 static float g_maxDist = 400.0f;
 static bool  g_showHp = true;
 static bool  g_showDist = true;
+static bool  g_showBones = true;
 static bool  g_alive = true;
 
 static int g_w = 0, g_h = 0;
@@ -114,6 +120,8 @@ static bool ShmRead(Snap& s)
         memcpy(s.ang, g_shm->Ang, sizeof(s.ang));
         if (s.count > SHM_MAXENT) s.count = SHM_MAXENT;
         memcpy(s.ent, g_shm->Ent, sizeof(SHM_ENT) * s.count);
+        memcpy(s.boneOk, g_shm->BoneOk, sizeof(unsigned long) * s.count);
+        memcpy(s.bones, g_shm->Bones, sizeof(float) * SHM_BONEMAX * 3 * s.count);
         if (g_shm->Seq == a) return true;
     }
     return false;
@@ -225,6 +233,36 @@ static void SyncWindow()
                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
+
+// 骨骼连线（按 UC 公开骨骼表）
+static const int kBoneLinks[][2] = {
+    {0,1},{1,2},{2,3},{3,4},{4,5},              // 头-颈-胸-腰-胯
+    {2,6},{6,7},{7,8},                          // 左臂
+    {2,9},{9,10},{10,11},                       // 右臂
+    {5,12},{12,13},{13,14},                     // 左腿
+    {5,15},{15,16},{16,17},                     // 右腿
+};
+
+// 单点世界转屏幕；返回 false 表示在背后或超出视野
+static bool W2S(const float cam[3], const float ang[3],
+                float wx, float wy, float wz,
+                float fx, float fy, float& outX, float& outY)
+{
+    float dx = wx - cam[0], dy = wy - cam[1], dz = wz - cam[2];
+    float horiz = sqrtf(dx*dx + dy*dy);
+    if (horiz < 1.0f) return false;
+    float tYaw = atan2f(dy, dx) * 180.0f / 3.14159265f;
+    float tPitch = -atan2f(dz, horiz) * 180.0f / 3.14159265f;
+    float dYaw = tYaw - ang[1];
+    while (dYaw > 180.0f) dYaw -= 360.0f;
+    while (dYaw < -180.0f) dYaw += 360.0f;
+    float dPitch = tPitch - ang[0];
+    if (fabsf(dYaw) > 85.0f) return false;
+    outX = (g_w / 2.0f) + tanf(dYaw * 3.14159265f / 180.0f) * fx;
+    outY = (g_h / 2.0f) - tanf(dPitch * 3.14159265f / 180.0f) * fy;
+    return true;
+}
+
 // ---------------- 绘制一帧 ----------------
 static void DrawFrame()
 {
@@ -297,6 +335,22 @@ static void DrawFrame()
                 sprintf_s(buf, "%.0fm", distM);
                 dl->AddText(ImVec2(x0, y0 - 14), IM_COL32(255, 255, 255, 220), buf);
             }
+
+            if (g_showBones && i < SHM_MAXENT && s.boneOk[i] >= 6) {
+                ImU32 bc = IM_COL32(0, 220, 255, 200);
+                float px[SHM_BONEMAX], py[SHM_BONEMAX];
+                bool pok[SHM_BONEMAX];
+                for (int b = 0; b < SHM_BONEMAX; b++) {
+                    const float* bp = s.bones[i][b];
+                    if (bp[0] == 0.0f && bp[1] == 0.0f && bp[2] == 0.0f) { pok[b] = false; continue; }
+                    pok[b] = W2S(s.cam, s.ang, bp[0], bp[1], bp[2], fx, fy, px[b], py[b]);
+                }
+                for (int l = 0; l < (int)(sizeof(kBoneLinks)/sizeof(kBoneLinks[0])); l++) {
+                    int a1 = kBoneLinks[l][0], a2 = kBoneLinks[l][1];
+                    if (pok[a1] && pok[a2])
+                        dl->AddLine(ImVec2(px[a1], py[a1]), ImVec2(px[a2], py[a2]), bc, 1.5f);
+                }
+            }
             drawn++;
         }
 
@@ -343,6 +397,7 @@ int main(int argc, char** argv)
         else if (!_stricmp(argv[i], "-max") && i + 1 < argc) g_maxDist = (float)atof(argv[++i]);
         else if (!_stricmp(argv[i], "-nohp")) g_showHp = false;
         else if (!_stricmp(argv[i], "-nodist")) g_showDist = false;
+        else if (!_stricmp(argv[i], "-nobones")) g_showBones = false;
     }
 
     if (!InitWindow()) return 1;
