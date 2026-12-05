@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 26
+#define BUILD_GEN 28
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -477,7 +477,10 @@ static U64 g_vtExtra3 = 0;  /* vt3 命令设置（如假人类） */
 static U64 g_vtExtra4 = 0;  /* vt4 命令设置 */
 static ULONG g_vtManual = 0; /* vt2 ??????????? */
 /* ---- ??????????????????????? ---- */
-static ULONG g_autoGlow  = 1;    /* ???? */
+static ULONG g_autoGlow  = 0;    /* 默认关闭：本项目为纯只读，不需要写高亮 */
+static ULONG g_readOnly  = 1;    /* 1 = 纯只读模式：MemWrite 一律拒绝 */
+static ULONG g_wrBlocked = 0;    /* 被拦截的写入次数（校验用，必须恒为 0） */
+static ULONG g_wrDone    = 0;    /* 实际成功的写入次数（校验用，必须恒为 0） */
 /* ---- 整行高亮样式控制（依据 UC DX12 高亮帖） ---- */
 #define GLOW_FLAG_TEAM_AGNOSTIC      0x00008000u
 #define GLOW_FLAG_DISABLE_DEATH_FADE 0x00004000u
@@ -1910,6 +1913,20 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             if (ParseUOpt(&qt, le, &tv)) FindTeam(proc, modBaseForNpc + RVA_ENTITY_ARRAY, (int)tv);
                             else K("[mdump] findteam: usage findteam <team>\n");
                         }
+                        else if (PrefixIs(p, le, "readonly")) {
+                            /* 运行时校验：查询纯只读状态与写入计数 */
+                            CHAR* t2 = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x400, 'roTx');
+                            if (t2) {
+                                CHAR* w2 = t2;
+                                RtlZeroMemory(t2, 0x400);
+                                w2 = AppendFmt(w2, t2 + 0x400,
+                                    "readonly=%lu\nwrBlocked=%lu\nwrDone=%lu\nautoGlow=%lu\nglowOn=%lu\nsysOn=%lu\nweaponOn=%lu\n",
+                                    g_readOnly, g_wrBlocked, g_wrDone, g_autoGlow, g_glowOn, g_sysOn, g_weaponOn);
+                                WriteFileAt(L"\\??\\C:\\ProgramData\\sc_readonly.txt", t2, (ULONG)(w2 - t2) + 1);
+                                ExFreePoolWithTag(t2, 'roTx');
+                                K("[mdump] readonly report written\n");
+                            }
+                        }
                         else if (PrefixIs(p, le, "findlocal")) {
                             FindLocal(proc, modBaseForNpc + RVA_ENTITY_ARRAY);
                         }
@@ -2417,8 +2434,21 @@ static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len)
 
 static NTSTATUS MemWrite(PEPROCESS proc, U64 va, PVOID src, SIZE_T len)
 {
+    /* ===== 纯只读模式 =====
+     * 本项目走「驱动只读 + 共享内存 + 外部 overlay」的架构，
+     * 完全不需要写游戏内存。这里做入口级硬拦截，
+     * 无论哪条遗留路径（glow/aim/team/byte patch）想写都写不进去。
+     * 拦截次数计入 g_wrBlocked，成功次数计入 g_wrDone，都必须是 0。 */
+    if (g_readOnly) {
+        if (g_wrBlocked < 0xFFFFFFFFu) g_wrBlocked++;
+        return STATUS_ACCESS_DENIED;
+    }
     SIZE_T done = 0;
-    return MmCopyVirtualMemory(PsGetCurrentProcess(), src, proc, (PVOID)(ULONG_PTR)va, len, KernelMode, &done);
+    {
+        NTSTATUS st2 = MmCopyVirtualMemory(PsGetCurrentProcess(), src, proc, (PVOID)(ULONG_PTR)va, len, KernelMode, &done);
+        if (NT_SUCCESS(st2) && g_wrDone < 0xFFFFFFFFu) g_wrDone++;
+        return st2;
+    }
 }
 
 static ULONG HexNib(UCHAR c)
@@ -6087,6 +6117,7 @@ static VOID FeedPublish(PEPROCESS proc, U64 localInst,
     RtlCopyMemory(g_shm->Ang, ang, 12);
     g_shm->LocalInst = localInst;
     g_shm->Ok = localInst ? 1 : 0;
+    g_shm->Pad1 = g_readOnly ? (0x80000000u | g_wrBlocked) : g_wrDone;
     g_shm->Tick++;
     for (i = 0; i < nent && n < SHM_MAXENT; i++) {
         SHM_ENT* e = &g_shm->Ent[n];
@@ -6294,7 +6325,7 @@ static VOID FeedThread(PVOID ctx)
                 }
                 ExFreePoolWithTag(buf, 'fdrB');
             }
-            KF("[mdump] feed scan mb=0x%llX arr=0x%llX local=0x%llX ent=%lu chunks=%lu slots=%lu\n", modBase, arrVa, localInst, nent, chunksOk, slots);
+            KF("[mdump] feed scan mb=0x%llX arr=0x%llX local=0x%llX ent=%lu chunks=%lu slots=%lu ro=%lu wrblk=%lu wrok=%lu\n", modBase, arrVa, localInst, nent, chunksOk, slots, g_readOnly, g_wrBlocked, g_wrDone);
         }
 
         if (localInst) {

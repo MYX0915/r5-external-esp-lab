@@ -101,6 +101,7 @@ static ID3D11RenderTargetView* g_rtv = nullptr;
 static HWND                    g_win = nullptr;
 static HWND                    g_game = nullptr;
 static bool                    g_shmBad = false;
+static unsigned long           g_shmGen = 0;
 
 static HANDLE   g_map = nullptr;
 static SHM_HDR* g_shm = nullptr;
@@ -150,6 +151,7 @@ static bool ShmOpen()
             if (magic == SHM_MAGIC_ && gen > 0 && gen < 100000) {
                 swprintf_s(name, L"Global\\mdump_shm_v%lu", gen);
                 g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+                if (g_map) g_shmGen = gen;
             }
             UnmapViewOfFile(cv);
         }
@@ -164,6 +166,33 @@ static bool ShmOpen()
     g_shmBad = (g_shm->Magic != SHM_MAGIC_ || g_shm->Version != SHM_VERSION);
     Log("shm ok magic=0x%X ver=%lu%s", g_shm->Magic, g_shm->Version, g_shmBad ? " MISMATCH" : "");
     return true;
+}
+
+static void ShmClose()
+{
+    if (g_shm) { UnmapViewOfFile(g_shm); g_shm = nullptr; }
+    if (g_map) { CloseHandle(g_map); g_map = nullptr; }
+    g_shmGen = 0;
+}
+
+// 驱动换了代号（重新映射）后，旧的段就没有写入者了。
+// 这里定期检查 mdump_shm_current，发现代号变化就重新打开。
+static void ShmRecheck()
+{
+    HANDLE cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\mdump_shm_current");
+    if (!cur) cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shm_current");
+    if (!cur) return;
+    unsigned long* cv = (unsigned long*)MapViewOfFile(cur, FILE_MAP_READ, 0, 0, 8);
+    if (cv) {
+        unsigned long magic = cv[0], gen = cv[1];
+        UnmapViewOfFile(cv);
+        if (magic == SHM_MAGIC_ && gen > 0 && gen != g_shmGen) {
+            Log("driver gen %lu -> %lu, reopening shm", g_shmGen, gen);
+            ShmClose();
+            ShmOpen();
+        }
+    }
+    CloseHandle(cur);
 }
 
 // ---------------- 游戏窗口 ----------------
@@ -228,7 +257,9 @@ static DWORD WINAPI DataThread(LPVOID)
     Log("data thread start");
     while (g_running) {
         DWORD t0 = GetTickCount();
+        static DWORD lastRecheck = 0;
 
+        if (t0 - lastRecheck > 2000) { lastRecheck = t0; ShmRecheck(); }
         if (!g_shm && !ShmOpen()) { Sleep(200); continue; }
 
         int sw = g_w, sh = g_h;
