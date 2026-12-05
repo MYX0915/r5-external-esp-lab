@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 10
+#define BUILD_GEN 12
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -2334,7 +2334,17 @@ static BOOLEAN ShmInit(void)
     InitializeObjectAttributes(&oa, &nm, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     mx.QuadPart = SHM_SIZE;
     st = ZwCreateSection(&g_shmH, SECTION_ALL_ACCESS, &oa, &mx, PAGE_READWRITE, SEC_COMMIT, NULL);
-    if (!NT_SUCCESS(st)) { KF("[shm] create failed 0x%X\n", (ULONG)st); g_shmH = NULL; return FALSE; }
+    if (!NT_SUCCESS(st)) {
+        /* 0xC0000035 = 名字已存在：旧驱动实例还占着这个段，直接打开复用，
+         * 这样新旧实例共享同一块内存，不会互相干扰 */
+        KF("[shm] create 0x%X, trying open existing\n", (ULONG)st);
+        if (NT_SUCCESS(ZwOpenSection(&g_shmH, SECTION_ALL_ACCESS, &oa))) {
+            KF("[shm] opened existing section\n");
+        } else {
+            KF("[shm] open also failed\n");
+            g_shmH = NULL; return FALSE;
+        }
+    }
     /* 必须映射到系统空间：
      * 之前用 ZwMapViewOfSection(NtCurrentProcess()) 映射进「当前进程」，
      * 而当前进程是 kdmapper 的宿主，加载完就退出，视图随之失效，
@@ -6173,6 +6183,10 @@ static VOID FeedThread(PVOID ctx)
         }
         FeedPublish(proc, modBase, localInst, s_cam, s_ang, s_ent, nent);
         tick++;
+        if ((tick & 63) == 0 && !StillOwner()) {
+            K("[mdump] feed thread superseded, exit\n");
+            return;
+        }
         SleepMs(8);
     }
 }
@@ -6459,6 +6473,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
         }
     }
     ShmInit();
+    DeclareGen();
     {
         HANDLE hf = NULL;
         NTSTATUS stf = PsCreateSystemThread(&hf, THREAD_ALL_ACCESS, NULL, NULL, NULL, FeedThread, NULL);
