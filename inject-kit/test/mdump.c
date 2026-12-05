@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 6
+#define BUILD_GEN 8
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -2283,6 +2283,100 @@ typedef struct _FEED {
     float Ent[FEED_MAX_ENT][3];
     EINFO Info[FEED_MAX_ENT];
 } FEED;
+
+
+/* ================= 共享内存发布器（overlay 用）================= */
+#define SHM_NAME  L"\\BaseNamedObjects\\mdump_shmV1"
+#define SHM_SIZE  0x20000
+#define SHM_MAGIC 0x4853444DUL   /* 'MDSH' */
+#define SHM_MAXENT 64
+
+#pragma pack(push, 8)
+typedef struct _SHM_ENT {
+    U64   Inst;      /* +0x00 */
+    float X, Y, Z;   /* +0x08 */
+    INT32 Hp;        /* +0x14 */
+    INT32 Team;      /* +0x18 */
+    ULONG Pad;       /* +0x1C */
+} SHM_ENT;           /* 32 字节 */
+
+typedef struct _SHM {
+    volatile LONG Seq;    /* +0x00 奇数=正在写 */
+    ULONG  Magic;         /* +0x04 */
+    ULONG  Version;       /* +0x08 */
+    ULONG  Count;         /* +0x0C */
+    float  Cam[3];        /* +0x10 */
+    float  Ang[3];        /* +0x1C */
+    float  Pos[3];        /* +0x28 */
+    ULONG  Pad0;          /* +0x34 */
+    U64    LocalInst;     /* +0x38 */
+    U64    Tick;          /* +0x40 */
+    ULONG  Ok;            /* +0x48 */
+    ULONG  Pad1;          /* +0x4C */
+    SHM_ENT Ent[SHM_MAXENT]; /* +0x50 */
+} SHM;
+#pragma pack(pop)
+
+static HANDLE g_shmH = NULL;
+static PVOID  g_shmV = NULL;
+static SHM*   g_shm  = NULL;
+
+static BOOLEAN ShmInit(void)
+{
+    UNICODE_STRING nm; OBJECT_ATTRIBUTES oa; LARGE_INTEGER mx;
+    NTSTATUS st; SIZE_T vs = SHM_SIZE;
+
+    if (g_shm) return TRUE;
+    RtlInitUnicodeString(&nm, SHM_NAME);
+    InitializeObjectAttributes(&oa, &nm, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    mx.QuadPart = SHM_SIZE;
+    st = ZwCreateSection(&g_shmH, SECTION_ALL_ACCESS, &oa, &mx, PAGE_READWRITE, SEC_COMMIT, NULL);
+    if (!NT_SUCCESS(st)) { KF("[shm] create failed 0x%X\n", (ULONG)st); g_shmH = NULL; return FALSE; }
+    st = ZwMapViewOfSection(g_shmH, NtCurrentProcess(), &g_shmV, 0, SHM_SIZE, NULL, &vs,
+                            ViewUnmap, 0, PAGE_READWRITE);
+    if (!NT_SUCCESS(st)) {
+        KF("[shm] map failed 0x%X\n", (ULONG)st);
+        ZwClose(g_shmH); g_shmH = NULL; g_shmV = NULL; return FALSE;
+    }
+    RtlZeroMemory(g_shmV, SHM_SIZE);
+    g_shm = (SHM*)g_shmV;
+    g_shm->Magic = SHM_MAGIC;
+    g_shm->Version = 1;
+    KF("[shm] ready view=%p size=0x%X\n", g_shmV, (ULONG)vs);
+    return TRUE;
+}
+
+static VOID ShmPublish(PEPROCESS proc, FEED* f)
+{
+    ULONG i, n = 0;
+    if (!g_shm || !f) return;
+
+    InterlockedIncrement(&g_shm->Seq);
+    RtlCopyMemory(g_shm->Cam, f->Cam, 12);
+    RtlCopyMemory(g_shm->Ang, f->Ang, 12);
+    RtlCopyMemory(g_shm->Pos, f->Pos, 12);
+    g_shm->LocalInst = f->Inst;
+    g_shm->Ok = f->Ok;
+    g_shm->Tick++;
+
+    if (f->Ok) {
+        for (i = 0; i < g_entAddrCount && n < SHM_MAXENT; i++) {
+            SHM_ENT* e = &g_shm->Ent[n];
+            U64 inst = g_entAddr[i];
+            float p[3];
+            INT32 hp = 0, team = 0;
+            if (!ReadEntPos(proc, inst, p)) continue;
+            MemRead(proc, inst + 0x330ULL, &hp, 4);
+            MemRead(proc, inst + 0x340ULL, &team, 4);
+            e->Inst = inst;
+            e->X = p[0]; e->Y = p[1]; e->Z = p[2];
+            e->Hp = hp; e->Team = team; e->Pad = 0;
+            n++;
+        }
+    }
+    g_shm->Count = n;
+    InterlockedIncrement(&g_shm->Seq);
+}
 
 #define ENT_STRIDE       0x20ULL
 #define OFF_CAMERA       0x1F78ULL
@@ -6043,6 +6137,7 @@ static VOID EspLoop(PEPROCESS proc0, U64 modBase0)
     ULONG tick = 0;
 
     KF("[mdump] esp loop start, module=0x%llX\n", modBase);
+    ShmInit();
     for (;;) {
         ULONG h = 0xFFFFFFFF;
         GlowTick(proc);
@@ -6101,6 +6196,7 @@ static VOID EspLoop(PEPROCESS proc0, U64 modBase0)
             if (g_weaponOn && (tick % 15) == 0) WeaponTick(proc, modBase);
             RtlCopyMemory(g_entList, s_ent, sizeof(s_ent));
         }
+        ShmPublish(proc, &f);
         f.Count = g_entCount;
         if (g_entCount) RtlCopyMemory(f.Ent, g_entList, sizeof(float) * 3 * FEED_MAX_ENT);
         if (g_feedOn) {   /* 只在显式开启时写 feed 文件（overlay 用）*/
@@ -6121,7 +6217,7 @@ static VOID EspLoop(PEPROCESS proc0, U64 modBase0)
         if ((tick++ % 120) == 0)
             KF("[mdump] esp tick ok=%lu inst=0x%llX cam=(%.1f,%.1f,%.1f) ang=(%.1f,%.1f)\n",
                f.Ok, f.Inst, f.Cam[0], f.Cam[1], f.Cam[2], f.Ang[0], f.Ang[1]);
-        SleepMs(16);
+        SleepMs(8);
     }
 }
 
@@ -6235,6 +6331,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
             }
         }
     }
+    ShmInit();
     st = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Waiter, NULL);
     if (NT_SUCCESS(st) && h) ZwClose(h);
     { LARGE_INTEGER d; d.QuadPart = -30000000LL; KeDelayExecutionThread(KernelMode, FALSE, &d); }
