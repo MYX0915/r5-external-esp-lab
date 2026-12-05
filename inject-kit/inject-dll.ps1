@@ -135,9 +135,12 @@ $lla = [uint64]0
 for ($i = 0; $i -lt $numNames -and $lla -eq 0; $i++) {
     $nRva = Rd-U32 ($addrNames + $i * 4)
     if ($nRva -eq 0) { continue }
-    $nb = Rd-Bytes ($k32 + $nRva) 14
+    $nb = Rd-Bytes ($k32 + $nRva) 32
     if (-not $nb) { continue }
-    $nm = [System.Text.Encoding]::ASCII.GetString($nb).TrimEnd([char]0)
+    $zero = [Array]::IndexOf($nb, [byte]0)
+    if ($zero -lt 0) { $zero = $nb.Length }
+    if ($zero -eq 0) { continue }
+    $nm = [System.Text.Encoding]::ASCII.GetString($nb, 0, $zero)
     if ($nm -eq 'LoadLibraryA') {
         $ord = Rd-U16 ($addrOrds + $i * 2)
         $fRva = Rd-U32 ($addrFuncs + $ord * 4)
@@ -175,28 +178,49 @@ $hex = (($sc) | ForEach-Object { '{0:X2}' -f $_ }) -join ''
 Write-Host ("  shellcode {0} 字节，路径偏移 0x{1:X}" -f $sc.Count, $pathOffset) -ForegroundColor Gray
 Write-Host ("  前 28 字节: {0}" -f (($hex.Substring(0,56) -split '(.{2})' | Where-Object { $_ }) -join ' ')) -ForegroundColor DarkGray
 
-# ---------------- 5) 注入 ----------------
+# ---------------- 5) 注入（ACG 兼容：LoadLibraryA 当线程入口）----------------
 Write-Host "[5] 注入..." -ForegroundColor Yellow
+Write-Host ("  方式: RtlCreateUserThread(StartAddress=LoadLibraryA, StartParameter=路径)")
+Write-Host ("  Apex 开了 ACG，不能分配可执行内存，所以不写 shellcode，直接让 LoadLibraryA 当入口")
+
+$llaHex  = ('{0:X}' -f $lla)
+$pathHex = (($pathBytes) | ForEach-Object { '{0:X2}' -f $_ }) -join ''
+Write-Host ("  LoadLibraryA = 0x{0:X}   路径 {1} 字节" -f $lla, $pathBytes.Length) -ForegroundColor Gray
+
 $mark2 = Log-Size
-Send-Req ("inject " + $hex + "`r`n") | Out-Null
+Send-Req ("injlla " + $llaHex + " " + $pathHex + "`r`n") | Out-Null
 Start-Sleep -Seconds $Wait
 $txt2 = Read-LogSince $mark2
-$lines = $txt2 -split "`r?`n" | Where-Object { $_ -match '\[inject\]' }
-$lines | ForEach-Object { "  $_" }
+$ok = $false
 
-if ($txt2 -match 'base=0x([0-9A-Fa-f]+).*stA=0x([0-9A-Fa-f]+).*stT=0x([0-9A-Fa-f]+)') {
-    $stA = [Convert]::ToUInt32($Matches[2], 16)
-    $stT = [Convert]::ToUInt32($Matches[3], 16)
-    Write-Host ""
-    if ($stA -eq 0 -and $stT -eq 0) {
-        Write-Host "  ✅ 注入成功，线程已启动" -ForegroundColor Green
-        Write-Host "  DLL 已在游戏进程内运行，Present hook 应该已挂上" -ForegroundColor Green
-        Write-Host "  进入游戏画面即可看到方框（F8 之类的退出键暂未实现，重启游戏即可卸载）" -ForegroundColor Gray
-    } else {
-        Write-Host ("  ⚠ 分配 0x{0:X}  建线程 0x{1:X}" -f $stA, $stT) -ForegroundColor Yellow
-        if ($stA -ne 0) { Write-Host "    分配失败：常见原因是目标进程的地址空间限制或保护" -ForegroundColor Gray }
-        if ($stT -ne 0) { Write-Host "    建线程失败：可能是回调拦截" -ForegroundColor Gray }
+foreach ($ln in ($txt2 -split "`r?`n")) {
+    if ($ln -match '\[injlla\]') {
+        Write-Host "  $ln" -ForegroundColor Gray
+        if ($ln -match 'stA=0x([0-9A-Fa-f]+) stT=0x([0-9A-Fa-f]+)') {
+            $stA = [Convert]::ToUInt32($Matches[1], 16)
+            $stT = [Convert]::ToUInt32($Matches[2], 16)
+            Write-Host ""
+            if ($stA -eq 0 -and $stT -eq 0) {
+                Write-Host "  ✅ 注入成功" -ForegroundColor Green
+                $ok = $true
+            } elseif ($stA -ne 0) {
+                Write-Host ("  ⚠ 分配失败 0x{0:X}" -f $stA) -ForegroundColor Yellow
+                if ($stA -eq 0xC000000D) { Write-Host "    参数无效：可能 ACG 连 RW 也限制了，或进程受限" -ForegroundColor Gray }
+                if ($stA -eq 0xC0000022) { Write-Host "    拒绝访问：进程受保护" -ForegroundColor Gray }
+            } else {
+                Write-Host ("  ⚠ 建线程失败 0x{0:X}" -f $stT) -ForegroundColor Yellow
+                if ($stT -eq 0xC0000001) { Write-Host "    STATUS_UNSUCCESSFUL：线程创建被拦截（EAC 的线程回调）" -ForegroundColor Gray }
+                if ($stT -eq 0xC0000022) { Write-Host "    拒绝访问" -ForegroundColor Gray }
+            }
+        }
     }
-} else {
-    Write-Host "  日志里没有 inject 结果，说明驱动可能是旧版（没有 inject 命令）" -ForegroundColor Yellow
+}
+
+if ($ok) {
+    Write-Host ""
+    Write-Host "  DLL 已加载，Present hook 应已挂上" -ForegroundColor Green
+    Write-Host "  回到游戏画面看方框；重启游戏即可卸载" -ForegroundColor Gray
+} elseif (-not ($txt2 -match '\[injlla\]')) {
+    Write-Host "  日志里没有 injlla 结果——驱动还是旧版（135168 那版没有 injlla）" -ForegroundColor Yellow
+    Write-Host "  需要：关游戏 -> 重新映射 135680 版驱动 -> 再开游戏" -ForegroundColor Yellow
 }

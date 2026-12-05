@@ -728,7 +728,7 @@ static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r,
 static VOID GrenadeReport(float d2, float h, U64 target);
 static VOID HeldItem(PEPROCESS proc, U64 modBase);
 static VOID LogPeb(PEPROCESS proc);
-static VOID InjectBytes(PEPROCESS proc, const UCHAR* s, ULONG n);
+static VOID InjectViaLla(PEPROCESS proc, U64 lla, const UCHAR* s, ULONG n);
 static VOID NearAll(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx);
 static VOID FindWeapon(PEPROCESS proc, U64 modBase);
@@ -773,19 +773,21 @@ static VOID LogPeb(PEPROCESS proc)
     KF("[inject] peb=0x%llX\n", (U64)(ULONG_PTR)peb);
 }
 
-/* 在目标进程分配 RWX 内存，写入 hex 字节，创建线程从起始处执行 */
-static VOID InjectBytes(PEPROCESS proc, const UCHAR* s, ULONG n)
+/* ACG 兼容：分配 RW 写入 DLL 路径，把 LoadLibraryA 当线程入口 */
+static VOID InjectViaLla(PEPROCESS proc, U64 lla, const UCHAR* s, ULONG n)
 {
-    UCHAR  buf[8192];
+    UCHAR  buf[2048];
     ULONG  bl = 0, i = 0;
     KAPC_STATE apc;
     PVOID  base = NULL;
+    PVOID  pbase = NULL;
     SIZE_T sz;
     HANDLE hThread = NULL;
-    NTSTATUS stA = STATUS_UNSUCCESSFUL;
-    NTSTATUS stT = STATUS_UNSUCCESSFUL;
+    NTSTATUS stA = STATUS_UNSUCCESSFUL, stT = STATUS_UNSUCCESSFUL;
 
-    while (i < n && bl < sizeof(buf)) {
+    if (lla < 0x10000) { K("[injlla] bad lla\n"); return; }
+
+    while (i < n && bl < sizeof(buf) - 1) {
         CHAR c = (CHAR)s[i];
         int hi, lo;
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { i++; continue; }
@@ -796,25 +798,26 @@ static VOID InjectBytes(PEPROCESS proc, const UCHAR* s, ULONG n)
         buf[bl++] = (UCHAR)((hi << 4) | lo);
         i += 2;
     }
-    if (bl == 0) { K("[inject] no bytes\n"); return; }
-    if (bl < sizeof(buf)) { buf[bl] = 0; }
+    if (bl == 0) { K("[injlla] empty path\n"); return; }
+    buf[bl] = 0;
 
     KeStackAttachProcess(proc, &apc);
-    sz = (SIZE_T)(((bl + 0xFFFu) & ~0xFFFu));
-    stA = ZwAllocateVirtualMemory(ZwCurrentProcess(), &base, 0, &sz,
-                                  MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (NT_SUCCESS(stA) && base) {
-        RtlCopyMemory(base, buf, bl);
+    sz = (SIZE_T)(((bl + 1 + 0xFFFu) & ~0xFFFu));
+    pbase = NULL;
+    stA = ZwAllocateVirtualMemory(ZwCurrentProcess(), &pbase, 0, &sz,
+                                  MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (NT_SUCCESS(stA) && pbase) {
+        RtlCopyMemory(pbase, buf, bl + 1);
         stT = RtlCreateUserThread(ZwCurrentProcess(), NULL, FALSE, 0,
-                                  NULL, NULL, base, NULL, &hThread, NULL);
+                                  NULL, NULL, (PVOID)(ULONG_PTR)lla, pbase,
+                                  &hThread, NULL);
     }
     KeUnstackDetachProcess(&apc);
 
     if (hThread) { ZwClose(hThread); }
-    KF("[inject] len=%lu base=0x%llX stA=0x%X stT=0x%X\n",
-       bl, (U64)(ULONG_PTR)base, (ULONG)stA, (ULONG)stT);
+    KF("[injlla] len=%lu lla=0x%llX base=0x%llX stA=0x%X stT=0x%X\n",
+       bl, lla, (U64)(ULONG_PTR)pbase, (ULONG)stA, (ULONG)stT);
 }
-
 
 static VOID GlowSearch(PEPROCESS proc, U64 modBase);
 static VOID ModInfo(PEPROCESS proc, U64 modBase);
@@ -1848,8 +1851,19 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         else if (PrefixIs(p, le, "peb")) {
                             LogPeb(proc);
                         }
-                        else if (PrefixIs(p, le, "inject")) {
-                            InjectBytes(proc, p + 6, (ULONG)(le - (p + 6)));
+                        else if (PrefixIs(p, le, "injlla")) {
+                            const UCHAR* q = p + 6;
+                            U64 lla = 0;
+                            while (q < le && *q == ' ') q++;
+                            while (q < le && lla == 0) {
+                                int hi = HexNibInj(*q);
+                                if (hi < 0) break;
+                                lla = (lla << 4) | (U64)hi;
+                                q++;
+                            }
+                            while (q < le && *q == ' ') q++;
+                            if (lla) InjectViaLla(proc, lla, q, (ULONG)(le - q));
+                            else K("[injlla] usage injlla <lla_hex> <path_hex>\n");
                         }
                         else if (PrefixIs(p, le, "rowset")) {
                             const UCHAR* qr = p + 6;
