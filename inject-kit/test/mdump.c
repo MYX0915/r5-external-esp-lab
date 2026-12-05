@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 12
+#define BUILD_GEN 13
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -6083,6 +6083,20 @@ static VOID AutoGlowAll(PEPROCESS proc)
  * EspLoop 里塞了 glow/aim 等遗留逻辑，长期运行会卡住（实测 Seq 冻结）。
  * 这里另起一个纯粹的数据发布线程，只做四件事，不碰任何遗留代码。
  */
+
+/* FeedThread 专用：只用验证过的偏移
+ *   敌人 m_vecAbsOrigin = 0x7830（findteam 输出与该偏移完全吻合）
+ *   本地玩家 = 0x376C（0x7830 在本地玩家上是别的东西）
+ * 不用 ReadEntPos：它先试 0x978，而 TryPosAt 的校验很松（只要非 NaN、
+ * 在 ±60000 内、不在原点附近就通过），可能返回错误坐标。
+ */
+static BOOLEAN FeedPos(PEPROCESS proc, U64 inst, float* out)
+{
+    if (TryPosAt(proc, inst, 0x7830, out)) return TRUE;
+    if (TryPosAt(proc, inst, 0x376C, out)) return TRUE;
+    return FALSE;
+}
+
 static VOID FeedPublish(PEPROCESS proc, U64 modBase,
                         U64 localInst, const float cam[3], const float ang[3],
                         const U64* ent, ULONG nent)
@@ -6100,7 +6114,7 @@ static VOID FeedPublish(PEPROCESS proc, U64 modBase,
         float p[3];
         INT32 hp = 0, team = 0;
         if (!ent[i]) continue;
-        if (!ReadEntPos(proc, ent[i], p)) continue;
+        if (!FeedPos(proc, ent[i], p)) continue;
         MemRead(proc, ent[i] + 0x330ULL, &hp, 4);
         MemRead(proc, ent[i] + 0x340ULL, &team, 4);
         e->Inst = ent[i];
@@ -6167,7 +6181,7 @@ static VOID FeedThread(PVOID ctx)
                             }
                         }
                         if (localVt && vt == localVt && inst != localInst && nent < 128) {
-                            if (ReadEntPos(proc, inst, c)) s_ent[nent++] = inst;
+                            if (FeedPos(proc, inst, c)) s_ent[nent++] = inst;
                         }
                     }
                 }
