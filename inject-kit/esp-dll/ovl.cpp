@@ -286,8 +286,9 @@ static void DrawFrame()
         int drawn = 0;
         for (unsigned i = 0; i < s.count; i++) {
             const SHM_ENT& e = s.ent[i];
-            if (e.Hp <= 0 || e.Hp > 300) continue;
-            if (e.Team < 1 || e.Team > 60) continue;
+            // 过滤全部交给驱动侧（配置文件可调）；overlay 只做最基本的有效性检查，
+            // 避免把训练场假人（team 97）这类实体误排掉
+            if (e.Hp <= 0) continue;
 
             float dx = e.X - s.cam[0];
             float dy = e.Y - s.cam[1];

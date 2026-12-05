@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 18
+#define BUILD_GEN 19
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -6314,10 +6314,12 @@ static VOID FeedThread(PVOID ctx)
                          * 对假人和真实玩家都成立。 */
                         if (inst != localInst && nent < 128) {
                             INT32 hp2 = 0, tm2 = 0;
+                            /* 只做最小筛选：血量合理 + 坐标可读。
+                             * 队伍过滤交给 overlay —— 这样调整筛选条件永远不用改驱动。
+                             * （训练场假人是 team 97，真实对局玩家是 1~60，
+                             *   驱动层做队伍白名单必然漏掉其中一类。） */
                             if (NT_SUCCESS(MemRead(proc, inst + 0x330ULL, &hp2, 4)) &&
                                 hp2 >= (INT32)g_cfgHpMin && hp2 <= (INT32)g_cfgHpMax &&
-                                NT_SUCCESS(MemRead(proc, inst + 0x340ULL, &tm2, 4)) &&
-                                tm2 >= (INT32)g_cfgTeamMin && tm2 <= (INT32)g_cfgTeamMax &&
                                 FeedPos(proc, inst, c)) {
                                 s_ent[nent++] = inst;
                             }
