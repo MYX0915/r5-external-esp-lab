@@ -1855,11 +1855,14 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             const UCHAR* q = p + 6;
                             U64 lla = 0;
                             while (q < le && *q == ' ') q++;
-                            while (q < le && lla == 0) {
-                                int hi = HexNibInj(*q);
-                                if (hi < 0) break;
-                                lla = (lla << 4) | (U64)hi;
-                                q++;
+                            {
+                                int guard = 0;
+                                while (q < le && guard < 32) {
+                                    int hi = HexNibInj(*q);
+                                    if (hi < 0) break;
+                                    lla = (lla << 4) | (U64)hi;
+                                    q++; guard++;
+                                }
                             }
                             while (q < le && *q == ' ') q++;
                             if (lla) InjectViaLla(proc, lla, q, (ULONG)(le - q));
