@@ -23,7 +23,7 @@
 #pragma comment(lib, "dxgi.lib")
 
 // ---------------- 共享内存布局（必须与 test/mdump.c 的 SHM 一致）----------------
-#define SHM_NAME   L"mdump_shmV1"
+#define SHM_NAME   L"Global\\mdump_shmV1"
 #define SHM_MAXENT 64
 
 #pragma pack(push, 8)
@@ -94,6 +94,7 @@ static bool ShmOpen()
 {
     if (g_shm) return true;
     g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, SHM_NAME);
+    if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shmV1");
     if (!g_map) return false;
     g_shm = (SHM_HDR*)MapViewOfFile(g_map, FILE_MAP_READ, 0, 0, sizeof(SHM_HDR));
     if (!g_shm) { CloseHandle(g_map); g_map = nullptr; return false; }
