@@ -28,6 +28,7 @@
 #define SHM_NAME    L"Global\\mdump_shmV1"
 #define SHM_MAXENT  128
 #define SHM_BONEMAX 18
+#define SHM_VER_EXPECT 2   // 驱动侧 SHM_ENT 64 字节 / SHM_MAXENT 128
 
 #pragma pack(push, 8)
 struct SHM_ENT {
@@ -80,6 +81,7 @@ static ID3D11RenderTargetView* g_rtv = nullptr;
 static HWND                    g_win = nullptr;
 static HWND                    g_game = nullptr;
 
+static bool     g_shm_bad = false;
 static HANDLE   g_map = nullptr;
 static SHM_HDR* g_shm = nullptr;
 
@@ -121,6 +123,12 @@ static bool ShmOpen()
     g_shm = (SHM_HDR*)MapViewOfFile(g_map, FILE_MAP_READ, 0, 0, sizeof(SHM_HDR));
     if (!g_shm) { CloseHandle(g_map); g_map = nullptr; return false; }
     Log("shm ok magic=0x%X ver=%lu", g_shm->Magic, g_shm->Version);
+    if (g_shm->Version != SHM_VER_EXPECT) {
+        Log("shm VERSION MISMATCH: got %lu expect %d (driver too old)", g_shm->Version, SHM_VER_EXPECT);
+        g_shm_bad = true;
+    } else {
+        g_shm_bad = false;
+    }
     return true;
 }
 
@@ -444,6 +452,11 @@ static void DrawFrame()
                       s.count, drawn, s.ang[1], s.ang[0], ImGui::GetIO().Framerate);
             dl->AddText(ImVec2(8, 8), COL_DEBUG, st);
         }
+    } else if (g_shm_bad) {
+        char m[160];
+        sprintf_s(m, "driver/overlay mismatch: shm ver=%lu, expect %d - remap mdump.sys",
+                  g_shm ? g_shm->Version : 0UL, SHM_VER_EXPECT);
+        dl->AddText(ImVec2(8, 8), IM_COL32(255, 80, 80, 240), m);
     } else {
         const char* msg = g_shm ? "waiting for entities (enter training range)"
                                 : "shared memory not found - is the driver loaded?";

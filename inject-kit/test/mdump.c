@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 20
+#define BUILD_GEN 21
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -2374,7 +2374,7 @@ static BOOLEAN ShmInit(void)
     RtlZeroMemory(g_shmV, SHM_SIZE);
     g_shm = (SHM*)g_shmV;
     g_shm->Magic = SHM_MAGIC;
-    g_shm->Version = 1;
+    g_shm->Version = 2;   /* 2 = SHM_ENT 64 字节 / SHM_MAXENT 128 */
     KF("[shm] ready (system space) view=%p size=0x%X\n", g_shmV, (ULONG)vs);
     return TRUE;
 }
