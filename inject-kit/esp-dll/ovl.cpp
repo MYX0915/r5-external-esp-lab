@@ -113,6 +113,10 @@ static float g_fovH     = 90.0f;
 static float g_maxEnt   = 300.0f;
 static float g_maxLoot  = 120.0f;
 static float g_thick    = 1.5f;
+static float g_entH     = 72.0f;   // 角色高度（世界单位）热键 Home/End
+static float g_offX     = 0.0f;    // 屏幕横向偏移像素 热键 左右
+static float g_offY     = 0.0f;    // 屏幕纵向偏移像素 热键 PgUp/PgDn
+static float g_boxWR    = 0.45f;   // 方框宽高比 热键 [ ]
 static int   g_fpsCap   = 60;
 static bool  g_enemyBox = true;
 static bool  g_teamBox  = true;
@@ -302,12 +306,14 @@ static DWORD WINAPI DataThread(LPVOID)
 
                 float sxF, syF, sxH, syH;
                 if (!W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z, pr, sw, sh, sxF, syF)) continue;
-                if (!W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z + ENT_HEIGHT, pr, sw, sh, sxH, syH)) continue;
+                if (!W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z + g_entH, pr, sw, sh, sxH, syH)) continue;
+                sxF += g_offX; sxH += g_offX;
+                syF += g_offY; syH += g_offY;
 
                 if (syH > syF) { float tmp = syH; syH = syF; syF = tmp; }
                 float boxH = syF - syH;
                 if (boxH < 3.0f || boxH > sh * 2.5f) continue;
-                float boxW = boxH * 0.45f;
+                float boxW = boxH * g_boxWR;
                 if (sxF + boxW < 0 || sxF - boxW > sw) continue;
                 if (syF < 0 || syH > sh) continue;
 
@@ -580,10 +586,11 @@ static void DrawFrame()
                 dl->AddText(ImVec2(18, (float)y + 2), gc, b);
             }
         }
-        char st[160];
-        sprintf_s(st, "draw=%d data=%ld fps=%.0f  buf=%dx%d  fov=%.0f",
-                  n, g_dataFrames, ImGui::GetIO().Framerate, g_w, g_h, g_fovH);
+        char st[256];
+        sprintf_s(st, "draw=%d fps=%.0f buf=%dx%d | fov=%.0f entH=%.0f offX=%.0f offY=%.0f wr=%.2f",
+                  n, ImGui::GetIO().Framerate, g_w, g_h, g_fovH, g_entH, g_offX, g_offY, g_boxWR);
         dl->AddText(ImVec2(8, 8), COL_DEBUG, st);
+        dl->AddText(ImVec2(8, 26), COL_DEBUG, "UP/DN FOV  L/R offX  PgUp/Dn offY  Home/End entH  [ ] wr  (backslash) dump");
     }
 
     if (g_showMenu) {
@@ -676,6 +683,48 @@ int main(int argc, char** argv)
         bool f1 = (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
         if (f1 && !prevF1) g_debug = !g_debug;
         prevF1 = f1;
+
+        // ---- 校准热键（全局生效，不需要 overlay 获得焦点）----
+        {
+            bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            float st5 = shift ? 5.0f : 1.0f;
+            struct { int vk; float* val; float step; const char* name; } keys[] = {
+                { VK_UP,    &g_fovH,  +1.0f * st5, "fov"  },
+                { VK_DOWN,  &g_fovH,  -1.0f * st5, "fov"  },
+                { VK_LEFT,  &g_offX,  -1.0f * st5, "offX" },
+                { VK_RIGHT, &g_offX,  +1.0f * st5, "offX" },
+                { VK_PRIOR, &g_offY,  -1.0f * st5, "offY" },   // PgUp
+                { VK_NEXT,  &g_offY,  +1.0f * st5, "offY" },   // PgDn
+                { VK_HOME,  &g_entH,  -2.0f * st5, "entH" },
+                { VK_END,   &g_entH,  +2.0f * st5, "entH" },
+                { VK_OEM_4, &g_boxWR, -0.01f * st5, "boxWR" }, // [
+                { VK_OEM_6, &g_boxWR, +0.01f * st5, "boxWR" }, // ]
+            };
+            static bool prevKey[10] = { false };
+            for (int k = 0; k < 10; k++) {
+                bool down = (GetAsyncKeyState(keys[k].vk) & 0x8000) != 0;
+                if (down && !prevKey[k]) {
+                    *keys[k].val += keys[k].step;
+                    if (g_fovH  < 30.0f)  g_fovH  = 30.0f;
+                    if (g_fovH  > 160.0f) g_fovH  = 160.0f;
+                    if (g_entH  < 20.0f)  g_entH  = 20.0f;
+                    if (g_entH  > 160.0f) g_entH  = 160.0f;
+                    if (g_boxWR < 0.10f)  g_boxWR = 0.10f;
+                    if (g_boxWR > 1.20f)  g_boxWR = 1.20f;
+                    Log("TUNE %s=%.2f  |  fov=%.1f entH=%.1f offX=%.1f offY=%.1f boxWR=%.3f",
+                        keys[k].name, *keys[k].val, g_fovH, g_entH, g_offX, g_offY, g_boxWR);
+                }
+                prevKey[k] = down;
+            }
+            // 反斜杠：把当前参数整体打一遍，方便记录
+            static bool prevBs = false;
+            bool bs = (GetAsyncKeyState(VK_OEM_5) & 0x8000) != 0;
+            if (bs && !prevBs) {
+                Log("PARAMS fov=%.1f entH=%.1f offX=%.1f offY=%.1f boxWR=%.3f buf=%dx%d",
+                    g_fovH, g_entH, g_offX, g_offY, g_boxWR, g_w, g_h);
+            }
+            prevBs = bs;
+        }
 
         SyncWindow();
         DrawFrame();
