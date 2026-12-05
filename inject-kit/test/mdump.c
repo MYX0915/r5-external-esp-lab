@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 19
+#define BUILD_GEN 20
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -2292,17 +2292,19 @@ typedef struct _FEED {
 #define SHM_NAME  L"\\BaseNamedObjects\\mdump_shmV1"
 #define SHM_SIZE  0x20000
 #define SHM_MAGIC 0x4853444DUL   /* 'MDSH' */
-#define SHM_MAXENT 64
+#define SHM_MAXENT 128
 #define SHM_BONEMAX 18
 
 #pragma pack(push, 8)
 typedef struct _SHM_ENT {
-    U64   Inst;      /* +0x00 */
-    float X, Y, Z;   /* +0x08 */
-    INT32 Hp;        /* +0x14 */
-    INT32 Team;      /* +0x18 */
-    ULONG Pad;       /* +0x1C */
-} SHM_ENT;           /* 32 字节 */
+    U64   Inst;        /* +0x00 */
+    float X, Y, Z;     /* +0x08 */
+    INT32 Hp;          /* +0x14 */
+    INT32 Team;        /* +0x18 */
+    ULONG Kind;        /* +0x1C  0=玩家 1=物资 2=交互物 3=其它 */
+    CHAR  Name[24];    /* +0x20  m_iSignifierName 截断 */
+    ULONG Pad[2];      /* +0x38 */
+} SHM_ENT;             /* 64 字节 */
 
 typedef struct _SHM {
     volatile LONG Seq;    /* +0x00 奇数=正在写 */
@@ -2377,37 +2379,6 @@ static BOOLEAN ShmInit(void)
     return TRUE;
 }
 
-static VOID ShmPublish(PEPROCESS proc, FEED* f)
-{
-    ULONG i, n = 0;
-    if (!g_shm || !f) return;
-
-    InterlockedIncrement(&g_shm->Seq);
-    RtlCopyMemory(g_shm->Cam, f->Cam, 12);
-    RtlCopyMemory(g_shm->Ang, f->Ang, 12);
-    RtlCopyMemory(g_shm->Pos, f->Pos, 12);
-    g_shm->LocalInst = f->Inst;
-    g_shm->Ok = f->Ok;
-    g_shm->Tick++;
-
-    if (f->Ok) {
-        for (i = 0; i < g_entAddrCount && n < SHM_MAXENT; i++) {
-            SHM_ENT* e = &g_shm->Ent[n];
-            U64 inst = g_entAddr[i];
-            float p[3];
-            INT32 hp = 0, team = 0;
-            if (!ReadEntPos(proc, inst, p)) continue;
-            MemRead(proc, inst + 0x330ULL, &hp, 4);
-            MemRead(proc, inst + 0x340ULL, &team, 4);
-            e->Inst = inst;
-            e->X = p[0]; e->Y = p[1]; e->Z = p[2];
-            e->Hp = hp; e->Team = team; e->Pad = 0;
-            n++;
-        }
-    }
-    g_shm->Count = n;
-    InterlockedIncrement(&g_shm->Seq);
-}
 
 #define ENT_STRIDE       0x20ULL
 #define OFF_CAMERA       0x1F78ULL
@@ -6083,31 +6054,13 @@ static VOID AutoGlowAll(PEPROCESS proc)
 
 
 /* ================= 独立最小发布线程 =================
- * EspLoop 里塞了 glow/aim 等遗留逻辑，长期运行会卡住（实测 Seq 冻结）。
- * 这里另起一个纯粹的数据发布线程，只做四件事，不碰任何遗留代码。
+ * 只做：找本地玩家 -> 读相机角度 -> 枚举实体(带类型/名称) -> 写共享内存
+ * 不在驱动里做队伍/种类过滤，全部交给 overlay，方便随时调整
  */
-
-/* FeedThread 专用：只用验证过的偏移
- *   敌人 m_vecAbsOrigin = 0x7830（findteam 输出与该偏移完全吻合）
- *   本地玩家 = 0x376C（0x7830 在本地玩家上是别的东西）
- * 不用 ReadEntPos：它先试 0x978，而 TryPosAt 的校验很松（只要非 NaN、
- * 在 ±60000 内、不在原点附近就通过），可能返回错误坐标。
- */
-static BOOLEAN FeedPos(PEPROCESS proc, U64 inst, float* out)
-{
-    /* 直接用 ReadEntPos：它依次试 0x978 -> 0x7830 -> 0x376C，
-     * 实测（findteam）能同时正确处理：
-     *   训练场假人 (NPC_Dummie)  —— 命中 0x978
-     *   真实玩家   (CPlayer)     —— 0x978 不通过，命中 0x7830
-     *   本地玩家                 —— 命中 0x376C
-     * 之前为躲开 0x978 校验松而写的 FeedPos（只试 0x7830/0x376C）
-     * 反而把假人全排除了，是 Count=0 的真正原因。 */
-    return ReadEntPos(proc, inst, out);
-}
-
-static VOID FeedPublish(PEPROCESS proc, U64 modBase,
-                        U64 localInst, const float cam[3], const float ang[3],
-                        const U64* ent, ULONG nent)
+static VOID FeedPublish(PEPROCESS proc, U64 localInst,
+                        const float cam[3], const float ang[3],
+                        const U64* ent, const ULONG* kind,
+                        const CHAR (*name)[24], ULONG nent)
 {
     ULONG i, n = 0;
     if (!g_shm) return;
@@ -6122,69 +6075,50 @@ static VOID FeedPublish(PEPROCESS proc, U64 modBase,
         float p[3];
         INT32 hp = 0, team = 0;
         if (!ent[i]) continue;
-        if (!FeedPos(proc, ent[i], p)) continue;
+        if (!ReadEntPos(proc, ent[i], p)) continue;
         MemRead(proc, ent[i] + 0x330ULL, &hp, 4);
         MemRead(proc, ent[i] + 0x340ULL, &team, 4);
         e->Inst = ent[i];
         e->X = p[0]; e->Y = p[1]; e->Z = p[2];
-        e->Hp = hp; e->Team = team; e->Pad = 0;
-        /* 骨骼：UC 路径 entity+0xDB8+0x48（= entity+0xE00）取 bone_array，
-         * 每根 3x4 矩阵 48 字节，平移在 +0x0C / +0x1C / +0x2C。
-         * 备用解释：entity+0xDB8 是指针，再 +0x48。两条都试。
-         * 指针为空要跳过（死亡/倒地实体会是空）。 */
-        {
-            U64 bp = 0, p1 = 0;
-            MemRead(proc, ent[i] + 0xE00ULL, &bp, 8);
-            if (!bp || bp < 0x10000 || (bp >> 47)) {
-                bp = 0;
-                if (NT_SUCCESS(MemRead(proc, ent[i] + 0xDB8ULL, &p1, 8)) &&
-                    p1 > 0x10000 && !(p1 >> 47)) {
-                    MemRead(proc, p1 + 0x48ULL, &bp, 8);
-                    if (bp < 0x10000 || (bp >> 47)) bp = 0;
-                }
-            }
-            g_shm->BoneOk[n] = 0;
-            if (bp) {
-                UCHAR bb[SHM_BONEMAX * 0x30];
-                if (NT_SUCCESS(MemRead(proc, bp, bb, sizeof(bb)))) {
-                    ULONG bi; ULONG good = 0;
-                    for (bi = 0; bi < SHM_BONEMAX; bi++) {
-                        float bx, by, bz;
-                        RtlCopyMemory(&bx, bb + bi * 0x30 + 0x0C, 4);
-                        RtlCopyMemory(&by, bb + bi * 0x30 + 0x1C, 4);
-                        RtlCopyMemory(&bz, bb + bi * 0x30 + 0x2C, 4);
-                        if (bx == bx && by == by && bz == bz &&
-                            bx > -1.0e5f && bx < 1.0e5f) {
-                            g_shm->Bones[n][bi][0] = bx;
-                            g_shm->Bones[n][bi][1] = by;
-                            g_shm->Bones[n][bi][2] = bz;
-                            good++;
-                        } else {
-                            g_shm->Bones[n][bi][0] = 0.0f;
-                            g_shm->Bones[n][bi][1] = 0.0f;
-                            g_shm->Bones[n][bi][2] = 0.0f;
-                        }
-                    }
-                    if (good >= 6) g_shm->BoneOk[n] = good;
-                }
-            }
-        }
+        e->Hp = hp; e->Team = team;
+        e->Kind = kind[i];
+        RtlCopyMemory(e->Name, name[i], 24);
+        e->Pad[0] = 0; e->Pad[1] = 0;
         n++;
     }
     g_shm->Count = n;
     InterlockedIncrement(&g_shm->Seq);
 }
 
+/* 读 m_iSignifierName(0x478)，判断实体种类并取出名字 */
+static VOID FeedClassify(PEPROCESS proc, U64 inst, ULONG* kindOut, CHAR* nameOut)
+{
+    U64 sp = 0;
+    CHAR nm[32];
+    *kindOut = 3;
+    RtlZeroMemory(nameOut, 24);
+    if (!NT_SUCCESS(MemRead(proc, inst + 0x478ULL, &sp, 8)) || !sp) return;
+    if (sp < 0x10000 || (sp >> 47)) return;
+    RtlZeroMemory(nm, sizeof(nm));
+    if (!NT_SUCCESS(MemRead(proc, sp, nm, 31))) return;
+    if (!nm[0]) return;
+    nm[31] = 0;
+    {
+        ULONG i;
+        for (i = 0; i < 23 && nm[i]; i++) nameOut[i] = nm[i];
+        nameOut[i] = 0;
+    }
+    if (!strncmp(nm, "prop_", 5)) {
+        *kindOut = 1;                     /* 物资 / 交互物 */
+    } else if (!strncmp(nm, "npc_", 4) || !strncmp(nm, "player", 6)) {
+        *kindOut = 0;
+    } else {
+        *kindOut = 2;
+    }
+}
 
-/* ===== 运行时配置：改这些参数只需要改文件，不用重编驱动、不用关游戏 =====
- * 文件 C:\ProgramData\mdump_feed.cfg，每行 key=value
- *   teammin=1     队伍筛选下限
- *   teammax=255   队伍筛选上限（训练场假人是 97）
- *   hpmin=1       血量下限
- *   hpmax=300     血量上限
- *   interval=8    推送间隔毫秒
- *   bonepath=0    0=entity+0xE00 直接取；1=entity+0xDB8 再 +0x48
- */
+
+/* ===== 运行时配置 ===== */
 #define CFG_FILE L"\\??\\C:\\ProgramData\\mdump_feed.cfg"
 static ULONG g_cfgTeamMin = 1;
 static ULONG g_cfgTeamMax = 255;
@@ -6208,8 +6142,7 @@ static VOID FeedLoadCfg(void)
 {
     CHAR b[512];
     ULONG len = 0;
-    CHAR* p;
-    CHAR* end;
+    CHAR* p; CHAR* end;
     ULONG nTeamMin = 1, nTeamMax = 255, nHpMin = 1, nHpMax = 300, nInt = 8, nBone = 0;
 
     if (!NT_SUCCESS(ReadFileAllPath(CFG_FILE, b, sizeof(b) - 1, &len)) || len == 0) return;
@@ -6218,22 +6151,20 @@ static VOID FeedLoadCfg(void)
 
     while (p < end) {
         CHAR* lineEnd = p;
+        CHAR* eq;
         while (lineEnd < end && *lineEnd != '\n' && *lineEnd != '\r') lineEnd++;
-        /* key=value */
-        {
-            CHAR* eq = p;
-            while (eq < lineEnd && *eq != '=') eq++;
-            if (eq < lineEnd) {
-                ULONG v = CfgNum(eq + 1, lineEnd, 0xFFFFFFFFUL);
-                ULONG klen = (ULONG)(eq - p);
-                if (v != 0xFFFFFFFFUL) {
-                    if (klen == 7 && !strnicmp_(p, "teammin", 7)) nTeamMin = v;
-                    else if (klen == 7 && !strnicmp_(p, "teammax", 7)) nTeamMax = v;
-                    else if (klen == 5 && !strnicmp_(p, "hpmin", 5))   nHpMin = v;
-                    else if (klen == 5 && !strnicmp_(p, "hpmax", 5))   nHpMax = v;
-                    else if (klen == 8 && !strnicmp_(p, "interval", 8))nInt = v;
-                    else if (klen == 8 && !strnicmp_(p, "bonepath", 8))nBone = v;
-                }
+        eq = p;
+        while (eq < lineEnd && *eq != '=') eq++;
+        if (eq < lineEnd) {
+            ULONG v = CfgNum(eq + 1, lineEnd, 0xFFFFFFFFUL);
+            ULONG klen = (ULONG)(eq - p);
+            if (v != 0xFFFFFFFFUL) {
+                if (klen == 7 && !strnicmp_(p, "teammin", 7)) nTeamMin = v;
+                else if (klen == 7 && !strnicmp_(p, "teammax", 7)) nTeamMax = v;
+                else if (klen == 5 && !strnicmp_(p, "hpmin", 5))   nHpMin = v;
+                else if (klen == 5 && !strnicmp_(p, "hpmax", 5))   nHpMax = v;
+                else if (klen == 8 && !strnicmp_(p, "interval", 8))nInt = v;
+                else if (klen == 8 && !strnicmp_(p, "bonepath", 8))nBone = v;
             }
         }
         p = lineEnd;
@@ -6255,11 +6186,12 @@ static VOID FeedLoadCfg(void)
 
 static VOID FeedThread(PVOID ctx)
 {
-    static U64   s_ent[128];
+    static U64   s_ent[SHM_MAXENT];
+    static ULONG s_kind[SHM_MAXENT];
+    static CHAR  s_name[SHM_MAXENT][24];
     static float s_cam[3];
     static float s_ang[3];
     U64   localInst = 0;
-    U64   localVt   = 0;
     ULONG tick = 0, nent = 0;
     K("[mdump] feed thread start\n");
 
@@ -6268,12 +6200,12 @@ static VOID FeedThread(PVOID ctx)
         U64 modBase = (U64)g_modBase;
         if (!proc || !TGT_ALIVE() || !modBase) { SleepMs(200); continue; }
 
-        /* 每 250 tick（约 2 秒）重建一次本地玩家与敌人列表 */
         if ((tick % 250) == 0) {
             U64 arrVa = modBase + RVA_ENTITY_ARRAY;
+            PUCHAR buf;
             FeedLoadCfg();
-            PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'fdrB');
-            localInst = 0; localVt = 0; nent = 0;
+            localInst = 0; nent = 0;
+            buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'fdrB');
             if (buf) {
                 U64 off;
                 for (off = 0; off < 0x200000; off += 0x10000) {
@@ -6287,10 +6219,11 @@ static VOID FeedThread(PVOID ctx)
                         U64 inst = *(U64*)(buf + k);
                         U64 vt = 0;
                         float c[3];
+                        ULONG kind = 3;
+                        CHAR  nm24[24];
                         if (!inst || inst < 0x10000 || (inst >> 47)) continue;
                         if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || !vt) continue;
 
-                        /* 先用 +0x1F78 相机坐标 + 合法视角找本地玩家 */
                         if (!localInst) {
                             if (NT_SUCCESS(MemRead(proc, inst + 0x1F78ULL, c, 12))) {
                                 float y, pi;
@@ -6301,29 +6234,19 @@ static VOID FeedThread(PVOID ctx)
                                     NT_SUCCESS(MemRead(proc, inst + 0x1F88ULL, &pi, 4)) &&
                                     y == y && pi == pi && pi > -90.0f && pi < 90.0f) {
                                     localInst = inst;
-                                    localVt = vt;
                                     RtlCopyMemory(s_cam, c, 12);
                                     s_ang[0] = y; s_ang[1] = pi; s_ang[2] = 0;
                                     continue;
                                 }
                             }
                         }
-                        /* 不用 vtable 匹配：训练场假人是 NPC_Dummie，vtable 与
-                         * 玩家 (CPlayer) 不同，会被全部过滤掉。
-                         * 改用血量 (0x330) + 队伍 (0x340) + 坐标合法性筛选，
-                         * 对假人和真实玩家都成立。 */
-                        if (inst != localInst && nent < 128) {
-                            INT32 hp2 = 0, tm2 = 0;
-                            /* 只做最小筛选：血量合理 + 坐标可读。
-                             * 队伍过滤交给 overlay —— 这样调整筛选条件永远不用改驱动。
-                             * （训练场假人是 team 97，真实对局玩家是 1~60，
-                             *   驱动层做队伍白名单必然漏掉其中一类。） */
-                            if (NT_SUCCESS(MemRead(proc, inst + 0x330ULL, &hp2, 4)) &&
-                                hp2 >= (INT32)g_cfgHpMin && hp2 <= (INT32)g_cfgHpMax &&
-                                FeedPos(proc, inst, c)) {
-                                s_ent[nent++] = inst;
-                            }
-                        }
+                        if (inst == localInst || nent >= SHM_MAXENT) continue;
+                        if (!ReadEntPos(proc, inst, c)) continue;
+                        FeedClassify(proc, inst, &kind, nm24);
+                        s_ent[nent] = inst;
+                        s_kind[nent] = kind;
+                        RtlCopyMemory(s_name[nent], nm24, 24);
+                        nent++;
                     }
                 }
                 ExFreePoolWithTag(buf, 'fdrB');
@@ -6331,20 +6254,20 @@ static VOID FeedThread(PVOID ctx)
             KF("[mdump] feed scan local=0x%llX ent=%lu\n", localInst, nent);
         }
 
-        /* 每 tick 刷新本地玩家的相机与视角 */
         if (localInst) {
             MemRead(proc, localInst + 0x1F78ULL, s_cam, 12);
             MemRead(proc, localInst + 0x1F84ULL, s_ang, 8);
         }
-        FeedPublish(proc, modBase, localInst, s_cam, s_ang, s_ent, nent);
+        FeedPublish(proc, localInst, s_cam, s_ang, s_ent, s_kind, s_name, nent);
         tick++;
         if ((tick & 63) == 0 && !StillOwner()) {
             K("[mdump] feed thread superseded, exit\n");
             return;
         }
-        SleepMs(8);
+        SleepMs(g_cfgInterval ? g_cfgInterval : 8);
     }
 }
+
 
 static VOID EspLoop(PEPROCESS proc, U64 modBase);
 /* ================= 视角推送线程 =================
@@ -6492,7 +6415,6 @@ static VOID EspLoop(PEPROCESS proc0, U64 modBase0)
             if (g_weaponOn && (tick % 15) == 0) WeaponTick(proc, modBase);
             RtlCopyMemory(g_entList, s_ent, sizeof(s_ent));
         }
-        ShmPublish(proc, &f);
         f.Count = g_entCount;
         if (g_entCount) RtlCopyMemory(f.Ent, g_entList, sizeof(float) * 3 * FEED_MAX_ENT);
         if (g_feedOn) {   /* 只在显式开启时写 feed 文件（overlay 用）*/
