@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 16
+#define BUILD_GEN 17
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -6170,6 +6170,84 @@ static VOID FeedPublish(PEPROCESS proc, U64 modBase,
     InterlockedIncrement(&g_shm->Seq);
 }
 
+
+/* ===== 运行时配置：改这些参数只需要改文件，不用重编驱动、不用关游戏 =====
+ * 文件 C:\ProgramData\mdump_feed.cfg，每行 key=value
+ *   teammin=1     队伍筛选下限
+ *   teammax=255   队伍筛选上限（训练场假人是 97）
+ *   hpmin=1       血量下限
+ *   hpmax=300     血量上限
+ *   interval=8    推送间隔毫秒
+ *   bonepath=0    0=entity+0xE00 直接取；1=entity+0xDB8 再 +0x48
+ */
+#define CFG_FILE L"\\??\\C:\\ProgramData\\mdump_feed.cfg"
+static ULONG g_cfgTeamMin = 1;
+static ULONG g_cfgTeamMax = 255;
+static ULONG g_cfgHpMin   = 1;
+static ULONG g_cfgHpMax   = 300;
+static ULONG g_cfgInterval= 8;
+static ULONG g_cfgBonePath= 0;
+static ULONG g_cfgVer      = 0;
+
+static ULONG CfgNum(const CHAR* p, const CHAR* end, ULONG def)
+{
+    ULONG v = 0; BOOLEAN got = FALSE;
+    while (p < end) {
+        if (*p >= '0' && *p <= '9') { v = v * 10 + (ULONG)(*p - '0'); got = TRUE; p++; }
+        else break;
+    }
+    return got ? v : def;
+}
+
+static VOID FeedLoadCfg(void)
+{
+    CHAR b[512];
+    ULONG len = 0;
+    CHAR* p;
+    CHAR* end;
+    ULONG nTeamMin = 1, nTeamMax = 255, nHpMin = 1, nHpMax = 300, nInt = 8, nBone = 0;
+
+    if (!NT_SUCCESS(ReadFileAllPath(CFG_FILE, b, sizeof(b) - 1, &len)) || len == 0) return;
+    b[len] = 0;
+    p = b; end = b + len;
+
+    while (p < end) {
+        CHAR* lineEnd = p;
+        while (lineEnd < end && *lineEnd != '\n' && *lineEnd != '\r') lineEnd++;
+        /* key=value */
+        {
+            CHAR* eq = p;
+            while (eq < lineEnd && *eq != '=') eq++;
+            if (eq < lineEnd) {
+                ULONG v = CfgNum(eq + 1, lineEnd, 0xFFFFFFFFUL);
+                ULONG klen = (ULONG)(eq - p);
+                if (v != 0xFFFFFFFFUL) {
+                    if (klen == 7 && !strnicmp_(p, "teammin", 7)) nTeamMin = v;
+                    else if (klen == 7 && !strnicmp_(p, "teammax", 7)) nTeamMax = v;
+                    else if (klen == 5 && !strnicmp_(p, "hpmin", 5))   nHpMin = v;
+                    else if (klen == 5 && !strnicmp_(p, "hpmax", 5))   nHpMax = v;
+                    else if (klen == 8 && !strnicmp_(p, "interval", 8))nInt = v;
+                    else if (klen == 8 && !strnicmp_(p, "bonepath", 8))nBone = v;
+                }
+            }
+        }
+        p = lineEnd;
+        while (p < end && (*p == '\n' || *p == '\r')) p++;
+    }
+
+    if (nTeamMin != g_cfgTeamMin || nTeamMax != g_cfgTeamMax ||
+        nHpMin != g_cfgHpMin || nHpMax != g_cfgHpMax ||
+        nInt != g_cfgInterval || nBone != g_cfgBonePath) {
+        g_cfgTeamMin = nTeamMin; g_cfgTeamMax = nTeamMax;
+        g_cfgHpMin = nHpMin; g_cfgHpMax = nHpMax;
+        g_cfgInterval = nInt; g_cfgBonePath = nBone;
+        g_cfgVer++;
+        KF("[cfg] team=%lu~%lu hp=%lu~%lu interval=%lu bonepath=%lu (v%lu)\n",
+           g_cfgTeamMin, g_cfgTeamMax, g_cfgHpMin, g_cfgHpMax,
+           g_cfgInterval, g_cfgBonePath, g_cfgVer);
+    }
+}
+
 static VOID FeedThread(PVOID ctx)
 {
     static U64   s_ent[128];
@@ -6188,6 +6266,7 @@ static VOID FeedThread(PVOID ctx)
         /* 每 250 tick（约 2 秒）重建一次本地玩家与敌人列表 */
         if ((tick % 250) == 0) {
             U64 arrVa = modBase + RVA_ENTITY_ARRAY;
+            FeedLoadCfg();
             PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'fdrB');
             localInst = 0; localVt = 0; nent = 0;
             if (buf) {
@@ -6231,9 +6310,9 @@ static VOID FeedThread(PVOID ctx)
                         if (inst != localInst && nent < 128) {
                             INT32 hp2 = 0, tm2 = 0;
                             if (NT_SUCCESS(MemRead(proc, inst + 0x330ULL, &hp2, 4)) &&
-                                hp2 > 0 && hp2 <= 300 &&
+                                hp2 >= (INT32)g_cfgHpMin && hp2 <= (INT32)g_cfgHpMax &&
                                 NT_SUCCESS(MemRead(proc, inst + 0x340ULL, &tm2, 4)) &&
-                                tm2 >= 1 && tm2 <= 255 &&
+                                tm2 >= (INT32)g_cfgTeamMin && tm2 <= (INT32)g_cfgTeamMax &&
                                 FeedPos(proc, inst, c)) {
                                 s_ent[nent++] = inst;
                             }
