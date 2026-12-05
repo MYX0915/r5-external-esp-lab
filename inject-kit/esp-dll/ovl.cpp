@@ -26,7 +26,7 @@
 
 // ---------------- 共享内存布局 ----------------
 #define SHM_NAME    L"Global\\mdump_shmV1"
-#define SHM_MAXENT  128
+#define SHM_MAXENT  256
 #define SHM_BONEMAX 18
 #ifndef SHM_MAGIC
 #define SHM_MAGIC 0x4853444DUL

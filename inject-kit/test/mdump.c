@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 25
+#define BUILD_GEN 26
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -2292,7 +2292,7 @@ typedef struct _FEED {
 #define SHM_NAME  L"\\BaseNamedObjects\\mdump_shmV1"
 #define SHM_SIZE  0x20000
 #define SHM_MAGIC 0x4853444DUL   /* 'MDSH' */
-#define SHM_MAXENT 128
+#define SHM_MAXENT 256
 #define SHM_BONEMAX 18
 
 #pragma pack(push, 8)
@@ -6275,6 +6275,17 @@ static VOID FeedThread(PVOID ctx)
                         if (inst == localInst || nent >= SHM_MAXENT) continue;
                         if (!ReadEntPos(proc, inst, c)) continue;
                         FeedClassify(proc, inst, &kind, nm24);
+                        /* 按类型设距离上限：实体数组里的槽位是杂乱顺序，
+                         * 不做距离筛选的话前 128 个名额会被远处无关实体占满，
+                         * 眼前的假人反而推不出去（实测 ent=128 但屏幕上一个框都没有） */
+                        {
+                            float ddx = c[0] - s_cam[0];
+                            float ddy = c[1] - s_cam[1];
+                            float ddz = c[2] - s_cam[2];
+                            float d2  = ddx * ddx + ddy * ddy + ddz * ddz;
+                            float lim = (kind == 0) ? (400.0f * 39.37f) : (150.0f * 39.37f);
+                            if (s_cam[0] != 0.0f && d2 > lim * lim) continue;
+                        }
                         s_ent[nent] = inst;
                         s_kind[nent] = kind;
                         RtlCopyMemory(s_name[nent], nm24, 24);
