@@ -20,6 +20,8 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
+#define BUILD_GEN 3
+#define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
 
@@ -1130,6 +1132,35 @@ static VOID ArrScan(PEPROCESS proc, ULONG stride, ULONG minCount)
     KF("[mdump] arrscan done stride=0x%X cands=%lu\n", stride, cands);
 }
 
+
+/* ===== 代际让位：新实例声明代号，旧实例自动退出工作循环 ===== */
+static BOOLEAN StillOwner(void)
+{
+    CHAR b[32];
+    ULONG len = 0, v = 0, i;
+    if (!NT_SUCCESS(ReadFileAllPath(GEN_FILE, b, sizeof(b) - 1, &len)) || len == 0) return TRUE;
+    b[len] = 0;
+    for (i = 0; i < len; i++) {
+        if (b[i] >= '0' && b[i] <= '9') v = v * 10 + (ULONG)(b[i] - '0');
+        else break;
+    }
+    if (v == 0) return TRUE;
+    return (v == BUILD_GEN);
+}
+
+static VOID DeclareGen(void)
+{
+    CHAR b[16], t[12];
+    ULONG i = 0, v = BUILD_GEN;
+    int n = 0;
+    if (v == 0) t[n++] = '0';
+    while (v) { t[n++] = (CHAR)('0' + (v % 10)); v /= 10; }
+    while (n) b[i++] = t[--n];
+    b[i++] = '\n';
+    WriteFileAt(GEN_FILE, b, i);
+    KF("[mdump] gen=%lu declared\n", BUILD_GEN);
+}
+
 static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN)
 {
     PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, DUMP_CHUNK, 'snap');
@@ -1138,9 +1169,18 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
     ULONG n = 0;
     if (!buf || !req) { if(buf) ExFreePoolWithTag(buf,'snap'); if(req) ExFreePoolWithTag(req,'reqS'); return; }
     K("[mdump] serving requests\n");
+    DeclareGen();
     static ULONG hb = 0;
+    ULONG genTick = 0;
 
     for (;;) {
+        /* 每 64 轮检查一次是否已被新实例取代 */
+        if ((++genTick & 63) == 0) {
+            if (!StillOwner()) {
+                K("[mdump] superseded by newer build, worker exit\n");
+                return;
+            }
+        }
         /* sync target process each iteration (g_espProc changes on reattach) */
         if (g_espProc && g_espProc != proc) { proc = g_espProc; KF("[mdump] req proc sync 0x%llX\n", (U64)(ULONG_PTR)proc); }
         if (!TGT_ALIVE()) { SleepMs(500); continue; }
