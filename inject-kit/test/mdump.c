@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 9
+#define BUILD_GEN 10
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -6068,6 +6068,115 @@ static VOID AutoGlowAll(PEPROCESS proc)
     g_glowCacheN = newN;
 }
 
+
+/* ================= 独立最小发布线程 =================
+ * EspLoop 里塞了 glow/aim 等遗留逻辑，长期运行会卡住（实测 Seq 冻结）。
+ * 这里另起一个纯粹的数据发布线程，只做四件事，不碰任何遗留代码。
+ */
+static VOID FeedPublish(PEPROCESS proc, U64 modBase,
+                        U64 localInst, const float cam[3], const float ang[3],
+                        const U64* ent, ULONG nent)
+{
+    ULONG i, n = 0;
+    if (!g_shm) return;
+    InterlockedIncrement(&g_shm->Seq);
+    RtlCopyMemory(g_shm->Cam, cam, 12);
+    RtlCopyMemory(g_shm->Ang, ang, 12);
+    g_shm->LocalInst = localInst;
+    g_shm->Ok = localInst ? 1 : 0;
+    g_shm->Tick++;
+    for (i = 0; i < nent && n < SHM_MAXENT; i++) {
+        SHM_ENT* e = &g_shm->Ent[n];
+        float p[3];
+        INT32 hp = 0, team = 0;
+        if (!ent[i]) continue;
+        if (!ReadEntPos(proc, ent[i], p)) continue;
+        MemRead(proc, ent[i] + 0x330ULL, &hp, 4);
+        MemRead(proc, ent[i] + 0x340ULL, &team, 4);
+        e->Inst = ent[i];
+        e->X = p[0]; e->Y = p[1]; e->Z = p[2];
+        e->Hp = hp; e->Team = team; e->Pad = 0;
+        n++;
+    }
+    g_shm->Count = n;
+    InterlockedIncrement(&g_shm->Seq);
+}
+
+static VOID FeedThread(PVOID ctx)
+{
+    static U64   s_ent[128];
+    static float s_cam[3];
+    static float s_ang[3];
+    U64   localInst = 0;
+    U64   localVt   = 0;
+    ULONG tick = 0, nent = 0;
+    K("[mdump] feed thread start\n");
+
+    for (;;) {
+        PEPROCESS proc = g_espProc;
+        U64 modBase = (U64)g_modBase;
+        if (!proc || !TGT_ALIVE() || !modBase) { SleepMs(200); continue; }
+
+        /* 每 250 tick（约 2 秒）重建一次本地玩家与敌人列表 */
+        if ((tick % 250) == 0) {
+            U64 arrVa = modBase + RVA_ENTITY_ARRAY;
+            PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10000, 'fdrB');
+            localInst = 0; localVt = 0; nent = 0;
+            if (buf) {
+                U64 off;
+                for (off = 0; off < 0x200000; off += 0x10000) {
+                    SIZE_T got = 0;
+                    ULONG k;
+                    if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off),
+                                                        PsGetCurrentProcess(), buf, 0x10000,
+                                                        KernelMode, &got)) || got != 0x10000)
+                        continue;
+                    for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
+                        U64 inst = *(U64*)(buf + k);
+                        U64 vt = 0;
+                        float c[3];
+                        if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+                        if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || !vt) continue;
+
+                        /* 先用 +0x1F78 相机坐标 + 合法视角找本地玩家 */
+                        if (!localInst) {
+                            if (NT_SUCCESS(MemRead(proc, inst + 0x1F78ULL, c, 12))) {
+                                float y, pi;
+                                if (c[0] > -100000.0f && c[0] < 100000.0f &&
+                                    (c[0] > 1.0f || c[0] < -1.0f) &&
+                                    (c[1] > 1.0f || c[1] < -1.0f) &&
+                                    NT_SUCCESS(MemRead(proc, inst + 0x1F84ULL, &y, 4)) &&
+                                    NT_SUCCESS(MemRead(proc, inst + 0x1F88ULL, &pi, 4)) &&
+                                    y == y && pi == pi && pi > -90.0f && pi < 90.0f) {
+                                    localInst = inst;
+                                    localVt = vt;
+                                    RtlCopyMemory(s_cam, c, 12);
+                                    s_ang[0] = y; s_ang[1] = pi; s_ang[2] = 0;
+                                    continue;
+                                }
+                            }
+                        }
+                        if (localVt && vt == localVt && inst != localInst && nent < 128) {
+                            if (ReadEntPos(proc, inst, c)) s_ent[nent++] = inst;
+                        }
+                    }
+                }
+                ExFreePoolWithTag(buf, 'fdrB');
+            }
+            KF("[mdump] feed scan local=0x%llX ent=%lu\n", localInst, nent);
+        }
+
+        /* 每 tick 刷新本地玩家的相机与视角 */
+        if (localInst) {
+            MemRead(proc, localInst + 0x1F78ULL, s_cam, 12);
+            MemRead(proc, localInst + 0x1F84ULL, s_ang, 8);
+        }
+        FeedPublish(proc, modBase, localInst, s_cam, s_ang, s_ent, nent);
+        tick++;
+        SleepMs(8);
+    }
+}
+
 static VOID EspLoop(PEPROCESS proc, U64 modBase);
 /* ================= 视角推送线程 =================
  * 独立线程每 8ms 读本地玩家的 pitch/yaw 并写 sc_ang.bin
@@ -6350,6 +6459,12 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
         }
     }
     ShmInit();
+    {
+        HANDLE hf = NULL;
+        NTSTATUS stf = PsCreateSystemThread(&hf, THREAD_ALL_ACCESS, NULL, NULL, NULL, FeedThread, NULL);
+        if (NT_SUCCESS(stf) && hf) ZwClose(hf);
+        else KF("[mdump] feed thread failed 0x%X\n", (ULONG)stf);
+    }
     st = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Waiter, NULL);
     if (NT_SUCCESS(st) && h) ZwClose(h);
     { LARGE_INTEGER d; d.QuadPart = -30000000LL; KeDelayExecutionThread(KernelMode, FALSE, &d); }
