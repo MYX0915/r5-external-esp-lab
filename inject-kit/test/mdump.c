@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 8
+#define BUILD_GEN 9
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -33,6 +33,8 @@ NTSYSAPI NTSTATUS NTAPI ZwQuerySystemInformation(ULONG, PVOID, ULONG, PULONG);
 NTSYSAPI NTSTATUS NTAPI ZwQueryVirtualMemory(HANDLE, PVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
 NTSYSAPI NTSTATUS NTAPI MmCopyVirtualMemory(PEPROCESS, PVOID, PEPROCESS, PVOID, SIZE_T, KPROCESSOR_MODE, PSIZE_T);
 NTSYSAPI PVOID NTAPI PsGetProcessPeb(PEPROCESS);
+NTSYSAPI NTSTATUS NTAPI MmMapViewInSystemSpace(PVOID Section, PVOID* MappedBase, PSIZE_T ViewSize);
+NTSYSAPI NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE, PVOID*, POBJECT_HANDLE_INFORMATION);
 NTSYSAPI NTSTATUS NTAPI ZwAllocateVirtualMemory(HANDLE, PVOID*, ULONG_PTR, PSIZE_T, ULONG, ULONG);
 NTSYSAPI NTSTATUS NTAPI RtlCreateUserThread(HANDLE, PSECURITY_DESCRIPTOR, BOOLEAN, ULONG,
                                             PULONG, PULONG, PVOID, PVOID, PHANDLE, PCLIENT_ID);
@@ -873,6 +875,7 @@ static VOID GlowDumpRow(PEPROCESS proc, U64 globalVa, ULONG row);
 static VOID GlowFindFree(PEPROCESS proc, U64 globalVa);
 static VOID GlowCloneRow(PEPROCESS proc, U64 globalVa, ULONG src, ULONG dst);
 static VOID HeapValueScan(PEPROCESS proc, float tx, float ty, float tz, float rad);
+static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len);
 static BOOLEAN ReadEntPos(PEPROCESS proc, U64 inst, float* out);
 static VOID LootScan(PEPROCESS proc, U64 arrVa);
 static VOID ArrScan(PEPROCESS proc, ULONG stride, ULONG minCount);
@@ -2332,17 +2335,32 @@ static BOOLEAN ShmInit(void)
     mx.QuadPart = SHM_SIZE;
     st = ZwCreateSection(&g_shmH, SECTION_ALL_ACCESS, &oa, &mx, PAGE_READWRITE, SEC_COMMIT, NULL);
     if (!NT_SUCCESS(st)) { KF("[shm] create failed 0x%X\n", (ULONG)st); g_shmH = NULL; return FALSE; }
-    st = ZwMapViewOfSection(g_shmH, NtCurrentProcess(), &g_shmV, 0, SHM_SIZE, NULL, &vs,
-                            ViewUnmap, 0, PAGE_READWRITE);
-    if (!NT_SUCCESS(st)) {
-        KF("[shm] map failed 0x%X\n", (ULONG)st);
-        ZwClose(g_shmH); g_shmH = NULL; g_shmV = NULL; return FALSE;
+    /* 必须映射到系统空间：
+     * 之前用 ZwMapViewOfSection(NtCurrentProcess()) 映射进「当前进程」，
+     * 而当前进程是 kdmapper 的宿主，加载完就退出，视图随之失效，
+     * 线程再访问 g_shm 就会 MEMORY_MANAGEMENT 蓝屏（BugCheck 0x1A）。
+     * MmMapViewInSystemSpace 把视图放进系统地址空间，所有上下文都有效。
+     */
+    {
+        PVOID secObj = NULL;
+        st = ObReferenceObjectByHandle(g_shmH, SECTION_ALL_ACCESS, NULL, KernelMode, &secObj, NULL);
+        if (!NT_SUCCESS(st) || !secObj) {
+            KF("[shm] ObReferenceObjectByHandle failed 0x%X\n", (ULONG)st);
+            ZwClose(g_shmH); g_shmH = NULL; return FALSE;
+        }
+        vs = SHM_SIZE;
+        st = MmMapViewInSystemSpace(secObj, &g_shmV, &vs);
+        ObDereferenceObject(secObj);
+        if (!NT_SUCCESS(st) || !g_shmV) {
+            KF("[shm] MmMapViewInSystemSpace failed 0x%X\n", (ULONG)st);
+            ZwClose(g_shmH); g_shmH = NULL; g_shmV = NULL; return FALSE;
+        }
     }
     RtlZeroMemory(g_shmV, SHM_SIZE);
     g_shm = (SHM*)g_shmV;
     g_shm->Magic = SHM_MAGIC;
     g_shm->Version = 1;
-    KF("[shm] ready view=%p size=0x%X\n", g_shmV, (ULONG)vs);
+    KF("[shm] ready (system space) view=%p size=0x%X\n", g_shmV, (ULONG)vs);
     return TRUE;
 }
 
