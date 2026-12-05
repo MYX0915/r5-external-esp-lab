@@ -75,10 +75,8 @@ struct SHM_HDR {
 
 // ---------------- 线程间数据（数据线程写，渲染线程读）----------------
 struct DrawCmd {
-    float sx;          // 水平中心
-    float syFeet;      // 脚底屏幕 y
-    float syHead;      // 头顶屏幕 y
-    float boxW;
+    float x0, y0, x1, y1;   // screen AABB rect (8-corner projection extents)
+    float cx, cyHead;       // horizontal center / head point
     float distM;
     int   hp;
     int   team;
@@ -114,7 +112,8 @@ static float g_maxEnt   = 300.0f;
 static float g_maxLoot  = 120.0f;
 static float g_thick    = 1.5f;
 static float g_entH     = 72.0f;   // 实测校准值   // 角色高度（世界单位）热键 Home/End
-static float g_offX     = -71.0f;  // 实测校准值    // 屏幕横向偏移像素 热键 左右
+static float g_offX     = -71.0f;  // 实测校准值
+static float g_halfW    = 16.0f;   // synthetic AABB half width (world units)
 static float g_offY     = -8.0f;   // 实测校准值    // 屏幕纵向偏移像素 热键 PgUp/PgDn
 static float g_boxWR    = 0.45f;   // 实测校准值   // 方框宽高比 热键 [ ]
 static int   g_fpsCap   = 60;
@@ -265,6 +264,7 @@ static DWORD WINAPI DataThread(LPVOID)
     while (g_running) {
         DWORD t0 = GetTickCount();
         static DWORD lastRecheck = 0;
+        static DWORD lastLog = 0;
 
         if (t0 - lastRecheck > 2000) { lastRecheck = t0; ShmRecheck(); }
         if (!g_shm && !ShmOpen()) { Sleep(200); continue; }
@@ -272,7 +272,6 @@ static DWORD WINAPI DataThread(LPVOID)
         int sw = g_w, sh = g_h;
         if (sw <= 0 || sh <= 0) { Sleep(50); continue; }
 
-        // 快照（Seq 双读防撕裂）
         static SHM_HDR snap;
         bool got = false;
         for (int t = 0; t < 3; t++) {
@@ -304,22 +303,42 @@ static DWORD WINAPI DataThread(LPVOID)
                 if (player) { if (e.Hp <= 0 || distM > g_maxEnt) continue; }
                 else        { if (distM > g_maxLoot) continue; }
 
-                float sxF, syF, sxH, syH;
-                if (!W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z, pr, sw, sh, sxF, syF)) continue;
-                if (!W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z + g_entH, pr, sw, sh, sxH, syH)) continue;
-                sxF += g_offX; sxH += g_offX;
-                syF += g_offY; syH += g_offY;
+                // Synthetic AABB: project 8 world corners, take screen extents.
+                // Real m_vecMins/m_vecMaxs are unavailable (offsets stale in this
+                // build), so the box is built from origin plus a tunable half width.
+                // Projecting the real world width makes the box adapt to perspective
+                // instead of using a fixed height/width ratio.
+                float hw = g_halfW;
+                float px[8], py[8];
+                int g2 = 0;
+                for (int ci = 0; ci < 8; ci++) {
+                    float wx = e.X + ((ci & 1) ? hw : -hw);
+                    float wy = e.Y + ((ci & 2) ? hw : -hw);
+                    float wz = e.Z + ((ci & 4) ? g_entH : 0.0f);
+                    if (W2S(snap.Cam, snap.Ang, wx, wy, wz, pr, sw, sh, px[g2], py[g2])) {
+                        px[g2] += g_offX; py[g2] += g_offY;
+                        g2++;
+                    }
+                }
+                if (g2 < 2) continue;
 
-                if (syH > syF) { float tmp = syH; syH = syF; syF = tmp; }
-                float boxH = syF - syH;
-                if (boxH < 3.0f || boxH > sh * 2.5f) continue;
-                float boxW = boxH * g_boxWR;
-                if (sxF + boxW < 0 || sxF - boxW > sw) continue;
-                if (syF < 0 || syH > sh) continue;
+                float mnx = px[0], mxx = px[0], mny = py[0], mxy = py[0];
+                for (int ci = 1; ci < g2; ci++) {
+                    if (px[ci] < mnx) mnx = px[ci];
+                    if (px[ci] > mxx) mxx = px[ci];
+                    if (py[ci] < mny) mny = py[ci];
+                    if (py[ci] > mxy) mxy = py[ci];
+                }
+                float bh = mxy - mny;
+                if (bh < 3.0f || bh > sh * 2.5f) continue;
+                if (mxx < 0 || mnx > sw) continue;
+                if (mxy < 0 || mny > sh) continue;
 
                 DrawCmd& c = g_cmd[n];
-                c.sx = sxF; c.syFeet = syF; c.syHead = syH;
-                c.boxW = boxW; c.distM = distM;
+                c.x0 = mnx; c.y0 = mny; c.x1 = mxx; c.y1 = mxy;
+                c.cx = (mnx + mxx) * 0.5f;
+                c.cyHead = mny + bh * 0.10f;
+                c.distM = distM;
                 c.hp = e.Hp; c.team = e.Team; c.kind = e.Kind;
                 c.enemy = player;
                 memcpy(c.name, e.Name, 24);
@@ -334,24 +353,18 @@ static DWORD WINAPI DataThread(LPVOID)
         ReleaseSRWLockExclusive(&g_cmdLock);
         InterlockedIncrement(&g_dataFrames);
 
-        // 每秒一次诊断
-        {
-            static DWORD lastLog = 0;
-            DWORD nn = GetTickCount();
-            if (nn - lastLog > 1000) {
-                lastLog = nn;
-                Log("diag ok=%lu cnt=%lu -> n=%d  cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) screen=%dx%d",
-                    snap.Ok, snap.Count, n, snap.Cam[0], snap.Cam[1], snap.Cam[2],
-                    snap.Ang[0], snap.Ang[1], sw, sh);
-                for (int q = 0; q < n && q < 3; q++) {
-                    Log("  cmd[%d] sx=%.0f head=%.0f feet=%.0f w=%.0f d=%.1f kind=%lu",
-                        q, g_cmd[q].sx, g_cmd[q].syHead, g_cmd[q].syFeet,
-                        g_cmd[q].boxW, g_cmd[q].distM, g_cmd[q].kind);
-                }
+        if (t0 - lastLog > 1000) {
+            lastLog = t0;
+            Log("diag ok=%lu cnt=%lu n=%d cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) sw=%d sh=%d",
+                snap.Ok, snap.Count, n, snap.Cam[0], snap.Cam[1], snap.Cam[2],
+                snap.Ang[0], snap.Ang[1], sw, sh);
+            for (int q = 0; q < n && q < 3; q++) {
+                Log("  cmd[%d] box=(%.0f,%.0f)-(%.0f,%.0f) d=%.1f kind=%lu",
+                    q, g_cmd[q].x0, g_cmd[q].y0, g_cmd[q].x1, g_cmd[q].y1,
+                    g_cmd[q].distM, g_cmd[q].kind);
             }
         }
 
-        // 数据线程锁 60Hz
         DWORD el = GetTickCount() - t0;
         DWORD period = (g_fpsCap > 0) ? (1000 / g_fpsCap) : 16;
         if (el < period) Sleep(period - el); else Sleep(1);
@@ -509,7 +522,7 @@ static void DrawFrame()
                 if (!d.enemy) continue;
                 int alpha = (int)(160.0f * (1.0f - d.distM / g_maxEnt));
                 if (alpha < 30) alpha = 30;
-                dl->AddLine(ImVec2(g_w / 2.0f, (float)g_h), ImVec2(d.sx, d.syFeet),
+                dl->AddLine(ImVec2(g_w / 2.0f, (float)g_h), ImVec2(d.cx, d.y1),
                             IM_COL32(255, 59, 59, alpha), 0.8f);
                 c++;
             }
@@ -517,9 +530,7 @@ static void DrawFrame()
         // 2) 方框 + 血条 + 头标
         for (int i = 0; i < n; i++) {
             const DrawCmd& d = local[i];
-            float x0 = d.sx - d.boxW / 2.0f;
-            float y0 = d.syHead, y1 = d.syFeet;
-            float x1 = x0 + d.boxW;
+            float x0 = d.x0, y0 = d.y0, x1 = d.x1, y1 = d.y1;
 
             if (d.enemy) {
                 if (!g_enemyBox) continue;
@@ -538,14 +549,14 @@ static void DrawFrame()
             }
             if (g_headDot && d.enemy && d.distM < 150.0f) {
                 float r = 10.0f + 6.0f * (1.0f - d.distM / 150.0f);
-                dl->AddCircle(ImVec2(d.sx, d.syHead), r, COL_ENEMY, 16, 1.2f);
+                dl->AddCircle(ImVec2(d.cx, d.cyHead), r, COL_ENEMY, 16, 1.2f);
             }
         }
         // 3) 文字（按距离分级）
         for (int i = 0; i < n; i++) {
             const DrawCmd& d = local[i];
-            float x0 = d.sx - d.boxW / 2.0f;
-            float y0 = d.syHead;
+            float x0 = d.x0;
+            float y0 = d.y0;
             if (d.enemy) {
                 char t[64];
                 if (d.distM <= 50.0f)      sprintf_s(t, "%s %dm", d.name[0] ? d.name : "", (int)d.distM);
@@ -587,10 +598,10 @@ static void DrawFrame()
             }
         }
         char st[256];
-        sprintf_s(st, "draw=%d fps=%.0f buf=%dx%d | fov=%.0f entH=%.0f offX=%.0f offY=%.0f wr=%.2f",
-                  n, ImGui::GetIO().Framerate, g_w, g_h, g_fovH, g_entH, g_offX, g_offY, g_boxWR);
+        sprintf_s(st, "draw=%d fps=%.0f buf=%dx%d | fov=%.0f entH=%.0f offX=%.0f offY=%.0f halfW=%.0f",
+                  n, ImGui::GetIO().Framerate, g_w, g_h, g_fovH, g_entH, g_offX, g_offY, g_halfW);
         dl->AddText(ImVec2(8, 8), COL_DEBUG, st);
-        dl->AddText(ImVec2(8, 26), COL_DEBUG, "UP/DN FOV  L/R offX  PgUp/Dn offY  Home/End entH  [ ] wr  (backslash) dump");
+        dl->AddText(ImVec2(8, 26), COL_DEBUG, "UP/DN FOV  L/R offX  PgUp/Dn offY  Home/End entH  , . halfW  (backslash) dump");
     }
 
     if (g_showMenu) {
@@ -699,9 +710,11 @@ int main(int argc, char** argv)
                 { VK_END,   &g_entH,  +2.0f * st5, "entH" },
                 { VK_OEM_4, &g_boxWR, -0.01f * st5, "boxWR" }, // [
                 { VK_OEM_6, &g_boxWR, +0.01f * st5, "boxWR" }, // ]
+                { VK_OEM_COMMA, &g_halfW, -1.0f * st5, "halfW" },
+                { VK_OEM_PERIOD,&g_halfW, +1.0f * st5, "halfW" },
             };
-            static bool prevKey[10] = { false };
-            for (int k = 0; k < 10; k++) {
+            static bool prevKey[12] = { false };
+            for (int k = 0; k < 12; k++) {
                 bool down = (GetAsyncKeyState(keys[k].vk) & 0x8000) != 0;
                 if (down && !prevKey[k]) {
                     *keys[k].val += keys[k].step;
@@ -711,8 +724,10 @@ int main(int argc, char** argv)
                     if (g_entH  > 160.0f) g_entH  = 160.0f;
                     if (g_boxWR < 0.10f)  g_boxWR = 0.10f;
                     if (g_boxWR > 1.20f)  g_boxWR = 1.20f;
+                    if (g_halfW < 2.0f)   g_halfW = 2.0f;
+                    if (g_halfW > 60.0f)  g_halfW = 60.0f;
                     Log("TUNE %s=%.2f  |  fov=%.1f entH=%.1f offX=%.1f offY=%.1f boxWR=%.3f",
-                        keys[k].name, *keys[k].val, g_fovH, g_entH, g_offX, g_offY, g_boxWR);
+                        keys[k].name, *keys[k].val, g_fovH, g_entH, g_offX, g_offY, g_halfW);
                 }
                 prevKey[k] = down;
             }
