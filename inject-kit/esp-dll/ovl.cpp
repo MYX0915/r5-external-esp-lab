@@ -1,100 +1,82 @@
-// ovl.cpp -- D3D11 transparent overlay reading a kernel-published shared memory feed
+// ovl.cpp -- external overlay: ImGui + D3D11 layered window, data from kernel shared memory
 //
-// build: build-ovl.cmd
-// run:   start before/after the game, it follows the Apex window
+// 结构照 refs\echo_apex\src\overlay.cpp 的做法（D3D11CreateDeviceAndSwapChain +
+// DwmExtendFrameIntoClientArea + SetLayeredWindowAttributes），只把数据源换成
+// 驱动发布的共享内存 mdump_shmV1，不再走驱动 IPC。
 //
-// shared memory layout must match SHM/SHM_ENT in inject-kit/test/mdump.c
-//
-//   +0x00 LONG  Seq         odd = writing, read twice to detect tearing
-//   +0x04 ULONG Magic       'MDSH'
-//   +0x08 ULONG Version
-//   +0x0C ULONG Count
-//   +0x10 float Cam[3]
-//   +0x1C float Ang[3]      [0]=pitch [1]=yaw
-//   +0x28 float Pos[3]      local player origin
-//   +0x38 U64   LocalInst
-//   +0x40 U64   Tick
-//   +0x48 ULONG Ok
-//   +0x50 ENT[]             each 32 bytes: U64 inst, float x,y,z, int hp, int team
+// 构建：build-ovl.cmd
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <dwmapi.h>
 #include <d3d11.h>
-#include <d3d11_1.h>
-#include <dxgi1_2.h>
-#include <dcomp.h>
-#include <d3dcompiler.h>
+#include <dxgi.h>
 #include <stdio.h>
 #include <math.h>
 
+#include "../../refs/echo_apex/imgui/imgui.h"
+#include "../../refs/echo_apex/imgui/imgui_impl_win32.h"
+#include "../../refs/echo_apex/imgui/imgui_impl_dx11.h"
+
+#pragma comment(lib, "Dwmapi.lib")
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
-#pragma comment(lib, "dcomp.lib")
-#pragma comment(lib, "d3dcompiler.lib")
 
-#define SHM_NAME  L"mdump_shmV1"
-#define SHM_MAGIC 0x4853444DUL
+// ---------------- 共享内存布局（必须与 test/mdump.c 的 SHM 一致）----------------
+#define SHM_NAME   L"mdump_shmV1"
 #define SHM_MAXENT 64
 
 #pragma pack(push, 8)
 struct SHM_ENT {
-    unsigned long long Inst;
-    float X, Y, Z;
-    int   Hp;
-    int   Team;
-    unsigned long Pad;
+    unsigned long long Inst;   // +0x00
+    float X, Y, Z;             // +0x08
+    int   Hp;                  // +0x14
+    int   Team;                // +0x18
+    unsigned long Pad;         // +0x1C
 };
 struct SHM_HDR {
-    volatile LONG Seq;
-    unsigned long Magic;
-    unsigned long Version;
-    unsigned long Count;
-    float Cam[3];
-    float Ang[3];
-    float Pos[3];
-    unsigned long Pad0;
-    unsigned long long LocalInst;
-    unsigned long long Tick;
-    unsigned long Ok;
-    unsigned long Pad1;
-    SHM_ENT Ent[SHM_MAXENT];
+    volatile LONG  Seq;        // +0x00 奇数=写入中
+    unsigned long  Magic;      // +0x04
+    unsigned long  Version;    // +0x08
+    unsigned long  Count;      // +0x0C
+    float Cam[3];              // +0x10
+    float Ang[3];              // +0x1C  [0]=pitch [1]=yaw
+    float Pos[3];              // +0x28
+    unsigned long  Pad0;       // +0x34
+    unsigned long long LocalInst; // +0x38
+    unsigned long long Tick;      // +0x40
+    unsigned long  Ok;         // +0x48
+    unsigned long  Pad1;       // +0x4C
+    SHM_ENT Ent[SHM_MAXENT];   // +0x50
 };
 #pragma pack(pop)
 
-struct Vtx {
-    float x, y;      // NDC
-    float r, g, b, a;
+struct Snap {
+    unsigned long count, ok;
+    float cam[3], ang[3];
+    SHM_ENT ent[SHM_MAXENT];
 };
 
-static const char* g_hlsl =
-"struct VS_IN { float2 p : POSITION; float4 c : COLOR; };\n"
-"struct PS_IN { float4 p : SV_POSITION; float4 c : COLOR; };\n"
-"PS_IN VS(VS_IN i) { PS_IN o; o.p = float4(i.p, 0, 1); o.c = i.c; return o; }\n"
-"float4 PS(PS_IN i) : SV_TARGET { return i.c; }\n";
-
+// ---------------- 全局 ----------------
 static ID3D11Device*           g_dev = nullptr;
 static ID3D11DeviceContext*    g_ctx = nullptr;
-static IDXGISwapChain1*        g_sc = nullptr;
-static IDCompositionDevice*    g_dcomp = nullptr;
-static IDCompositionTarget*    g_dtarget = nullptr;
-static IDCompositionVisual*    g_dvisual = nullptr;
+static IDXGISwapChain*         g_sc = nullptr;
 static ID3D11RenderTargetView* g_rtv = nullptr;
-static ID3D11VertexShader*     g_vs = nullptr;
-static ID3D11PixelShader*      g_ps = nullptr;
-static ID3D11InputLayout*      g_il = nullptr;
-static ID3D11Buffer*           g_vb = nullptr;
+static HWND                    g_win = nullptr;
+static HWND                    g_game = nullptr;
 
-static HWND    g_hwnd = nullptr;
-static HWND    g_game = nullptr;
-static int     g_w = 0, g_h = 0;
-static HANDLE  g_map = nullptr;
+static HANDLE   g_map = nullptr;
 static SHM_HDR* g_shm = nullptr;
 
-static float   g_fovH = 90.0f;
-static float   g_maxDist = 400.0f;
-static bool    g_showHp = true;
-static bool    g_verbose = false;
+static float g_fovH = 90.0f;
+static float g_maxDist = 400.0f;
+static bool  g_showHp = true;
+static bool  g_showDist = true;
+static bool  g_alive = true;
 
+static int g_w = 0, g_h = 0;
+
+// ---------------- 日志 ----------------
 static void Log(const char* fmt, ...)
 {
     FILE* f = nullptr;
@@ -107,7 +89,7 @@ static void Log(const char* fmt, ...)
     fclose(f);
 }
 
-// ---------------- shared memory ----------------
+// ---------------- 共享内存 ----------------
 static bool ShmOpen()
 {
     if (g_shm) return true;
@@ -115,243 +97,28 @@ static bool ShmOpen()
     if (!g_map) return false;
     g_shm = (SHM_HDR*)MapViewOfFile(g_map, FILE_MAP_READ, 0, 0, sizeof(SHM_HDR));
     if (!g_shm) { CloseHandle(g_map); g_map = nullptr; return false; }
-    Log("shm mapped at %p magic=0x%X", g_shm, g_shm->Magic);
+    Log("shm ok magic=0x%X ver=%lu", g_shm->Magic, g_shm->Version);
     return true;
 }
 
-struct Snapshot {
-    LONG seq;
-    unsigned long count, ok;
-    float cam[3], ang[3];
-    SHM_ENT ent[SHM_MAXENT];
-};
-
-static bool ShmRead(Snapshot& s)
+static bool ShmRead(Snap& s)
 {
     if (!g_shm) return false;
-    for (int tries = 0; tries < 4; tries++) {
+    for (int t = 0; t < 4; t++) {
         LONG a = g_shm->Seq;
-        if (a & 1) { Sleep(0); continue; }
-        s.seq = a;
+        if (a & 1) { YieldProcessor(); continue; }
         s.count = g_shm->Count;
         s.ok = g_shm->Ok;
         memcpy(s.cam, g_shm->Cam, sizeof(s.cam));
         memcpy(s.ang, g_shm->Ang, sizeof(s.ang));
         if (s.count > SHM_MAXENT) s.count = SHM_MAXENT;
         memcpy(s.ent, g_shm->Ent, sizeof(SHM_ENT) * s.count);
-        LONG b = g_shm->Seq;
-        if (a == b) return true;
+        if (g_shm->Seq == a) return true;
     }
     return false;
 }
 
-// ---------------- d3d ----------------
-static bool InitD3D()
-{
-    UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-    D3D_FEATURE_LEVEL fl;
-    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-                                   nullptr, 0, D3D11_SDK_VERSION,
-                                   &g_dev, &fl, &g_ctx);
-    if (FAILED(hr)) { Log("D3D11CreateDevice 0x%X", hr); return false; }
-
-    IDXGIDevice* dxgiDev = nullptr;
-    g_dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxgiDev);
-    IDXGIAdapter* ad = nullptr; dxgiDev->GetAdapter(&ad);
-    IDXGIFactory2* fac = nullptr; ad->GetParent(__uuidof(IDXGIFactory2), (void**)&fac);
-
-    DXGI_SWAP_CHAIN_DESC1 sd = {};
-    sd.Width = g_w; sd.Height = g_h;
-    sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    sd.SampleDesc.Count = 1;
-    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    sd.BufferCount = 2;
-    sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    sd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-
-    hr = fac->CreateSwapChainForComposition(g_dev, &sd, nullptr, &g_sc);
-    if (FAILED(hr)) { Log("CreateSwapChainForComposition 0x%X", hr); return false; }
-
-    hr = DCompositionCreateDevice(dxgiDev, __uuidof(IDCompositionDevice), (void**)&g_dcomp);
-    if (FAILED(hr)) { Log("DCompositionCreateDevice 0x%X", hr); return false; }
-    g_dcomp->CreateTargetForHwnd(g_hwnd, TRUE, &g_dtarget);
-    g_dcomp->CreateVisual(&g_dvisual);
-    g_dvisual->SetContent(g_sc);
-    g_dtarget->SetRoot(g_dvisual);
-    g_dcomp->Commit();
-
-    fac->Release(); ad->Release(); dxgiDev->Release();
-
-    ID3D11Texture2D* back = nullptr;
-    g_sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&back);
-    g_dev->CreateRenderTargetView(back, nullptr, &g_rtv);
-    back->Release();
-
-    ID3DBlob *vsb = nullptr, *psb = nullptr, *err = nullptr;
-    if (FAILED(D3DCompile(g_hlsl, strlen(g_hlsl), nullptr, nullptr, nullptr, "VS", "vs_4_0", 0, 0, &vsb, &err))) {
-        Log("VS compile failed: %s", err ? (char*)err->GetBufferPointer() : "?");
-        return false;
-    }
-    if (FAILED(D3DCompile(g_hlsl, strlen(g_hlsl), nullptr, nullptr, nullptr, "PS", "ps_4_0", 0, 0, &psb, &err))) {
-        Log("PS compile failed: %s", err ? (char*)err->GetBufferPointer() : "?");
-        return false;
-    }
-    g_dev->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &g_vs);
-    g_dev->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &g_ps);
-
-    D3D11_INPUT_ELEMENT_DESC ied[] = {
-        { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT,       0, 0,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
-        { "COLOR",    0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 8,  D3D11_INPUT_PER_VERTEX_DATA, 0 },
-    };
-    g_dev->CreateInputLayout(ied, 2, vsb->GetBufferPointer(), vsb->GetBufferSize(), &g_il);
-
-    D3D11_BUFFER_DESC bd = {};
-    bd.Usage = D3D11_USAGE_DYNAMIC;
-    bd.ByteWidth = sizeof(Vtx) * 65536;
-    bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-    bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-    g_dev->CreateBuffer(&bd, nullptr, &g_vb);
-
-    vsb->Release(); psb->Release();
-    Log("d3d ready %dx%d", g_w, g_h);
-    return true;
-}
-
-static void Resize(int w, int h)
-{
-    if (!g_sc || w == g_w && h == g_h) return;
-    g_w = w; g_h = h;
-    if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
-    g_ctx->Flush();
-    g_sc->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
-    ID3D11Texture2D* back = nullptr;
-    g_sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&back);
-    if (back) { g_dev->CreateRenderTargetView(back, nullptr, &g_rtv); back->Release(); }
-}
-
-// ---------------- draw helpers ----------------
-static Vtx* g_vp = nullptr;
-static int   g_vn = 0;
-
-static void PushQuad(float x0, float y0, float x1, float y1, float r, float g, float b)
-{
-    // pixel coords -> NDC
-    float nx0 =  x0 / g_w * 2.0f - 1.0f;
-    float nx1 =  x1 / g_w * 2.0f - 1.0f;
-    float ny0 = 1.0f - y0 / g_h * 2.0f;
-    float ny1 = 1.0f - y1 / g_h * 2.0f;
-    Vtx v[4] = {
-        { nx0, ny0, r, g, b, 1 }, { nx1, ny0, r, g, b, 1 },
-        { nx1, ny1, r, g, b, 1 }, { nx0, ny1, r, g, b, 1 },
-    };
-    Vtx tri[6] = { v[0], v[1], v[2], v[0], v[2], v[3] };
-    if (!g_vp || g_vn + 6 > 65536) return;
-    memcpy(g_vp + g_vn, tri, sizeof(tri));
-    g_vn += 6;
-}
-
-static void DrawBox(float x0, float y0, float x1, float y1, float r, float g, float b, float th)
-{
-    PushQuad(x0, y0, x1, y0 + th, r, g, b);            // top
-    PushQuad(x0, y1 - th, x1, y1, r, g, b);            // bottom
-    PushQuad(x0, y0, x0 + th, y1, r, g, b);            // left
-    PushQuad(x1 - th, y0, x1, y1, r, g, b);            // right
-}
-
-// ---------------- frame ----------------
-static void Render()
-{
-    if (!g_rtv) return;
-
-    float clear[4] = {0, 0, 0, 0};
-    g_ctx->ClearRenderTargetView(g_rtv, clear);
-
-    Snapshot s;
-    bool have = ShmRead(s);
-
-    if (have && s.ok && s.count) {
-        D3D11_MAPPED_SUBRESOURCE ms;
-        if (SUCCEEDED(g_ctx->Map(g_vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) {
-            g_vp = (Vtx*)ms.pData;
-            g_vn = 0;
-
-            float fovRad = g_fovH * 3.14159265f / 180.0f;
-            float fx = (g_w / 2.0f) / tanf(fovRad / 2.0f);
-            float fovV = 2.0f * atanf(tanf(fovRad / 2.0f) * ((float)g_h / (float)g_w));
-            float fy = (g_h / 2.0f) / tanf(fovV / 2.0f);
-
-            for (unsigned i = 0; i < s.count; i++) {
-                const SHM_ENT& e = s.ent[i];
-                if (e.Hp <= 0 || e.Hp > 300) continue;
-                if (e.Team < 1 || e.Team > 60) continue;
-
-                float dx = e.X - s.cam[0];
-                float dy = e.Y - s.cam[1];
-                float dz = e.Z - s.cam[2];
-                float horiz = sqrtf(dx * dx + dy * dy);
-                if (horiz < 1.0f) continue;
-                float dist = sqrtf(dx * dx + dy * dy + dz * dz);
-                float distM = dist / 39.37f;
-                if (distM > g_maxDist) continue;
-
-                float tYaw = atan2f(dy, dx) * 180.0f / 3.14159265f;
-                float tPitch = -atan2f(dz, horiz) * 180.0f / 3.14159265f;
-
-                float dYaw = tYaw - s.ang[1];
-                while (dYaw > 180.0f) dYaw -= 360.0f;
-                while (dYaw < -180.0f) dYaw += 360.0f;
-                float dPitch = tPitch - s.ang[0];
-
-                if (fabsf(dYaw) > (g_fovH / 2.0f + 10.0f)) continue;
-
-                float sx = (g_w / 2.0f) + tanf(dYaw * 3.14159265f / 180.0f) * fx;
-                float sy = (g_h / 2.0f) - tanf(dPitch * 3.14159265f / 180.0f) * fy;
-
-                float boxH = (72.0f / dist) * fy;
-                if (boxH < 4.0f || boxH > g_h * 2.0f) continue;
-                float boxW = boxH * 0.45f;
-
-                float x0 = sx - boxW / 2.0f, y0 = sy - boxH / 2.0f;
-                if (x0 > g_w || x0 + boxW < 0) continue;
-                if (y0 > g_h || y0 + boxH < 0) continue;
-
-                float t = distM / g_maxDist;
-                if (t > 1) t = 1;
-                float r = t, g = 1.0f - t * 0.5f, b = 0.2f;
-                DrawBox(x0, y0, x0 + boxW, y0 + boxH, r, g, b, 2.0f);
-
-                if (g_showHp) {
-                    float hpH = boxH * (e.Hp > 100 ? 1.0f : e.Hp / 100.0f);
-                    float hpR = e.Hp > 40 ? 0.2f : 1.0f, hpG = e.Hp > 40 ? 1.0f : 0.2f;
-                    PushQuad(x0 - 6, y0 + boxH - hpH, x0 - 3, y0 + boxH, hpR, hpG, 0.2f);
-                }
-            }
-
-            g_ctx->Unmap(g_vb, 0);
-            g_vp = nullptr;
-        }
-    }
-
-    if (g_vn > 0) {
-        UINT stride = sizeof(Vtx), off = 0;
-        g_ctx->IASetInputLayout(g_il);
-        g_ctx->IASetVertexBuffers(0, 1, &g_vb, &stride, &off);
-        g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        g_ctx->VSSetShader(g_vs, nullptr, 0);
-        g_ctx->PSSetShader(g_ps, nullptr, 0);
-        g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
-        D3D11_VIEWPORT vp = { 0, 0, (float)g_w, (float)g_h, 0, 1 };
-        g_ctx->RSSetViewports(1, &vp);
-        g_ctx->Draw(g_vn, 0);
-    } else {
-        g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
-    }
-
-    g_sc->Present(0, 0);
-    g_vn = 0;
-}
-
-// ---------------- window ----------------
+// ---------------- 找游戏窗口 ----------------
 static BOOL CALLBACK EnumProc(HWND h, LPARAM lp)
 {
     DWORD pid = 0;
@@ -359,19 +126,16 @@ static BOOL CALLBACK EnumProc(HWND h, LPARAM lp)
     if (!pid) return TRUE;
     HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!p) return TRUE;
-    char name[MAX_PATH] = {0};
+    char name[MAX_PATH] = { 0 };
     DWORD n = MAX_PATH;
     BOOL ok = QueryFullProcessImageNameA(p, 0, name, &n);
     CloseHandle(p);
-    if (ok && strstr(name, "r5apex")) {
-        if (IsWindowVisible(h) && GetWindow(h, GW_OWNER) == nullptr) {
-            *(HWND*)lp = h;
-            return FALSE;
-        }
+    if (ok && strstr(name, "r5apex") && IsWindowVisible(h) && GetWindow(h, GW_OWNER) == nullptr) {
+        *(HWND*)lp = h;
+        return FALSE;
     }
     return TRUE;
 }
-
 static HWND FindGame()
 {
     HWND h = nullptr;
@@ -379,34 +143,9 @@ static HWND FindGame()
     return h;
 }
 
-static void SyncToGame()
+// ---------------- 初始化 ----------------
+static bool InitWindow()
 {
-    if (!g_game || !IsWindow(g_game) || !IsWindowVisible(g_game)) {
-        g_game = FindGame();
-        if (!g_game) return;
-    }
-    RECT r;
-    if (!GetClientRect(g_game, &r)) return;
-    POINT tl = { 0, 0 };
-    ClientToScreen(g_game, &tl);
-    int w = r.right - r.left, h = r.bottom - r.top;
-    if (w <= 0 || h <= 0) return;
-
-    SetWindowPos(g_hwnd, HWND_TOPMOST, tl.x, tl.y, w, h,
-                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    if (w != g_w || h != g_h) Resize(w, h);
-}
-
-int main(int argc, char** argv)
-{
-    DeleteFileA("C:\\ProgramData\\ovl_log.txt");
-
-    for (int i = 1; i < argc; i++) {
-        if (!_stricmp(argv[i], "-fov") && i + 1 < argc) g_fovH = (float)atof(argv[++i]);
-        else if (!_stricmp(argv[i], "-max") && i + 1 < argc) g_maxDist = (float)atof(argv[++i]);
-        else if (!_stricmp(argv[i], "-v")) g_verbose = true;
-    }
-
     WNDCLASSEXA wc = { sizeof(wc) };
     wc.lpfnWndProc = DefWindowProcA;
     wc.hInstance = GetModuleHandleA(nullptr);
@@ -416,29 +155,214 @@ int main(int argc, char** argv)
     g_w = GetSystemMetrics(SM_CXSCREEN);
     g_h = GetSystemMetrics(SM_CYSCREEN);
 
-    g_hwnd = CreateWindowExA(
-        WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
-        "mdump_ovl", "", WS_POPUP,
+    g_win = CreateWindowExA(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+        "mdump_ovl", "mdump overlay", WS_POPUP,
         0, 0, g_w, g_h, nullptr, nullptr, wc.hInstance, nullptr);
-    if (!g_hwnd) { Log("CreateWindow failed %lu", GetLastError()); return 1; }
-    ShowWindow(g_hwnd, SW_SHOWNA);
+    if (!g_win) { Log("CreateWindowEx 0x%X", GetLastError()); return false; }
 
+    // 依附到游戏窗口，跟随移动
+    g_game = FindGame();
+    if (g_game) SetWindowLongPtrA(g_win, GWLP_HWNDPARENT, (LONG_PTR)g_game);
+
+    SetLayeredWindowAttributes(g_win, 0, 255, LWA_ALPHA);
+    MARGINS m = { -1, -1, -1, -1 };
+    DwmExtendFrameIntoClientArea(g_win, &m);
+
+    ShowWindow(g_win, SW_SHOW);
+    UpdateWindow(g_win);
+    Log("window ok game=%p", g_game);
+    return true;
+}
+
+static bool InitD3D()
+{
+    DXGI_SWAP_CHAIN_DESC sd;
+    ZeroMemory(&sd, sizeof(sd));
+    sd.BufferCount = 2;
+    sd.BufferDesc.Width = 0;
+    sd.BufferDesc.Height = 0;
+    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.BufferDesc.RefreshRate.Numerator = 60;
+    sd.BufferDesc.RefreshRate.Denominator = 1;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.OutputWindow = g_win;
+    sd.SampleDesc.Count = 1;
+    sd.Windowed = TRUE;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+
+    D3D_FEATURE_LEVEL fl;
+    HRESULT hr = D3D11CreateDeviceAndSwapChain(
+        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &sd, &g_sc, &g_dev, &fl, &g_ctx);
+    if (FAILED(hr)) { Log("D3D11CreateDeviceAndSwapChain 0x%X", hr); return false; }
+
+    ID3D11Texture2D* back = nullptr;
+    g_sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&back);
+    if (back) { g_dev->CreateRenderTargetView(back, nullptr, &g_rtv); back->Release(); }
+
+    Log("d3d ok %dx%d", g_w, g_h);
+    return true;
+}
+
+// ---------------- 窗口跟随 ----------------
+static void SyncWindow()
+{
+    if (!g_game || !IsWindow(g_game) || !IsWindowVisible(g_game)) {
+        g_game = FindGame();
+        if (!g_game) return;
+        SetWindowLongPtrA(g_win, GWLP_HWNDPARENT, (LONG_PTR)g_game);
+    }
+    RECT r;
+    if (!GetClientRect(g_game, &r)) return;
+    POINT tl = { 0, 0 };
+    ClientToScreen(g_game, &tl);
+    int w = r.right - r.left, h = r.bottom - r.top;
+    if (w <= 0 || h <= 0) return;
+    if (w != g_w || h != g_h) { g_w = w; g_h = h; }
+    SetWindowPos(g_win, HWND_TOPMOST, tl.x, tl.y, w, h,
+                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+// ---------------- 绘制一帧 ----------------
+static void DrawFrame()
+{
+    float clear[4] = { 0.f, 0.f, 0.f, 0.f };
+    g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
+    g_ctx->ClearRenderTargetView(g_rtv, clear);
+
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+
+    Snap s;
+    if (ShmRead(s) && s.ok && s.count) {
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+
+        const float fovRad = g_fovH * 3.14159265f / 180.0f;
+        const float fx = (g_w / 2.0f) / tanf(fovRad / 2.0f);
+        const float fovV = 2.0f * atanf(tanf(fovRad / 2.0f) * ((float)g_h / (float)g_w));
+        const float fy = (g_h / 2.0f) / tanf(fovV / 2.0f);
+
+        int drawn = 0;
+        for (unsigned i = 0; i < s.count; i++) {
+            const SHM_ENT& e = s.ent[i];
+            if (e.Hp <= 0 || e.Hp > 300) continue;
+            if (e.Team < 1 || e.Team > 60) continue;
+
+            float dx = e.X - s.cam[0];
+            float dy = e.Y - s.cam[1];
+            float dz = e.Z - s.cam[2];
+            float horiz = sqrtf(dx * dx + dy * dy);
+            if (horiz < 1.0f) continue;
+            float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+            float distM = dist / 39.37f;
+            if (distM > g_maxDist) continue;
+
+            float tYaw = atan2f(dy, dx) * 180.0f / 3.14159265f;
+            float tPitch = -atan2f(dz, horiz) * 180.0f / 3.14159265f;
+
+            float dYaw = tYaw - s.ang[1];
+            while (dYaw > 180.0f) dYaw -= 360.0f;
+            while (dYaw < -180.0f) dYaw += 360.0f;
+            float dPitch = tPitch - s.ang[0];
+
+            if (fabsf(dYaw) > (g_fovH / 2.0f + 10.0f)) continue;
+
+            float sx = (g_w / 2.0f) + tanf(dYaw * 3.14159265f / 180.0f) * fx;
+            float sy = (g_h / 2.0f) - tanf(dPitch * 3.14159265f / 180.0f) * fy;
+
+            float boxH = (72.0f / dist) * fy;
+            if (boxH < 4.0f || boxH > g_h * 2.0f) continue;
+            float boxW = boxH * 0.45f;
+
+            float x0 = sx - boxW / 2.0f, y0 = sy - boxH / 2.0f;
+            if (x0 > g_w || x0 + boxW < 0) continue;
+            if (y0 > g_h || y0 + boxH < 0) continue;
+
+            float t = distM / g_maxDist;
+            if (t > 1.0f) t = 1.0f;
+            ImU32 col = IM_COL32((int)(t * 255), (int)((1.0f - t * 0.5f) * 255), 51, 255);
+
+            dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + boxW, y0 + boxH), col, 0.f, 0, 2.0f);
+
+            if (g_showHp) {
+                float hpH = boxH * (e.Hp > 100 ? 1.0f : e.Hp / 100.0f);
+                ImU32 hc = (e.Hp > 40) ? IM_COL32(51, 255, 51, 255) : IM_COL32(255, 51, 51, 255);
+                dl->AddRectFilled(ImVec2(x0 - 6, y0 + boxH - hpH), ImVec2(x0 - 3, y0 + boxH), hc);
+            }
+            if (g_showDist) {
+                char buf[32];
+                sprintf_s(buf, "%.0fm", distM);
+                dl->AddText(ImVec2(x0, y0 - 14), IM_COL32(255, 255, 255, 220), buf);
+            }
+            drawn++;
+        }
+
+        // 左上角状态
+        char st[128];
+        sprintf_s(st, "mdump ovl  %.0f fps  ent=%lu  draw=%d  yaw=%.0f pitch=%.0f",
+                  ImGui::GetIO().Framerate, s.count, drawn, s.ang[1], s.ang[0]);
+        dl->AddText(ImVec2(8, 8), IM_COL32(0, 255, 180, 200), st);
+    } else {
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        const char* msg = g_shm ? "waiting for entities (drive into training range)"
+                                : "shared memory mdump_shmV1 not found - is the driver loaded?";
+        dl->AddText(ImVec2(8, 8), IM_COL32(255, 180, 0, 220), msg);
+    }
+
+    ImGui::Render();
+    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    g_sc->Present(0, 0);
+}
+
+// ---------------- main ----------------
+int main(int argc, char** argv)
+{
+    DeleteFileA("C:\\ProgramData\\ovl_log.txt");
+
+    for (int i = 1; i < argc; i++) {
+        if (!_stricmp(argv[i], "-fov") && i + 1 < argc) g_fovH = (float)atof(argv[++i]);
+        else if (!_stricmp(argv[i], "-max") && i + 1 < argc) g_maxDist = (float)atof(argv[++i]);
+        else if (!_stricmp(argv[i], "-nohp")) g_showHp = false;
+        else if (!_stricmp(argv[i], "-nodist")) g_showDist = false;
+    }
+
+    if (!InitWindow()) return 1;
     if (!InitD3D()) return 1;
-    if (!ShmOpen()) Log("shm not available yet, will retry");
 
-    Log("overlay up  fov=%.1f max=%.0fm", g_fovH, g_maxDist);
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGui::StyleColorsDark();
+    if (!ImGui_ImplWin32_Init(g_win)) { Log("ImGui_ImplWin32_Init failed"); return 1; }
+    if (!ImGui_ImplDX11_Init(g_dev, g_ctx)) { Log("ImGui_ImplDX11_Init failed"); return 1; }
+
+    ShmOpen();
+    Log("overlay running  fov=%.1f max=%.0f", g_fovH, g_maxDist);
 
     MSG msg;
-    while (true) {
+    while (g_alive) {
         while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) return 0;
-            TranslateMessage(&msg); DispatchMessageA(&msg);
+            if (msg.message == WM_QUIT) { g_alive = false; break; }
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
         }
-        if (GetAsyncKeyState(VK_END) & 0x8000) break;      // END to quit
+        if (GetAsyncKeyState(VK_END) & 0x8000) break;
         if (!g_shm) ShmOpen();
-        SyncToGame();
-        Render();
+        SyncWindow();
+        DrawFrame();
     }
+
+    ImGui_ImplDX11_Shutdown();
+    ImGui_ImplWin32_Shutdown();
+    ImGui::DestroyContext();
+    if (g_rtv) g_rtv->Release();
+    if (g_sc) g_sc->Release();
+    if (g_ctx) g_ctx->Release();
+    if (g_dev) g_dev->Release();
     Log("exit");
     return 0;
 }
