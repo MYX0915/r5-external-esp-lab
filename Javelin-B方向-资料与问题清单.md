@@ -16971,3 +16971,80 @@ studioHdr / m_nForceBone / m_bSequenceFinished 三条路径全部落空
    要求 3x3 部分接近正交归一 + 平移分量落在实体附近
    工作量大，命中后还要和实体做关联
 ```
+
+---
+
+## 212. 纯只读架构（2026-12-06 02:45）
+
+### 212.1 查证：驱动此前一直在写游戏内存
+
+`EspLoop` 里有两个无条件调用，查证默认值后发现：
+
+```
+L6405  GlowTick(proc)        内部 g_glowOn = 0 默认关 → 不写
+L6454  AutoGlowAll(proc)     内部 g_autoGlow = 1 默认开 → 【在写】
+```
+
+`AutoGlowAll` 每 15 tick（约 240ms）写的内容：
+
+```
+全局高亮样式表第 50 行（0x34 字节：颜色 / 标志 / 可见性）
+每个敌人实体 +g_selOff / +g_ctxOff / +g_focusOff / +g_fadeOff / +0x2B4
+```
+
+而新架构（驱动只读 + 共享内存 + 外部 overlay）根本不需要写内存。
+
+### 212.2 改法：入口级硬拦截
+
+不做「逐个关开关」，而是在唯一写入原语 `MemWrite` 入口拦截：
+
+```c
+static ULONG g_readOnly  = 1;
+static ULONG g_wrBlocked = 0;   /* 被拦截次数 */
+static ULONG g_wrDone    = 0;   /* 成功写入次数 */
+
+static NTSTATUS MemWrite(PEPROCESS proc, U64 va, PVOID src, SIZE_T len)
+{
+    if (g_readOnly) { g_wrBlocked++; return STATUS_ACCESS_DENIED; }
+    ...
+}
+```
+
+同时 `g_autoGlow` 默认值 1 → 0。
+
+### 212.3 静态核查
+
+```
+MmCopyVirtualMemory 共 30 处调用
+  29 处读方向（proc → 当前进程）
+   1 处写方向（L2448），位于 MemWrite 内部，受 g_readOnly 保护
+
+MemWrite 共 49 处调用点，全部经过入口拦截
+```
+
+### 212.4 运行时核查（游戏在大厅）
+
+```
+readonly 命令输出 sc_readonly.txt
+  readonly  = 1    只读模式生效
+  wrBlocked = 0    连写入尝试都没有
+  wrDone    = 0    零次成功写入
+  autoGlow  = 0    glowOn = 0    sysOn = 0    weaponOn = 0
+
+共享内存 +0x4C = 0x80000000
+  最高位 = 只读标志已置位      低 31 位 = 写入计数 0
+
+驱动日志
+  feed scan ... ent=66 ... ro=1 wrblk=0 wrok=0
+```
+
+**三路独立证据一致：游戏内存零写入。**
+
+### 212.5 附带确认
+
+距离筛选生效：`ent=66`（上限 256，不再满额）。
+
+```
+Kind=0 玩家  保留 400m 内
+Kind!=0 其它 保留 150m 内
+```
