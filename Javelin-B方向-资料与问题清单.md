@@ -16920,3 +16920,54 @@ overlay
 ```
 
 **下一步如果还要碰骨骼**：需要按第 211.3 节结论，用 DT_BaseAnimating 的 RecvTable 重新导出 m_nForceBone 的新偏移，或定位 Studio_LookupBone / Animating_GetBoneOrigin 的符号。
+
+### 211.5 补充：studioHdr 路径与全实体扫描（2026-12-05 23:55）
+
+按第 203 节记录的 SDK 参考实现再验证一次：
+
+```c
+const void* hdr    = *(void**)((char*)entity + 0x1000);   // studio header
+const char* studio = *(char**)((char*)hdr + 8);
+int count          = *(int16_t*)(studio + 0x74);          // 骨骼数量
+```
+
+**实测**
+
+```
+本地玩家 (CPlayer)     *(entity+0x1000) = 0
+训练场假人 (DT_BaseProp) *(entity+0x1000) = 0
+```
+
+studioHdr 链在实体上是空的，这条路也不成立。
+
+**全实体扫描（本地玩家）**
+
+扫描 `entity+0x1000 ~ +0x4000` 所有 4 字节对齐位置，找「三元组浮点且离玩家坐标 <300」：
+
+```
+命中 4 处，全部是已知字段的副本：
+  entity+0x1F78  相机        (-7104.3, 486.3, 36.0)
+  entity+0x25AC  相机副本    同上
+  entity+0x376C  原点        (-7106.2, 486.2, -20.0)
+  entity+0x3780  原点副本    同上
+→ 没有任何骨骼点
+```
+
+**结论**
+
+```
+本版本实体对象里没有内联骨骼数据
+studioHdr / m_nForceBone / m_bSequenceFinished 三条路径全部落空
+第 203 节提到的 +0x2300 矩阵区在当前版本无法复现
+  （那批 4x4 矩阵更可能是动画/姿态状态，不是骨骼变换）
+```
+
+**如果还要继续查骨骼，只剩两条路**：
+
+```
+① 定位 Studio_LookupBone / Animating_GetBoneOrigin 的函数地址，反汇编看它从哪取骨骼
+   （脚本 dump 里有函数名，可用 findstr 定位注册表，再反查实现）
+② 全堆扫描 matrix3x4 结构：
+   要求 3x3 部分接近正交归一 + 平移分量落在实体附近
+   工作量大，命中后还要和实体做关联
+```
