@@ -76,6 +76,9 @@ struct Snap {
 #define COL_TEXT      IM_COL32(255, 255, 255, 255)  // #FFFFFF
 #define COL_DEBUG     IM_COL32(0, 255, 180, 200)
 
+// Apex 角色站立高度（世界单位）。m_vecAbsOrigin 是脚底，头顶要自己加。
+#define ENT_HEIGHT    72.0f
+
 // ---------------- 全局 ----------------
 static ID3D11Device*           g_dev = nullptr;
 static ID3D11DeviceContext*    g_ctx = nullptr;
@@ -319,8 +322,10 @@ static ImU32 HpColor(float frac)
 struct EntDraw {
     int   idx;
     float distM;
-    float sx, sy;
-    float boxW, boxH;
+    float sx;        // 水平中心（脚底与头顶的 x 相同）
+    float syFeet;    // 脚底屏幕 y（m_vecAbsOrigin 投影）
+    float syHead;    // 头顶屏幕 y（origin.z + ENT_HEIGHT 投影）
+    float boxW;
     bool  enemy;
 };
 
@@ -363,21 +368,27 @@ static void DrawFrame()
             float distM = dist / 39.37f;
             if (distM > g_maxEnt) continue;
 
-            float sx, sy;
-            if (!W2S(s.cam, s.ang, e.X, e.Y, e.Z, pr, sx, sy)) continue;
+            /* 投影脚底与头顶两个点，而不是「原点 + 按距离估算高度」。
+             * m_vecAbsOrigin 是脚底，原来以脚底为中心画框会让框下移半个身高，
+             * 距离越近越明显。两点投影同时天然处理了俯仰角造成的纵向压缩。 */
+            float sxF, syF, sxH, syH;
+            if (!W2S(s.cam, s.ang, e.X, e.Y, e.Z, pr, sxF, syF)) continue;
+            if (!W2S(s.cam, s.ang, e.X, e.Y, e.Z + ENT_HEIGHT, pr, sxH, syH)) continue;
 
-            float boxH = (72.0f / dist) * pr.fy;
+            float boxH = syF - syH;
             if (boxH < 4.0f || boxH > g_h * 2.0f) continue;
             float boxW = boxH * 0.45f;
-            if (sx + boxW < 0 || sx - boxW > g_w) continue;
-            if (sy + boxH < 0 || sy - boxH > g_h) continue;
+            if (sxF + boxW < 0 || sxF - boxW > g_w) continue;
+            if (syF < 0 || syH > g_h) continue;
 
             EntDraw d;
             d.idx = (int)i;
             d.distM = distM;
-            d.sx = sx; d.sy = sy;
-            d.boxW = boxW; d.boxH = boxH;
-            d.enemy = (e.Team == 97) ? true : true;   // 训练场假人当敌人画
+            d.sx = sxF;
+            d.syFeet = syF;
+            d.syHead = syH;
+            d.boxW = boxW;
+            d.enemy = true;
             arr[nEnt++] = d;
             if (d.enemy && nEnemy < g_snapMax) nEnemy++;
         }
@@ -392,7 +403,7 @@ static void DrawFrame()
                 if (alpha < 30) alpha = 30;
                 ImU32 c = IM_COL32(255, 59, 59, alpha);
                 dl->AddLine(ImVec2(g_w / 2.0f, (float)g_h),
-                            ImVec2(d.sx, d.sy + d.boxH / 2.0f), c, 0.8f);
+                            ImVec2(d.sx, d.syFeet), c, 0.8f);
                 cnt++;
             }
         }
@@ -401,8 +412,10 @@ static void DrawFrame()
         for (int i = 0; i < nEnt; i++) {
             EntDraw& d = arr[i];
             const SHM_ENT& e = s.ent[d.idx];
-            float x0 = d.sx - d.boxW / 2.0f, y0 = d.sy - d.boxH / 2.0f;
-            float x1 = x0 + d.boxW, y1 = y0 + d.boxH;
+            float x0 = d.sx - d.boxW / 2.0f;
+            float y0 = d.syHead;            // 顶部 = 头顶投影
+            float x1 = x0 + d.boxW;
+            float y1 = d.syFeet;            // 底部 = 脚底投影
 
             if (d.enemy) {
                 if (!g_enemy) continue;
@@ -414,13 +427,14 @@ static void DrawFrame()
 
             // 血条
             float frac = e.Hp > 100 ? 1.0f : e.Hp / 100.0f;
-            float hpH = d.boxH * frac;
+            float barH = y1 - y0;
+            float hpH = barH * frac;
             dl->AddRectFilled(ImVec2(x0 - 5.0f, y1 - hpH), ImVec2(x0 - 2.0f, y1), HpColor(frac));
 
             // 头部标记（仅敌人且 150m 内）
             if (g_headDot && d.enemy && d.distM < 150.0f) {
                 float r = 10.0f + 6.0f * (1.0f - d.distM / 150.0f);
-                dl->AddCircle(ImVec2(d.sx, y0), r, COL_ENEMY, 16, 1.2f);
+                dl->AddCircle(ImVec2(d.sx, d.syHead), r, COL_ENEMY, 16, 1.2f);
             }
         }
 
@@ -428,7 +442,8 @@ static void DrawFrame()
         for (int i = 0; i < nEnt; i++) {
             EntDraw& d = arr[i];
             const SHM_ENT& e = s.ent[d.idx];
-            float x0 = d.sx - d.boxW / 2.0f, y0 = d.sy - d.boxH / 2.0f;
+            float x0 = d.sx - d.boxW / 2.0f;
+            float y0 = d.syHead;
 
             if (d.distM <= 50.0f) {
                 char t[64];
