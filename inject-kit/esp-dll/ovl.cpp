@@ -230,7 +230,10 @@ static bool W2S(const float cam[3], const float ang[3], float wx, float wy, floa
     float horiz = sqrtf(dx * dx + dy * dy);
     if (horiz < 1.0f) return false;
     float tYaw = atan2f(dy, dx) * 180.0f / 3.14159265f;
-    float tPitch = -atan2f(dz, horiz) * 180.0f / 3.14159265f;
+    /* 注意符号：这里必须是 +atan2(dz, horiz)。
+     * 之前写成 -atan2 会把「低于相机的目标」算成屏幕上方，
+     * 导致脚底的屏幕 y 比头顶还小，boxH 变负数被整条丢弃（实测 n=0）。 */
+    float tPitch = atan2f(dz, horiz) * 180.0f / 3.14159265f;
     float dYaw = tYaw - ang[1];
     while (dYaw > 180.0f) dYaw -= 360.0f;
     while (dYaw < -180.0f) dYaw += 360.0f;
@@ -301,6 +304,7 @@ static DWORD WINAPI DataThread(LPVOID)
                 if (!W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z, pr, sw, sh, sxF, syF)) continue;
                 if (!W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z + ENT_HEIGHT, pr, sw, sh, sxH, syH)) continue;
 
+                if (syH > syF) { float tmp = syH; syH = syF; syF = tmp; }
                 float boxH = syF - syH;
                 if (boxH < 3.0f || boxH > sh * 2.5f) continue;
                 float boxW = boxH * 0.45f;
@@ -323,6 +327,23 @@ static DWORD WINAPI DataThread(LPVOID)
         g_cmdCount = n;
         ReleaseSRWLockExclusive(&g_cmdLock);
         InterlockedIncrement(&g_dataFrames);
+
+        // 每秒一次诊断
+        {
+            static DWORD lastLog = 0;
+            DWORD nn = GetTickCount();
+            if (nn - lastLog > 1000) {
+                lastLog = nn;
+                Log("diag ok=%lu cnt=%lu -> n=%d  cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) screen=%dx%d",
+                    snap.Ok, snap.Count, n, snap.Cam[0], snap.Cam[1], snap.Cam[2],
+                    snap.Ang[0], snap.Ang[1], sw, sh);
+                for (int q = 0; q < n && q < 3; q++) {
+                    Log("  cmd[%d] sx=%.0f head=%.0f feet=%.0f w=%.0f d=%.1f kind=%lu",
+                        q, g_cmd[q].sx, g_cmd[q].syHead, g_cmd[q].syFeet,
+                        g_cmd[q].boxW, g_cmd[q].distM, g_cmd[q].kind);
+                }
+            }
+        }
 
         // 数据线程锁 60Hz
         DWORD el = GetTickCount() - t0;
