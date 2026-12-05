@@ -441,9 +441,28 @@ static void SyncWindow()
 
     if (tl.x == lastX && tl.y == lastY && w == lastW && h == lastH && g_game == lastGame) return;
 
+    BOOLEAN sizeChanged = (w != lastW || h != lastH);
     lastX = tl.x; lastY = tl.y; lastW = w; lastH = h; lastGame = g_game;
     g_w = w; g_h = h;
     SetWindowPos(g_win, HWND_TOPMOST, tl.x, tl.y, w, h, SWP_NOACTIVATE);
+
+    /* 关键：D3D 缓冲必须和窗口客户区同尺寸，
+     * 否则 D3D 会把缓冲缩放/裁切到窗口，屏幕坐标就多了一层未知变换，
+     * 表现就是方框整体偏移。 */
+    if (sizeChanged && g_sc && w > 0 && h > 0) {
+        if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
+        g_ctx->ClearState();
+        g_ctx->Flush();
+        HRESULT hr = g_sc->ResizeBuffers(0, (UINT)w, (UINT)h, DXGI_FORMAT_UNKNOWN, 0);
+        if (SUCCEEDED(hr)) {
+            ID3D11Texture2D* bb = nullptr;
+            g_sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb);
+            if (bb) { g_dev->CreateRenderTargetView(bb, nullptr, &g_rtv); bb->Release(); }
+            Log("swapchain resized to %dx%d", w, h);
+        } else {
+            Log("ResizeBuffers 0x%X", hr);
+        }
+    }
     Log("window synced %d,%d %dx%d", tl.x, tl.y, w, h);
 }
 
@@ -540,8 +559,30 @@ static void DrawFrame()
     }
 
     if (g_debug) {
-        char st[128];
-        sprintf_s(st, "draw=%d data=%ld fps=%.0f", n, g_dataFrames, ImGui::GetIO().Framerate);
+        // 中心十字 + 标尺：用来精确测量投影偏移
+        ImU32 gc = IM_COL32(0, 200, 255, 140);
+        float cx = g_w / 2.0f, cy = g_h / 2.0f;
+        dl->AddLine(ImVec2(cx, cy - 40), ImVec2(cx, cy + 40), gc, 1.0f);
+        dl->AddLine(ImVec2(cx - 40, cy), ImVec2(cx + 40, cy), gc, 1.0f);
+        for (int x = 0; x < g_w; x += 100) {
+            float t = (x % 500 == 0 && x > 0) ? 14.0f : 6.0f;
+            dl->AddLine(ImVec2((float)x, 0), ImVec2((float)x, t), gc, 1.0f);
+            if (x % 500 == 0 && x > 0) {
+                char b[16]; sprintf_s(b, "%d", x);
+                dl->AddText(ImVec2((float)x + 2, 16), gc, b);
+            }
+        }
+        for (int y = 0; y < g_h; y += 100) {
+            float t = (y % 500 == 0 && y > 0) ? 14.0f : 6.0f;
+            dl->AddLine(ImVec2(0, (float)y), ImVec2(t, (float)y), gc, 1.0f);
+            if (y % 500 == 0 && y > 0) {
+                char b[16]; sprintf_s(b, "%d", y);
+                dl->AddText(ImVec2(18, (float)y + 2), gc, b);
+            }
+        }
+        char st[160];
+        sprintf_s(st, "draw=%d data=%ld fps=%.0f  buf=%dx%d  fov=%.0f",
+                  n, g_dataFrames, ImGui::GetIO().Framerate, g_w, g_h, g_fovH);
         dl->AddText(ImVec2(8, 8), COL_DEBUG, st);
     }
 

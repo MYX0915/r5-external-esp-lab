@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 29
+#define BUILD_GEN 30
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -6266,6 +6266,7 @@ static VOID FeedThread(PVOID ctx)
             FeedLoadCfg();
             localInst = 0; nent = 0;
             localCand = 0;
+            BOOLEAN camFresh = FALSE;
             slots = 0; chunksOk = 0;
             /* 用 MemRead 分块读实体数组，不用 MmCopyVirtualMemory：
              * 后者在 FeedThread 自己的线程上下文里会失败（同样的调用在
@@ -6315,6 +6316,7 @@ static VOID FeedThread(PVOID ctx)
                                     BOOLEAN good = (hp3 > 0 && hp3 <= 200 && tm3 >= 1 && tm3 <= 60);
                                     if (!localInst && good) {
                                         localInst = inst;
+                                        camFresh = TRUE;
                                         RtlCopyMemory(s_cam, c2, 12);
                                         MemRead(proc, inst + 0x1F84ULL, &s_ang[0], 4);
                                         MemRead(proc, inst + 0x1F88ULL, &s_ang[1], 4);
@@ -6323,6 +6325,7 @@ static VOID FeedThread(PVOID ctx)
                                     }
                                     if (!localCand && !localInst) {
                                         localCand = inst;
+                                        camFresh = TRUE;
                                         RtlCopyMemory(s_camCand, c2, 12);
                                         MemRead(proc, inst + 0x1F84ULL, &s_angCand[0], 4);
                                         MemRead(proc, inst + 0x1F88ULL, &s_angCand[1], 4);
@@ -6342,7 +6345,10 @@ static VOID FeedThread(PVOID ctx)
                             float ddz = c[2] - s_cam[2];
                             float d2  = ddx * ddx + ddy * ddy + ddz * ddz;
                             float lim = (kind == 0) ? (400.0f * 39.37f) : (150.0f * 39.37f);
-                            if (s_cam[0] != 0.0f && d2 > lim * lim) continue;
+                            /* 只有本帧真的找到本地玩家时才用 s_cam 做距离筛选。
+                             * 否则 s_cam 是上一帧（甚至换图前）的旧位置，
+                             * 会把所有实体都当成「太远」筛掉，导致 ent=0、Ok=0。 */
+                            if (camFresh && s_cam[0] != 0.0f && d2 > lim * lim) continue;
                         }
                         s_ent[nent] = inst;
                         s_kind[nent] = kind;
