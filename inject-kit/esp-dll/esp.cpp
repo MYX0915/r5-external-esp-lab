@@ -42,6 +42,7 @@ static UINT                 g_w = 0, g_h = 0;
 static uintptr_t            g_base = 0;
 static HMODULE              g_self = nullptr;
 static volatile LONG        g_inPresent = 0;
+static void LogStamp(const char* tag);
 
 // tunables (could be a config file later)
 static float g_fovH = 90.0f;
@@ -308,7 +309,29 @@ static DWORD WINAPI InitThread(LPVOID)
     dsc->Release();
     DestroyWindow(hwnd);
     UnregisterClassA("esp_dummy", g_self);
+    LogStamp("hook_installed");
     return 0;
+}
+
+static void LogStamp(const char* tag)
+{
+    char buf[512];
+    DWORD pid = GetCurrentProcessId();
+    HMODULE main = GetModuleHandleA(nullptr);
+    int n = wsprintfA(buf, "%s pid=%lu self=0x%llX main=0x%llX tick=%lu\r\n",
+                      tag, pid,
+                      (unsigned long long)(uintptr_t)GetModuleHandleA("esp.dll"),
+                      (unsigned long long)(uintptr_t)main,
+                      GetTickCount());
+    HANDLE h = CreateFileA("C:\\ProgramData\\esp_loaded.txt",
+                           FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD w = 0;
+        SetFilePointer(h, 0, nullptr, FILE_END);
+        WriteFile(h, buf, (DWORD)n, &w, nullptr);
+        CloseHandle(h);
+    }
 }
 
 BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID)
@@ -316,8 +339,10 @@ BOOL APIENTRY DllMain(HMODULE mod, DWORD reason, LPVOID)
     if (reason == DLL_PROCESS_ATTACH) {
         g_self = mod;
         DisableThreadLibraryCalls(mod);
+        LogStamp("attach");
         HANDLE h = CreateThread(nullptr, 0, InitThread, nullptr, 0, nullptr);
         if (h) CloseHandle(h);
+        else LogStamp("thread_fail");
     }
     return TRUE;
 }

@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 3
+#define BUILD_GEN 6
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -775,6 +775,16 @@ static VOID LogPeb(PEPROCESS proc)
     KF("[inject] peb=0x%llX\n", (U64)(ULONG_PTR)peb);
 }
 
+typedef struct _MY_TBI {
+    LONG  ExitStatus;
+    PVOID TebBaseAddress;
+    CLIENT_ID ClientId;
+    KAFFINITY AffinityMask;
+    LONG  Priority;
+    LONG  BasePriority;
+} MY_TBI;
+#define MY_ThreadBasicInformation 0
+
 /* ACG 兼容：分配 RW 写入 DLL 路径，把 LoadLibraryA 当线程入口 */
 static VOID InjectViaLla(PEPROCESS proc, U64 lla, const UCHAR* s, ULONG n)
 {
@@ -813,10 +823,28 @@ static VOID InjectViaLla(PEPROCESS proc, U64 lla, const UCHAR* s, ULONG n)
         stT = RtlCreateUserThread(ZwCurrentProcess(), NULL, FALSE, 0,
                                   NULL, NULL, (PVOID)(ULONG_PTR)lla, pbase,
                                   &hThread, NULL);
+        if (!NT_SUCCESS(stT)) {
+            ULONG stkRes = 0x100000, stkCommit = 0x1000;
+            KF("[injlla] null-stack failed 0x%X, retry with explicit stack\n", (ULONG)stT);
+            stT = RtlCreateUserThread(ZwCurrentProcess(), NULL, FALSE, 0,
+                                      &stkRes, &stkCommit, (PVOID)(ULONG_PTR)lla, pbase,
+                                      &hThread, NULL);
+        }
     }
     KeUnstackDetachProcess(&apc);
 
-    if (hThread) { ZwClose(hThread); }
+    if (hThread) {
+        LARGE_INTEGER d;
+        MY_TBI tbi;
+        ULONG rl = 0;
+        NTSTATUS q;
+        d.QuadPart = -8000000LL;   /* 800ms */
+        KeDelayExecutionThread(KernelMode, FALSE, &d);
+        RtlZeroMemory(&tbi, sizeof(tbi));
+        q = ZwQueryInformationThread(hThread, MY_ThreadBasicInformation, &tbi, sizeof(tbi), &rl);
+        KF("[injlla] thread q=0x%X exit=0x%X\n", (ULONG)q, (ULONG)tbi.ExitStatus);
+        ZwClose(hThread);
+    }
     KF("[injlla] len=%lu lla=0x%llX base=0x%llX stA=0x%X stT=0x%X\n",
        bl, lla, (U64)(ULONG_PTR)pbase, (ULONG)stA, (ULONG)stT);
 }
@@ -1890,6 +1918,29 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         }
                         else if (PrefixIs(p, le, "peb")) {
                             LogPeb(proc);
+                        }
+                        else if (PrefixIs(p, le, "injpid")) {
+                            const UCHAR* qp = p + 6;
+                            ULONG tpid = 0;
+                            U64 lla = 0;
+                            if (ParseUOpt(&qp, le, &tpid)) {
+                                PEPROCESS np = NULL;
+                                while (qp < le && *qp == ' ') qp++;
+                                { int guard = 0;
+                                  while (qp < le && guard < 32) {
+                                      int hi = HexNibInj(*qp);
+                                      if (hi < 0) break;
+                                      lla = (lla << 4) | (U64)hi;
+                                      qp++; guard++;
+                                  } }
+                                while (qp < le && *qp == ' ') qp++;
+                                if (lla && tpid &&
+                                    NT_SUCCESS(PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)tpid, &np))) {
+                                    KF("[injpid] pid=%lu lla=0x%llX\n", tpid, lla);
+                                    InjectViaLla(np, lla, qp, (ULONG)(le - qp));
+                                    ObDereferenceObject(np);
+                                } else K("[injpid] lookup failed or bad args\n");
+                            } else K("[injpid] usage injpid <pid> <lla_hex> <path_hex>\n");
                         }
                         else if (PrefixIs(p, le, "injlla")) {
                             const UCHAR* q = p + 6;

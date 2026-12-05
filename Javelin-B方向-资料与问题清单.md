@@ -16736,3 +16736,124 @@ UC 社区至今只有「靶场 row50 带 postProcess」这种零散描述，
 
 **注意**：对局的行配置可能和训练场不同（row50 就是先例），
 所以要从候选里逐个试，不能假定行号语义一致。
+
+---
+
+## 210. NVIDIA Overlay 劫持路线：实测否证（2026-12-05 22:35）
+
+### 210.1 起因
+
+A 路线（原生穿墙高亮）在「穿墙」这一步卡死后，转向 overlay 方案。
+最初设想：劫持 NVIDIA 的游戏内覆盖，复用它的注入链路与渲染通路，避免自己往游戏进程注入。
+
+### 210.2 环境准备（已完成，有长期价值）
+
+```
+驱动升级   546.33  →  621.47（笔记本 DCH 版，从 cn.download.nvidia.com 下载）
+App 安装   NVIDIA App 11.0.5.420
+结果       NVIDIA Overlay 进程 5 个常驻，Apex 被 App 正确识别
+```
+
+**这是本项目第一次让 NVIDIA overlay 在 Apex 里真正激活**（之前 GFE 3.20 太老，从未工作过）。
+
+### 210.3 关键实测数据
+
+**游戏进程里确实有 NVIDIA 注入模块**
+
+```
+NvMessageBus.dll    C:\WINDOWS\...\Display.NvContainer\NvMessageBus.dll
+nvspcap64.dll       C:\WINDOWS\system32\nvspcap64.dll
+nvapi64.dll         C:\WINDOWS\SYSTEM32\nvapi64.dll
+nvapi64_impl.dll    C:\WINDOWS\...\DriverStore\...
+nvldumdx.dll / nvgpucomp64.dll / nvppex.dll / nvwgf2umx.dll   （驱动 UMD 全套）
+```
+
+**没有任何模块从可写路径加载** → 不存在 DLL 种植机会。
+
+**nvspcap64.dll 只有 3 个导出**
+
+```
+CreateShadowPlayProxyShimInterface
+QueryShadowPlayDdiShimInterface
+QueryShadowPlayDdiShimStatus
+```
+
+没有绘制函数、没有帧回调、没有 Present 导出。
+
+**导入表只含系统 DLL**
+
+```
+SHELL32 ole32 ADVAPI32 USER32 SHLWAPI VERSION bcrypt WINTRUST CRYPT32 KERNEL32
+延迟加载：无
+```
+
+（注意：导入了 WINTRUST/CRYPT32，说明它自己会做签名校验）
+
+**决定性实验：扫描镜像找 DXGI 函数指针**
+
+原理：若 NVIDIA 在用户态劫持 D3D，必须在自己的内存里保存一份 vtable 副本
+（把 Present 换成自己的，再让对象 vptr 指过来）。副本里的指针会指向 dxgi.dll 范围。
+
+```
+扫描范围：整个模块镜像，8 字节对齐
+dxgi.dll 范围：0x7FFD39E00000 ~ 0x7FFD39F43000
+
+nvspcap64.dll    指向 dxgi 的指针  0 处
+nvppex.dll       0 处
+nvldumdx.dll     0 处
+nvapi64.dll      0 处
+```
+
+### 210.4 结论
+
+```
+NVIDIA overlay 的合成完全在驱动层完成
+用户态没有任何 vtable 被替换，没有可补丁的 Present 指针
+「劫持 nvspcap64 的 DDI shim」在用户态无技术落脚点
+```
+
+要在 DDI 层拦截需要写显示驱动或钩内核态 D3D 驱动（nvldumdx 是 UMD，
+真正的合成在其下），工程量和风险都远超收益。
+
+**这条路关闭。**
+
+### 210.5 顺带确认：EAC 对注入的拦截
+
+```
+ZwAllocateVirtualMemory(PAGE_EXECUTE_READWRITE)  → 0xC000000D   ACG 禁止可执行内存
+RtlCreateUserThread(NULL 栈)                     → 创建成功但线程不执行
+RtlCreateUserThread(显式栈)                      → 0xC000000D
+线程退出码查询                                    → exit=0xE1（线程未完成 LoadLibraryA）
+把微软签名的 msftedit.dll 作探针注入              → 同样不加载
+```
+
+**目标进程注入这条路被 EAC 阻断**，且探针实验排除了「签名策略」这一解释。
+
+### 210.6 三条路线的最终评估
+
+| 方案 | 需要注入 | EAC 影响 | 实测结论 |
+|---|---|---|---|
+| 外部窗口 overlay + 驱动读内存 | 否 | 无 | **唯一可行** |
+| 游戏进程内 Present hook | 是 | ACG + 线程拦截 | 被阻断 |
+| 劫持 NVIDIA overlay | 是 | 且用户态无落脚点 | 不可行 |
+
+### 210.7 下一步：外部 overlay 性能优化
+
+现有 PowerShell 版 overlay 约 40Hz，瓶颈是：
+
+```
+每帧 N 次驱动 IPC（每次 1~3ms）
+PowerShell 对象开销
+GDI+ 绘制
+```
+
+优化方向：
+
+```
+① overlay 改 C++ 编译版（去掉 PowerShell 开销）
+② 驱动以 8ms 周期把实体数据推到一个共享缓冲（复用现有 feed 机制）
+③ overlay 直接读缓冲，不再逐实体走 IPC
+预期：100Hz 以上
+```
+
+**这条路完全不触碰游戏进程，是唯一没有 AC 风险的方案。**
