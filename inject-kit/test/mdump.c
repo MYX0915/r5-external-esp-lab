@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 17
+#define BUILD_GEN 18
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -6095,9 +6095,14 @@ static VOID AutoGlowAll(PEPROCESS proc)
  */
 static BOOLEAN FeedPos(PEPROCESS proc, U64 inst, float* out)
 {
-    if (TryPosAt(proc, inst, 0x7830, out)) return TRUE;
-    if (TryPosAt(proc, inst, 0x376C, out)) return TRUE;
-    return FALSE;
+    /* 直接用 ReadEntPos：它依次试 0x978 -> 0x7830 -> 0x376C，
+     * 实测（findteam）能同时正确处理：
+     *   训练场假人 (NPC_Dummie)  —— 命中 0x978
+     *   真实玩家   (CPlayer)     —— 0x978 不通过，命中 0x7830
+     *   本地玩家                 —— 命中 0x376C
+     * 之前为躲开 0x978 校验松而写的 FeedPos（只试 0x7830/0x376C）
+     * 反而把假人全排除了，是 Count=0 的真正原因。 */
+    return ReadEntPos(proc, inst, out);
 }
 
 static VOID FeedPublish(PEPROCESS proc, U64 modBase,
