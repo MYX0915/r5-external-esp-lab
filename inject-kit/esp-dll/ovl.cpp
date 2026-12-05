@@ -109,14 +109,14 @@ static SHM_HDR* g_shm = nullptr;
 static int g_w = 0, g_h = 0;
 
 // 可调参数
-static float g_fovH     = 90.0f;
+static float g_fovH     = 100.0f;  // 实测校准值
 static float g_maxEnt   = 300.0f;
 static float g_maxLoot  = 120.0f;
 static float g_thick    = 1.5f;
-static float g_entH     = 72.0f;   // 角色高度（世界单位）热键 Home/End
-static float g_offX     = 0.0f;    // 屏幕横向偏移像素 热键 左右
-static float g_offY     = 0.0f;    // 屏幕纵向偏移像素 热键 PgUp/PgDn
-static float g_boxWR    = 0.45f;   // 方框宽高比 热键 [ ]
+static float g_entH     = 72.0f;   // 实测校准值   // 角色高度（世界单位）热键 Home/End
+static float g_offX     = -71.0f;  // 实测校准值    // 屏幕横向偏移像素 热键 左右
+static float g_offY     = -8.0f;   // 实测校准值    // 屏幕纵向偏移像素 热键 PgUp/PgDn
+static float g_boxWR    = 0.45f;   // 实测校准值   // 方框宽高比 热键 [ ]
 static int   g_fpsCap   = 60;
 static bool  g_enemyBox = true;
 static bool  g_teamBox  = true;
