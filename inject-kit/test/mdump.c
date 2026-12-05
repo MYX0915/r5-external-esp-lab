@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 28
+#define BUILD_GEN 29
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -6241,6 +6241,9 @@ static VOID FeedThread(PVOID ctx)
     static float s_cam[3];
     static float s_ang[3];
     U64   localInst = 0;
+    U64   localCand = 0;
+    static float s_camCand[3];
+    static float s_angCand[2];
     ULONG tick = 0, nent = 0;
     K("[mdump] feed thread start\n");
 
@@ -6262,6 +6265,7 @@ static VOID FeedThread(PVOID ctx)
             ULONG slots = 0, chunksOk = 0;
             FeedLoadCfg();
             localInst = 0; nent = 0;
+            localCand = 0;
             slots = 0; chunksOk = 0;
             /* 用 MemRead 分块读实体数组，不用 MmCopyVirtualMemory：
              * 后者在 FeedThread 自己的线程上下文里会失败（同样的调用在
@@ -6283,23 +6287,46 @@ static VOID FeedThread(PVOID ctx)
                         slots++;
                         if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || !vt) continue;
 
-                        if (!localInst) {
-                            if (NT_SUCCESS(MemRead(proc, inst + 0x1F78ULL, c, 12))) {
-                                float y, pi;
-                                /* 收紧：之前只要求非零，垃圾值 3.7e15 也能通过，
-                                 * 会把错误的实体误判成本地玩家，导致相机和后续全部错乱 */
-                                if (c[0] > -20000.0f && c[0] < 20000.0f &&
-                                    c[1] > -20000.0f && c[1] < 20000.0f &&
-                                    c[2] > -3000.0f  && c[2] < 3000.0f &&
-                                    (c[0] > 1.0f || c[0] < -1.0f) &&
-                                    (c[1] > 1.0f || c[1] < -1.0f) &&
-                                    NT_SUCCESS(MemRead(proc, inst + 0x1F84ULL, &y, 4)) &&
-                                    NT_SUCCESS(MemRead(proc, inst + 0x1F88ULL, &pi, 4)) &&
-                                    y == y && pi == pi && pi > -90.0f && pi < 90.0f) {
-                                    localInst = inst;
-                                    RtlCopyMemory(s_cam, c, 12);
-                                    s_ang[0] = y; s_ang[1] = pi; s_ang[2] = 0;
-                                    continue;
+                        /* ===== 本地玩家识别：完全照搬 FindLocal 的判据 =====
+                         * 之前只检查 +0x1F78 是否像个坐标，判据太松，
+                         * 会把 z=1639 的空中实体误判成本地玩家，
+                         * 导致相机错、所有实体距离和投影全错。
+                         * FindLocal 真正的判据是 cam 与 org 的相对关系：
+                         *   dz = cam.z - org.z 必须在 20~120 之间（相机在脚底上方）
+                         *   (cam.x-org.x)^2 + (cam.y-org.y)^2 <= 400^2
+                         * 并优先取 hp>0 && hp<=200 && team 1~60 的那个。
+                         */
+                        {
+                            float c2[3], o2[3];
+                            if (NT_SUCCESS(MemRead(proc, inst + 0x1F78ULL, c2, 12)) &&
+                                NT_SUCCESS(MemRead(proc, inst + 0x376CULL, o2, 12)) &&
+                                c2[0] == c2[0] && c2[1] == c2[1] && c2[2] == c2[2] &&
+                                o2[0] == o2[0] && o2[1] == o2[1] && o2[2] == o2[2] &&
+                                c2[0] > -100000.0f && c2[0] < 100000.0f &&
+                                o2[0] > -100000.0f && o2[0] < 100000.0f &&
+                                !(c2[0] == 0.0f && c2[1] == 0.0f) &&
+                                !(o2[0] == 0.0f && o2[1] == 0.0f)) {
+                                float dzz = c2[2] - o2[2];
+                                float dxy2 = (c2[0]-o2[0])*(c2[0]-o2[0]) + (c2[1]-o2[1])*(c2[1]-o2[1]);
+                                if (dzz >= 20.0f && dzz <= 120.0f && dxy2 <= 400.0f*400.0f) {
+                                    INT32 hp3 = 0, tm3 = 0;
+                                    MemRead(proc, inst + 0x330ULL, &hp3, 4);
+                                    MemRead(proc, inst + 0x340ULL, &tm3, 4);
+                                    BOOLEAN good = (hp3 > 0 && hp3 <= 200 && tm3 >= 1 && tm3 <= 60);
+                                    if (!localInst && good) {
+                                        localInst = inst;
+                                        RtlCopyMemory(s_cam, c2, 12);
+                                        MemRead(proc, inst + 0x1F84ULL, &s_ang[0], 4);
+                                        MemRead(proc, inst + 0x1F88ULL, &s_ang[1], 4);
+                                        s_ang[2] = 0;
+                                        continue;
+                                    }
+                                    if (!localCand && !localInst) {
+                                        localCand = inst;
+                                        RtlCopyMemory(s_camCand, c2, 12);
+                                        MemRead(proc, inst + 0x1F84ULL, &s_angCand[0], 4);
+                                        MemRead(proc, inst + 0x1F88ULL, &s_angCand[1], 4);
+                                    }
                                 }
                             }
                         }
@@ -6324,6 +6351,11 @@ static VOID FeedThread(PVOID ctx)
                     }
                 }
                 ExFreePoolWithTag(buf, 'fdrB');
+            }
+            if (!localInst && localCand) {
+                localInst = localCand;
+                RtlCopyMemory(s_cam, s_camCand, 12);
+                s_ang[0] = s_angCand[0]; s_ang[1] = s_angCand[1]; s_ang[2] = 0;
             }
             KF("[mdump] feed scan mb=0x%llX arr=0x%llX local=0x%llX ent=%lu chunks=%lu slots=%lu ro=%lu wrblk=%lu wrok=%lu\n", modBase, arrVa, localInst, nent, chunksOk, slots, g_readOnly, g_wrBlocked, g_wrDone);
         }
