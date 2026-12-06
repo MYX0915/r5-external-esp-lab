@@ -83,6 +83,7 @@ struct DrawCmd {
     unsigned long kind;
     bool  enemy;
     char  name[24];
+    float wX, wY, wZ;      // world position (for calibration)
 };
 
 static DrawCmd      g_cmd[SHM_MAXENT];
@@ -341,6 +342,7 @@ static DWORD WINAPI DataThread(LPVOID)
                 c.distM = distM;
                 c.hp = e.Hp; c.team = e.Team; c.kind = e.Kind;
                 c.enemy = player;
+                c.wX = e.X; c.wY = e.Y; c.wZ = e.Z;
                 memcpy(c.name, e.Name, 24);
                 c.name[23] = 0;
                 n++;
@@ -731,6 +733,44 @@ int main(int argc, char** argv)
                 }
                 prevKey[k] = down;
             }
+            // F2: calibration point. Hover the cursor over a target's feet and
+            // press F2. Records projected position, real cursor position, world
+            // position and camera together, so the true FOV can be solved exactly
+            // instead of eyeballing screenshots.
+            static bool prevF2 = false;
+            bool f2 = (GetAsyncKeyState(VK_F2) & 0x8000) != 0;
+            if (f2 && !prevF2) {
+                POINT mp; GetCursorPos(&mp);
+                POINT cp = mp;
+                if (g_game && IsWindow(g_game)) ScreenToClient(g_game, &cp);
+
+                static DrawCmd snapCmd[SHM_MAXENT];
+                int nc = 0;
+                AcquireSRWLockShared(&g_cmdLock);
+                nc = g_cmdCount; if (nc > SHM_MAXENT) nc = SHM_MAXENT;
+                if (nc > 0) memcpy(snapCmd, g_cmd, sizeof(DrawCmd) * nc);
+                ReleaseSRWLockShared(&g_cmdLock);
+
+                int best = -1; float bestD = 1e30f;
+                for (int q = 0; q < nc; q++) {
+                    float ccx = (snapCmd[q].x0 + snapCmd[q].x1) * 0.5f;
+                    float ccy = (snapCmd[q].y0 + snapCmd[q].y1) * 0.5f;
+                    float dd = (ccx - cp.x) * (ccx - cp.x) + (ccy - cp.y) * (ccy - cp.y);
+                    if (dd < bestD) { bestD = dd; best = q; }
+                }
+                if (best >= 0) {
+                    const DrawCmd& b = snapCmd[best];
+                    Log("CAL world=(%.3f,%.3f,%.3f) projC=(%.1f,%.1f) projBox=(%.1f,%.1f)-(%.1f,%.1f) mouse=(%ld,%ld) dist=%.2f | fov=%.2f buf=%dx%d",
+                        b.wX, b.wY, b.wZ,
+                        (b.x0 + b.x1) * 0.5f, (b.y0 + b.y1) * 0.5f,
+                        b.x0, b.y0, b.x1, b.y1,
+                        cp.x, cp.y, b.distM, g_fovH, g_w, g_h);
+                } else {
+                    Log("CAL no target near cursor (mouse=%ld,%ld, targets=%d)", cp.x, cp.y, nc);
+                }
+            }
+            prevF2 = f2;
+
             // 反斜杠：把当前参数整体打一遍，方便记录
             static bool prevBs = false;
             bool bs = (GetAsyncKeyState(VK_OEM_5) & 0x8000) != 0;
