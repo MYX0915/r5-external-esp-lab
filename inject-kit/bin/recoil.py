@@ -58,6 +58,14 @@ VK_LBUTTON = 0x01
 VK_RBUTTON = 0x02
 VK_F3 = 0x72
 VK_END = 0x23
+VK_UP = 0x26
+VK_DOWN = 0x28
+VK_LEFT = 0x25
+VK_RIGHT = 0x27
+VK_PRIOR = 0x21      # PgUp
+VK_NEXT = 0x22       # PgDn
+VK_ADD = 0x6B
+VK_SUBTRACT = 0x6D
 
 INPUT_MOUSE = 0
 MOUSEEVENTF_MOVE = 0x0001
@@ -146,6 +154,9 @@ def main():
                     help="ignore punch below this magnitude (noise floor)")
     ap.add_argument("--maxstep", type=float, default=6.0,
                     help="max mouse counts per update, limits spikes")
+    ap.add_argument("--mode", choices=("inc", "abs"), default="inc",
+                    help="inc = only compensate punch INCREASES (standard RCS); "
+                         "abs = track the absolute value (oscillates)")
     args = ap.parse_args()
 
     h, base, gen = open_shm()
@@ -174,18 +185,34 @@ def main():
 
     enabled = True
     prev_f3 = False
+    prev_keys = {}
+    pitch_mul = args.pitch
+    yaw_mul = args.yaw
+
+    def key_latch(vk):
+        """True once per physical press."""
+        down = bool(u32.GetAsyncKeyState(vk) & 0x8000)
+        was = prev_keys.get(vk, False)
+        prev_keys[vk] = down
+        return down and not was
     applied_x = 0.0
     applied_y = 0.0
     sm_x = 0.0          # smoothed punch
     sm_y = 0.0
     have_sm = False
+    prev_px = 0.0       # previous punch, for incremental mode
+    prev_py = 0.0
+    acc_x = 0.0         # total counts actually moved
+    acc_y = 0.0
     period = 1.0 / max(1.0, args.hz)
     last_log = 0.0
     deg_per_count = DEG_PER_COUNT * max(0.01, args.sens)
 
     print(f"[+] deg/count = {deg_per_count:.5f}  "
           f"(sens {args.sens})", flush=True)
-    print("[+] F3 toggle   END quit", flush=True)
+    print("[+] F3 toggle  END quit", flush=True)
+    print("[+] live tuning:  UP/DOWN pitch   LEFT/RIGHT yaw", flush=True)
+    print("[+]               PgUp/PgDn smooth", flush=True)
 
     try:
         while True:
@@ -197,6 +224,26 @@ def main():
                 applied_x = applied_y = 0.0
                 print(f"[+] compensation {'ON' if enabled else 'OFF'}", flush=True)
             prev_f3 = f3
+
+            # live tuning: no restart needed
+            if key_latch(VK_UP):
+                pitch_mul = round(pitch_mul + 0.01, 3)
+                print(f"[+] pitch {pitch_mul:.2f}", flush=True)
+            if key_latch(VK_DOWN):
+                pitch_mul = round(max(0.0, pitch_mul - 0.01), 3)
+                print(f"[+] pitch {pitch_mul:.2f}", flush=True)
+            if key_latch(VK_RIGHT):
+                yaw_mul = round(yaw_mul + 0.01, 3)
+                print(f"[+] yaw   {yaw_mul:.2f}", flush=True)
+            if key_latch(VK_LEFT):
+                yaw_mul = round(max(0.0, yaw_mul - 0.01), 3)
+                print(f"[+] yaw   {yaw_mul:.2f}", flush=True)
+            if key_latch(VK_PRIOR):
+                args.smooth = round(min(1.0, args.smooth + 0.1), 2)
+                print(f"[+] smooth {args.smooth:.2f}", flush=True)
+            if key_latch(VK_NEXT):
+                args.smooth = round(max(0.05, args.smooth - 0.1), 2)
+                print(f"[+] smooth {args.smooth:.2f}", flush=True)
 
             lmb = bool(u32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
             rmb = bool(u32.GetAsyncKeyState(VK_RBUTTON) & 0x8000)
@@ -213,6 +260,8 @@ def main():
                 # punch clears when firing stops; do NOT move back
                 applied_x = applied_y = 0.0
                 have_sm = False
+                prev_px = prev_py = 0.0
+                acc_x = acc_y = 0.0
                 time.sleep(period)
                 continue
 
@@ -230,10 +279,26 @@ def main():
             px_use = 0.0 if abs(sm_x) < args.dead else sm_x
             py_use = 0.0 if abs(sm_y) < args.dead else sm_y
 
-            tgt_x = args.yaw_sign * (py_use * args.yaw) / deg_per_count
-            tgt_y = args.pitch_sign * (px_use * args.pitch) / deg_per_count
-            dx = (tgt_x - applied_x) * args.scale
-            dy = (tgt_y - applied_y) * args.scale
+            if args.mode == "inc":
+                # Only the INCREASE of the punch angle is a real kick that
+                # pushed the view. When the punch decays the view recovers by
+                # itself, so pulling the mouse back would fight it and make
+                # the crosshair swing. Accumulate increases only.
+                dpx = px_use - prev_px
+                dpy = py_use - prev_py
+                if dpx < 0: dpx = 0.0
+                if dpy < 0: dpy = 0.0
+                prev_px = px_use
+                prev_py = py_use
+                dx = args.yaw_sign * (dpy * yaw_mul) / deg_per_count * args.scale
+                dy = args.pitch_sign * (dpx * pitch_mul) / deg_per_count * args.scale
+                tgt_x = acc_x + dx
+                tgt_y = acc_y + dy
+            else:
+                tgt_x = args.yaw_sign * (py_use * yaw_mul) / deg_per_count
+                tgt_y = args.pitch_sign * (px_use * pitch_mul) / deg_per_count
+                dx = (tgt_x - applied_x) * args.scale
+                dy = (tgt_y - applied_y) * args.scale
 
             # clamp per-update movement so a single noisy sample cannot jerk
             # the view
@@ -246,6 +311,8 @@ def main():
             iy = int(round(dy))
             applied_x += ix
             applied_y += iy
+            acc_x += ix
+            acc_y += iy
 
             if not args.dry_run and (ix or iy):
                 move_relative(ix, iy)
