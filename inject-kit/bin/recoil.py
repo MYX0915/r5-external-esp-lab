@@ -37,6 +37,7 @@ import math
 import struct
 import sys
 import threading
+import threading
 import time
 
 SHM_STEMS = ["Global\\mdump_shm_current", "mdump_shm_current"]
@@ -55,6 +56,7 @@ SCOPE_PRESETS = {
 DEG_PER_COUNT = 0.022          # Apex yaw degrees per mouse count at sens 1
 
 u32 = ctypes.WinDLL("user32", use_last_error=True)
+winmm = ctypes.WinDLL("winmm")
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 u32.GetAsyncKeyState.restype = ctypes.c_short
@@ -76,6 +78,8 @@ VK_LEFT = 0x25
 VK_RIGHT = 0x27
 VK_PRIOR = 0x21      # PgUp
 VK_NEXT = 0x22       # PgDn
+VK_F5 = 0x74
+VK_F6 = 0x75
 VK_1 = 0x31
 VK_2 = 0x32
 VK_3 = 0x33
@@ -150,6 +154,39 @@ def open_shm():
     return None, None, 0
 
 
+def jitter_loop(state):
+    """The square shake pattern, same shape as the old G HUB Lua macro.
+
+        move(-R, +R)  sleep t0
+        move(+R, +R)  sleep t1
+        move(+R, -R)  sleep t0
+        move(-R, -R)  sleep t1
+
+    Net displacement over one cycle is zero, so it does not drift the aim;
+    it only keeps the crosshair shaking inside a small square.
+    1-2 ms sleeps need timeBeginPeriod(1) to be accurate on Windows.
+    """
+    dll = state["dll"]
+    while state["running"]:
+        r = state["amp"]
+        if r <= 0 or not state["enabled"]:
+            time.sleep(0.002)
+            continue
+        if not (u32.GetAsyncKeyState(VK_LBUTTON) & 0x8000):
+            time.sleep(0.002)
+            continue
+        t0 = state["t0"] / 1000.0
+        t1 = state["t1"] / 1000.0
+        dll(-r, r)
+        time.sleep(t0)
+        dll(r, r)
+        time.sleep(t1)
+        dll(r, -r)
+        time.sleep(t0)
+        dll(-r, -r)
+        time.sleep(t1)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sens", type=float, default=2.5, help="in-game mouse sensitivity")
@@ -170,6 +207,12 @@ def main():
                     help="ignore punch below this magnitude (noise floor)")
     ap.add_argument("--maxstep", type=float, default=40.0,
                     help="max mouse counts per update, limits spikes")
+    ap.add_argument("--jitter", type=int, default=2,
+                    help="shake amplitude in counts, 0 = off (was the G HUB macro)")
+    ap.add_argument("--jitter-t", type=int, nargs=2, default=(1, 2),
+                    help="sleep ms for the two half-steps, default 1 2")
+    ap.add_argument("--no-punch", action="store_true",
+                    help="disable punch compensation, shake pattern only")
     ap.add_argument("--zoom", type=int, default=3,
                     help="scope preset 1-4 (keys 1-4 switch live)")
     ap.add_argument("--mode", choices=("inc", "abs"), default="inc",
@@ -201,6 +244,17 @@ def main():
         except Exception as e:
             print("[!] cannot open log:", e, flush=True)
 
+    winmm.timeBeginPeriod(1)     # 1 ms timer resolution for the shake loop
+    jstate = {"running": True, "enabled": True, "amp": args.jitter,
+              "t0": args.jitter_t[0], "t1": args.jitter_t[1],
+              "dll": move_relative}
+    jth = None
+    if args.jitter > 0:
+        jth = threading.Thread(target=jitter_loop, args=(jstate,), daemon=True)
+        jth.start()
+        print(f"[+] shake pattern ON  R={args.jitter} "
+              f"t={args.jitter_t[0]}/{args.jitter_t[1]}ms", flush=True)
+
     enabled = True
     prev_f3 = False
     prev_keys = {}
@@ -231,6 +285,7 @@ def main():
           f"(sens {args.sens})", flush=True)
     print("[+] F3 toggle  END quit", flush=True)
     print("[+] keys 1/2/3/4 = scope preset (1x/2x/3x/4x)", flush=True)
+    print("[+] F5/F6 = shake amplitude +/-1", flush=True)
     print("[+] live tuning:  UP/DOWN pitch   LEFT/RIGHT yaw", flush=True)
     print("[+]               PgUp/PgDn smooth", flush=True)
 
@@ -241,6 +296,7 @@ def main():
             f3 = bool(u32.GetAsyncKeyState(VK_F3) & 0x8000)
             if f3 and not prev_f3:
                 enabled = not enabled
+                jstate["enabled"] = enabled
                 applied_x = applied_y = 0.0
                 print(f"[+] compensation {'ON' if enabled else 'OFF'}", flush=True)
             prev_f3 = f3
@@ -258,6 +314,12 @@ def main():
             if key_latch(VK_LEFT):
                 yaw_mul = round(max(0.0, yaw_mul - 0.01), 3)
                 print(f"[+] yaw   {yaw_mul:.2f}", flush=True)
+            if key_latch(VK_F5):
+                jstate["amp"] = min(12, jstate["amp"] + 1)
+                print(f"[+] jitter R={jstate['amp']}", flush=True)
+            if key_latch(VK_F6):
+                jstate["amp"] = max(0, jstate["amp"] - 1)
+                print(f"[+] jitter R={jstate['amp']}", flush=True)
             for zv, vk in ((1, VK_1), (2, VK_2), (3, VK_3), (4, VK_4)):
                 if key_latch(vk):
                     pitch_mul, yaw_mul = SCOPE_PRESETS[zv]
@@ -276,7 +338,7 @@ def main():
             punch_y = rd("<f", 0x4054)      # yaw component
             recoil_ok = rd("<I", 0x4068)
 
-            active = enabled and recoil_ok and lmb
+            active = (enabled and recoil_ok and lmb and not args.no_punch)
             if args.ads_only:
                 active = active and rmb
 
@@ -359,6 +421,8 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        jstate["running"] = False
+        winmm.timeEndPeriod(1)
         if logf is not None:
             try:
                 logf.close()
