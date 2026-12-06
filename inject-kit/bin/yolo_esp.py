@@ -332,6 +332,8 @@ def main():
     ap.add_argument("--fps", type=int, default=30, help="repaint rate")
     ap.add_argument("--capfps", type=int, default=15, help="capture/infer rate")
     ap.add_argument("--model", default=None, help="override onnx path")
+    ap.add_argument("--all-enemy", action="store_true",
+                    help="draw every detection red, ignore the class")
     args = ap.parse_args()
 
     if dxcam is None:
@@ -400,8 +402,8 @@ def main():
     g32.SelectObject(mem_dc, font)
 
     br_clear = g32.CreateSolidBrush(COLORKEY)
-    br_enemy = g32.CreateSolidBrush(rgb(60, 60, 255))
-    br_team = g32.CreateSolidBrush(rgb(255, 170, 90))
+    br_enemy = g32.CreateSolidBrush(rgb(255, 60, 60))    # red
+    br_team = g32.CreateSolidBrush(rgb(90, 170, 255))    # blue
 
     # whole surface starts as the colour key so the window is fully transparent
     u32.FillRect = getattr(u32, "FillRect")
@@ -454,8 +456,10 @@ def main():
                     last_rect = (l, t, w, h)
                 rect_t = now
 
-            boxes_now = tuple((int(b[0]), int(b[1]), int(b[2]), int(b[3]), b[4])
-                              for b in det.boxes if (b[4] == 0 or show_team))
+            boxes_now = tuple((int(b[0]), int(b[1]), int(b[2]), int(b[3]),
+                               0 if args.all_enemy else b[4])
+                              for b in det.boxes
+                              if args.all_enemy or b[4] == 0 or show_team)
             dbg = ""
             if show_debug:
                 dbg = (f"yolo {det.ms:.1f}ms  cap {det.fps:.0f}fps  "
