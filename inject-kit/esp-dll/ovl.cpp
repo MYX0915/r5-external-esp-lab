@@ -77,6 +77,8 @@ struct SHM_HDR {
 struct DrawCmd {
     float x0, y0, x1, y1;   // screen AABB rect (8-corner projection extents)
     float cx, cyHead;       // horizontal center / head point
+    float feetX, feetY;     // projected origin (feet) - used by debug crosses
+    float headX, headY;     // projected head point
     float distM;
     int   hp;
     int   team;
@@ -110,7 +112,13 @@ static SHM_HDR* g_shm = nullptr;
 static int g_w = 0, g_h = 0;
 
 // 可调参数
-static float g_fovH     = 121.28f; // 游戏垂直FOV 90 在 16:9 下换算的水平FOV
+// Measured from a full-resolution (1920x1080) screenshot by comparing the
+// projected feet marker against the actual dummy feet:
+//   left  dummy (17m): real x=517, projected x=568  -> ratio 1.130
+//   right dummy (18m): real x=1258, projected x=1232 -> ratio 1.096
+// fx_true / fx_current = 1.11  ->  fx_true = 600  ->  fovH = 114.5
+// (The in-game slider value 90 does NOT equal the rendered horizontal FOV.)
+static float g_fovH     = 114.5f;
 static float g_maxEnt   = 300.0f;
 static float g_maxLoot  = 120.0f;
 static float g_thick    = 1.5f;
@@ -339,6 +347,15 @@ static DWORD WINAPI DataThread(LPVOID)
 
                 DrawCmd& c = g_cmd[n];
                 c.x0 = mnx; c.y0 = mny; c.x1 = mxx; c.y1 = mxy;
+                {
+                    float fx2, fy2, hx2, hy2;
+                    if (W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z, pr, sw, sh, fx2, fy2)) {
+                        c.feetX = fx2 + g_offX; c.feetY = fy2 + g_offY;
+                    } else { c.feetX = -1; c.feetY = -1; }
+                    if (W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z + g_entH, pr, sw, sh, hx2, hy2)) {
+                        c.headX = hx2 + g_offX; c.headY = hy2 + g_offY;
+                    } else { c.headX = -1; c.headY = -1; }
+                }
                 c.cx = (mnx + mxx) * 0.5f;
                 c.cyHead = mny + bh * 0.10f;
                 c.distM = distM;
@@ -604,6 +621,23 @@ static void DrawFrame()
                 dl->AddText(ImVec2(18, (float)y + 2), gc, b);
             }
         }
+        // Debug crosses: mark where the projection says feet / head are.
+        // If these land on the dummy's feet / head, the projection is correct.
+        for (int i = 0; i < n; i++) {
+            const DrawCmd& d = local[i];
+            if (!d.enemy) continue;
+            if (d.feetX >= 0) {
+                ImU32 fc = IM_COL32(255, 0, 255, 255);
+                dl->AddLine(ImVec2(d.feetX - 12, d.feetY), ImVec2(d.feetX + 12, d.feetY), fc, 2.0f);
+                dl->AddLine(ImVec2(d.feetX, d.feetY - 12), ImVec2(d.feetX, d.feetY + 12), fc, 2.0f);
+            }
+            if (d.headX >= 0) {
+                ImU32 hc2 = IM_COL32(0, 255, 255, 255);
+                dl->AddLine(ImVec2(d.headX - 10, d.headY), ImVec2(d.headX + 10, d.headY), hc2, 2.0f);
+                dl->AddLine(ImVec2(d.headX, d.headY - 10), ImVec2(d.headX, d.headY + 10), hc2, 2.0f);
+            }
+        }
+
         char st[256];
         sprintf_s(st, "draw=%d fps=%.0f buf=%dx%d | fov=%.0f entH=%.0f offX=%.0f offY=%.0f halfW=%.0f",
                   n, ImGui::GetIO().Framerate, g_w, g_h, g_fovH, g_entH, g_offX, g_offY, g_halfW);
