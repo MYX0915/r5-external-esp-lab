@@ -90,6 +90,8 @@ static DrawCmd      g_cmd[SHM_MAXENT];
 static int          g_cmdCount = 0;
 static SRWLOCK      g_cmdLock  = SRWLOCK_INIT;
 static volatile LONG g_dataFrames = 0;
+static float        g_lastCam[3] = { 0, 0, 0 };
+static float        g_lastAng[3] = { 0, 0, 0 };
 static volatile LONG g_running = 1;
 
 // ---------------- 全局 ----------------
@@ -108,15 +110,15 @@ static SHM_HDR* g_shm = nullptr;
 static int g_w = 0, g_h = 0;
 
 // 可调参数
-static float g_fovH     = 100.0f;  // 实测校准值
+static float g_fovH     = 121.28f; // 游戏垂直FOV 90 在 16:9 下换算的水平FOV
 static float g_maxEnt   = 300.0f;
 static float g_maxLoot  = 120.0f;
 static float g_thick    = 1.5f;
-static float g_entH     = 72.0f;   // 实测校准值   // 角色高度（世界单位）热键 Home/End
-static float g_offX     = -71.0f;  // 实测校准值
+static float g_entH     = 72.0f;   // 角色高度（世界单位）热键 Home/End
+static float g_offX     = 0.0f;    // 解算结果：FOV 修正后残余偏移为 0
 static float g_halfW    = 16.0f;   // synthetic AABB half width (world units)
-static float g_offY     = -8.0f;   // 实测校准值    // 屏幕纵向偏移像素 热键 PgUp/PgDn
-static float g_boxWR    = 0.45f;   // 实测校准值   // 方框宽高比 热键 [ ]
+static float g_offY     = 0.0f;    // 解算结果    // 屏幕纵向偏移像素 热键 PgUp/PgDn
+static float g_boxWR    = 0.45f;   // 方框宽高比 热键 [ ]
 static int   g_fpsCap   = 60;
 static bool  g_enemyBox = true;
 static bool  g_teamBox  = true;
@@ -349,6 +351,9 @@ static DWORD WINAPI DataThread(LPVOID)
                 if (n >= SHM_MAXENT) break;
             }
         }
+
+        g_lastCam[0] = snap.Cam[0]; g_lastCam[1] = snap.Cam[1]; g_lastCam[2] = snap.Cam[2];
+        g_lastAng[0] = snap.Ang[0]; g_lastAng[1] = snap.Ang[1];
 
         AcquireSRWLockExclusive(&g_cmdLock);
         g_cmdCount = n;
@@ -751,22 +756,28 @@ int main(int argc, char** argv)
                 if (nc > 0) memcpy(snapCmd, g_cmd, sizeof(DrawCmd) * nc);
                 ReleaseSRWLockShared(&g_cmdLock);
 
+                // Aim method: the crosshair is the exact center of the game render,
+                // so the target nearest to screen center is the one being aimed at.
+                // Its projected box should be centered on that target; the delta
+                // from screen center is exactly the offX/offY correction needed.
+                float scx = g_w / 2.0f, scy = g_h / 2.0f;
                 int best = -1; float bestD = 1e30f;
                 for (int q = 0; q < nc; q++) {
                     float ccx = (snapCmd[q].x0 + snapCmd[q].x1) * 0.5f;
                     float ccy = (snapCmd[q].y0 + snapCmd[q].y1) * 0.5f;
-                    float dd = (ccx - cp.x) * (ccx - cp.x) + (ccy - cp.y) * (ccy - cp.y);
+                    float dd = (ccx - scx) * (ccx - scx) + (ccy - scy) * (ccy - scy);
                     if (dd < bestD) { bestD = dd; best = q; }
                 }
                 if (best >= 0) {
                     const DrawCmd& b = snapCmd[best];
-                    Log("CAL world=(%.3f,%.3f,%.3f) projC=(%.1f,%.1f) projBox=(%.1f,%.1f)-(%.1f,%.1f) mouse=(%ld,%ld) dist=%.2f | fov=%.2f buf=%dx%d",
-                        b.wX, b.wY, b.wZ,
-                        (b.x0 + b.x1) * 0.5f, (b.y0 + b.y1) * 0.5f,
-                        b.x0, b.y0, b.x1, b.y1,
-                        cp.x, cp.y, b.distM, g_fovH, g_w, g_h);
+                    float bcx = (b.x0 + b.x1) * 0.5f;
+                    float bcy = (b.y0 + b.y1) * 0.5f;
+                    Log("AIM cam=(%.2f,%.2f,%.2f) ang=(%.2f,%.2f) world=(%.3f,%.3f,%.3f) projC=(%.1f,%.1f) dX=%.1f dY=%.1f dist=%.2f fov=%.2f buf=%dx%d",
+                        g_lastCam[0], g_lastCam[1], g_lastCam[2], g_lastAng[0], g_lastAng[1],
+                        b.wX, b.wY, b.wZ, bcx, bcy,
+                        bcx - scx, bcy - scy, b.distM, g_fovH, g_w, g_h);
                 } else {
-                    Log("CAL no target near cursor (mouse=%ld,%ld, targets=%d)", cp.x, cp.y, nc);
+                    Log("AIM no target (targets=%d)", nc);
                 }
             }
             prevF2 = f2;
