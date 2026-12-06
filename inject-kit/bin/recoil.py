@@ -40,6 +40,18 @@ import threading
 import time
 
 SHM_STEMS = ["Global\\mdump_shm_current", "mdump_shm_current"]
+
+# Per-scope multipliers. Apex scales ADS sensitivity by the zoom FOV, so the
+# same punch angle needs a different amount of mouse movement per scope:
+#   deg_per_count(scope) = 0.022 * sens * tan(fov_scope/2) / tan(fov_hip/2)
+# The 3x pair was measured in game; 2x and 1x are derived from the tangent
+# ratios (0.268 / 0.466 / 1.000). Keys 1-4 switch presets live.
+SCOPE_PRESETS = {
+    1: (0.012, 0.015),      # 1x
+    2: (0.026, 0.032),      # 2x
+    3: (0.045, 0.055),      # 3x   (measured)
+    4: (0.065, 0.078),      # 4x / sniper
+}
 DEG_PER_COUNT = 0.022          # Apex yaw degrees per mouse count at sens 1
 
 u32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -64,6 +76,10 @@ VK_LEFT = 0x25
 VK_RIGHT = 0x27
 VK_PRIOR = 0x21      # PgUp
 VK_NEXT = 0x22       # PgDn
+VK_1 = 0x31
+VK_2 = 0x32
+VK_3 = 0x33
+VK_4 = 0x34
 VK_ADD = 0x6B
 VK_SUBTRACT = 0x6D
 
@@ -154,6 +170,8 @@ def main():
                     help="ignore punch below this magnitude (noise floor)")
     ap.add_argument("--maxstep", type=float, default=40.0,
                     help="max mouse counts per update, limits spikes")
+    ap.add_argument("--zoom", type=int, default=3,
+                    help="scope preset 1-4 (keys 1-4 switch live)")
     ap.add_argument("--mode", choices=("inc", "abs"), default="inc",
                     help="inc = only compensate punch INCREASES (standard RCS); "
                          "abs = track the absolute value (oscillates)")
@@ -186,8 +204,9 @@ def main():
     enabled = True
     prev_f3 = False
     prev_keys = {}
-    pitch_mul = args.pitch
-    yaw_mul = args.yaw
+    z = args.zoom if args.zoom in SCOPE_PRESETS else 3
+    pitch_mul, yaw_mul = SCOPE_PRESETS[z]
+    print(f"[+] scope preset {z}x  pitch={pitch_mul}  yaw={yaw_mul}", flush=True)
 
     def key_latch(vk):
         """True once per physical press."""
@@ -211,6 +230,7 @@ def main():
     print(f"[+] deg/count = {deg_per_count:.5f}  "
           f"(sens {args.sens})", flush=True)
     print("[+] F3 toggle  END quit", flush=True)
+    print("[+] keys 1/2/3/4 = scope preset (1x/2x/3x/4x)", flush=True)
     print("[+] live tuning:  UP/DOWN pitch   LEFT/RIGHT yaw", flush=True)
     print("[+]               PgUp/PgDn smooth", flush=True)
 
@@ -238,6 +258,10 @@ def main():
             if key_latch(VK_LEFT):
                 yaw_mul = round(max(0.0, yaw_mul - 0.01), 3)
                 print(f"[+] yaw   {yaw_mul:.2f}", flush=True)
+            for zv, vk in ((1, VK_1), (2, VK_2), (3, VK_3), (4, VK_4)):
+                if key_latch(vk):
+                    pitch_mul, yaw_mul = SCOPE_PRESETS[zv]
+                    print(f"[+] scope {zv}x  pitch={pitch_mul}  yaw={yaw_mul}", flush=True)
             if key_latch(VK_PRIOR):
                 args.smooth = round(min(1.0, args.smooth + 0.1), 2)
                 print(f"[+] smooth {args.smooth:.2f}", flush=True)
