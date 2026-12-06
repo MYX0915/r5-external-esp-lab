@@ -35,3 +35,13 @@ tools/*notebook-win10-win11*.exe
 tools/*.exe
 dist/
 obj/build/
+# 可执行文件与构建产物不进版本库（磁盘文件保留）
+*.exe
+*.app
+*.msi
+*.obj
+*.pkg
+*.pdb
+inject-kit/bin/*.exe
+inject-kit/dist/
+inject-kit/share_shake/
