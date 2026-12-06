@@ -47,10 +47,10 @@ SHM_STEMS = ["Global\\mdump_shm_current", "mdump_shm_current"]
 # The 3x pair was measured in game; 2x and 1x are derived from the tangent
 # ratios (0.268 / 0.466 / 1.000). Keys 1-4 switch presets live.
 SCOPE_PRESETS = {
-    1: (0.012, 0.015),      # 1x
-    2: (0.026, 0.032),      # 2x
-    3: (0.045, 0.055),      # 3x   (measured)
-    4: (0.065, 0.078),      # 4x / sniper
+    1: (0.014, 0.015),      # 1x      k=1.000
+    2: (0.030, 0.032),      # 2x      k=0.466
+    3: (0.053, 0.055),      # 3x      k=0.268   (measured + simulated)
+    4: (0.071, 0.074),      # 4x      k=0.200
 }
 DEG_PER_COUNT = 0.022          # Apex yaw degrees per mouse count at sens 1
 
@@ -154,7 +154,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sens", type=float, default=2.5, help="in-game mouse sensitivity")
     ap.add_argument("--scale", type=float, default=1.0, help="extra multiplier")
-    ap.add_argument("--pitch", type=float, default=0.045, help="vertical strength")
+    ap.add_argument("--pitch", type=float, default=0.053, help="vertical strength")
     ap.add_argument("--yaw", type=float, default=0.055, help="horizontal strength")
     ap.add_argument("--ads-only", action="store_true", help="only compensate while ADS")
     ap.add_argument("--pitch-sign", type=int, default=1,
