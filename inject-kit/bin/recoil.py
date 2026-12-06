@@ -213,6 +213,8 @@ def main():
                     help="sleep ms for the two half-steps, default 1 2")
     ap.add_argument("--no-punch", action="store_true",
                     help="disable punch compensation, shake pattern only")
+    ap.add_argument("--shake-only", action="store_true",
+                    help="shake pattern only; no driver, no shared memory needed")
     ap.add_argument("--zoom", type=int, default=3,
                     help="scope preset 1-4 (keys 1-4 switch live)")
     ap.add_argument("--mode", choices=("inc", "abs"), default="inc",
@@ -220,20 +222,37 @@ def main():
                          "abs = track the absolute value (oscillates)")
     args = ap.parse_args()
 
-    h, base, gen = open_shm()
-    if not base:
-        print("[!] shared memory not found - is the driver loaded?", flush=True)
-        return 1
-    print(f"[+] shm gen={gen}  dry_run={args.dry_run}", flush=True)
+    shake_only = args.shake_only or (args.no_punch and args.jitter > 0
+                                     and args.shake_only)
+    h = base = None
+    gen = 0
+    if args.shake_only:
+        print("[+] shake-only mode: driver and shared memory not required",
+              flush=True)
+    else:
+        h, base, gen = open_shm()
+        if not base:
+            if args.no_punch:
+                print("[+] shared memory not found, running shake only",
+                      flush=True)
+                args.shake_only = True
+            else:
+                print("[!] shared memory not found - is the driver loaded?",
+                      flush=True)
+                return 1
+        else:
+            print(f"[+] shm gen={gen}  dry_run={args.dry_run}", flush=True)
 
     def rd(fmt, off):
         return struct.unpack_from(fmt, ctypes.string_at(base + off, struct.calcsize(fmt)))[0]
 
-    ver = rd("<I", 0x08)
-    print(f"[+] shm version {ver} (need 3 for the recoil block)", flush=True)
-    if ver < 3:
-        print("[!] driver is too old, remap mdump.sys", flush=True)
-        return 1
+    if not args.shake_only:
+        ver = rd("<I", 0x08)
+        print(f"[+] shm version {ver} (need 3 for the recoil block)",
+              flush=True)
+        if ver < 3:
+            print("[!] driver is too old, remap mdump.sys", flush=True)
+            return 1
 
     logf = None
     if args.log:
@@ -334,9 +353,13 @@ def main():
             lmb = bool(u32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
             rmb = bool(u32.GetAsyncKeyState(VK_RBUTTON) & 0x8000)
 
-            punch_x = rd("<f", 0x4050)      # pitch component
-            punch_y = rd("<f", 0x4054)      # yaw component
-            recoil_ok = rd("<I", 0x4068)
+            if args.shake_only:
+                punch_x = punch_y = 0.0
+                recoil_ok = 0
+            else:
+                punch_x = rd("<f", 0x4050)      # pitch component
+                punch_y = rd("<f", 0x4054)      # yaw component
+                recoil_ok = rd("<I", 0x4068)
 
             active = (enabled and recoil_ok and lmb and not args.no_punch)
             if args.ads_only:
@@ -423,6 +446,12 @@ def main():
     finally:
         jstate["running"] = False
         winmm.timeEndPeriod(1)
+        if base:
+            try:
+                k32.UnmapViewOfFile(base)
+                k32.CloseHandle(h)
+            except Exception:
+                pass
         if logf is not None:
             try:
                 logf.close()
