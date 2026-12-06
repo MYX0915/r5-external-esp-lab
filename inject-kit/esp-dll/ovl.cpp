@@ -517,6 +517,100 @@ static void SetClickThrough(bool on)
 }
 
 // ================= 渲染线程：只画，不读内存 =================
+
+// ================= YOLO screen-space detections =================
+// Layout must match esp_detector.py.
+#define YOLO_SHM_NAME L"Global\\yolo_esp_v1"
+#define YOLO_MAGIC    0x444C4F59UL
+#define YOLO_MAXDET   64
+
+struct YOLO_DET {
+    float x0, y0, x1, y1;   // screen pixels inside the captured region
+    int   cls;              // 0 = diren (enemy), 1 = duiyou (teammate)
+    float conf;
+    int   pad[2];
+};
+struct YOLO_HDR {
+    volatile LONG  Seq;
+    unsigned long  Magic;
+    unsigned long  Count;
+    unsigned long  W, H;
+    float          InferMs;
+    unsigned long  Pad[2];
+    YOLO_DET       Det[YOLO_MAXDET];
+};
+
+static HANDLE    g_yoloMap = nullptr;
+static YOLO_HDR* g_yolo = nullptr;
+static bool      g_yoloMode = false;
+
+static bool YoloOpen()
+{
+    if (g_yolo) return true;
+    g_yoloMap = OpenFileMappingW(FILE_MAP_READ, FALSE, YOLO_SHM_NAME);
+    if (!g_yoloMap) return false;
+    g_yolo = (YOLO_HDR*)MapViewOfFile(g_yoloMap, FILE_MAP_READ, 0, 0, sizeof(YOLO_HDR));
+    if (!g_yolo) { CloseHandle(g_yoloMap); g_yoloMap = nullptr; return false; }
+    Log("yolo shm ok magic=0x%X", g_yolo->Magic);
+    return true;
+}
+
+static bool YoloRead(YOLO_HDR* out)
+{
+    if (!g_yolo) return false;
+    for (int t = 0; t < 4; t++) {
+        LONG a = g_yolo->Seq;
+        if (a & 1) { YieldProcessor(); continue; }
+        memcpy(out, (const void*)g_yolo, sizeof(YOLO_HDR));
+        if (g_yolo->Seq == a) return true;
+    }
+    return false;
+}
+
+// Draw YOLO boxes. These are already screen pixels, so no projection at all.
+static void DrawYolo(ImDrawList* dl)
+{
+    static YOLO_HDR y;
+    if (!YoloRead(&y)) return;
+    if (y.Magic != YOLO_MAGIC) return;
+
+    unsigned n = y.Count;
+    if (n > YOLO_MAXDET) n = YOLO_MAXDET;
+
+    // scale from capture resolution to the overlay client size
+    float sx = (y.W > 0) ? (float)g_w / (float)y.W : 1.0f;
+    float sy = (y.H > 0) ? (float)g_h / (float)y.H : 1.0f;
+
+    for (unsigned i = 0; i < n; i++) {
+        const YOLO_DET& d = y.Det[i];
+        float x0 = d.x0 * sx, y0 = d.y0 * sy;
+        float x1 = d.x1 * sx, y1 = d.y1 * sy;
+        if (x1 - x0 < 2.0f || y1 - y0 < 2.0f) continue;
+
+        ImU32 col = (d.cls == 0) ? COL_ENEMY : COL_TEAM;
+        dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), col, 0.f, 0, g_thick);
+
+        if (g_enemyBox || g_teamBox) {
+            char t[48];
+            const char* nm = (d.cls == 0) ? "enemy" : "ally";
+            sprintf_s(t, "%s %.2f", nm, d.conf);
+            dl->AddText(ImVec2(x0, y0 - 15.0f), col, t);
+        }
+        if (g_headDot) {
+            float cx = (x0 + x1) * 0.5f;
+            float r = (y1 - y0) * 0.06f + 6.0f;
+            dl->AddCircle(ImVec2(cx, y0 + (y1 - y0) * 0.08f), r, col, 16, 1.2f);
+        }
+    }
+
+    if (g_debug) {
+        char st[160];
+        sprintf_s(st, "YOLO n=%u  %.1f ms  %lux%lu -> %dx%d",
+                  n, y.InferMs, y.W, y.H, g_w, g_h);
+        dl->AddText(ImVec2(8, 44), COL_DEBUG, st);
+    }
+}
+
 static void DrawFrame()
 {
     float clear[4] = { 0.f, 0.f, 0.f, 0.f };
@@ -526,6 +620,24 @@ static void DrawFrame()
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
+
+    ImDrawList* dly = ImGui::GetBackgroundDrawList();
+
+    if (g_yoloMode) {
+        // YOLO mode: detections are already screen pixels, nothing to project.
+        if (!g_yolo) YoloOpen();
+        DrawYolo(dly);
+        if (g_debug) {
+            char sy[160];
+            sprintf_s(sy, "YOLO mode  buf=%dx%d  fps=%.0f", g_w, g_h,
+                      ImGui::GetIO().Framerate);
+            dly->AddText(ImVec2(8, 8), COL_DEBUG, sy);
+        }
+        ImGui::Render();
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        g_sc->Present(0, 0);
+        return;
+    }
 
     static DrawCmd local[SHM_MAXENT];
     int n = 0;
@@ -691,6 +803,7 @@ int main(int argc, char** argv)
         else if (!_stricmp(argv[i], "-max") && i + 1 < argc) g_maxEnt = (float)atof(argv[++i]);
         else if (!_stricmp(argv[i], "-fps") && i + 1 < argc) g_fpsCap = atoi(argv[++i]);
         else if (!_stricmp(argv[i], "-debug")) g_debug = true;
+        else if (!_stricmp(argv[i], "-yolo")) g_yoloMode = true;
     }
 
     if (!InitWindow()) return 1;
@@ -705,14 +818,18 @@ int main(int argc, char** argv)
     if (!ImGui_ImplWin32_Init(g_win)) { Log("ImGui_ImplWin32_Init failed"); return 1; }
     if (!ImGui_ImplDX11_Init(g_dev, g_ctx)) { Log("ImGui_ImplDX11_Init failed"); return 1; }
 
-    ShmOpen();
+    if (g_yoloMode) {
+        if (!YoloOpen()) Log("yolo shm not found yet, will retry");
+    } else {
+        ShmOpen();
+    }
     SyncWindow();
 
     // 数据线程：独立于渲染，锁 60Hz
     HANDLE th = CreateThread(nullptr, 0, DataThread, nullptr, 0, nullptr);
     if (!th) Log("data thread create failed");
 
-    Log("overlay running fov=%.1f max=%.0f fps=%d", g_fovH, g_maxEnt, g_fpsCap);
+    Log("overlay running mode=%s fov=%.1f fps=%d", g_yoloMode ? "YOLO" : "MEMORY", g_fovH, g_fpsCap);
 
     bool prevIns = false, prevF1 = false;
     MSG msg;
