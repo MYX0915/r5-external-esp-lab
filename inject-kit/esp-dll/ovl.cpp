@@ -118,14 +118,14 @@ static int g_w = 0, g_h = 0;
 //   right dummy (18m): real x=1258, projected x=1232 -> ratio 1.096
 // fx_true / fx_current = 1.11  ->  fx_true = 600  ->  fovH = 114.5
 // (The in-game slider value 90 does NOT equal the rendered horizontal FOV.)
-static float g_fovH     = 114.5f;
+static float g_fovH     = 107.5f;
 static float g_maxEnt   = 300.0f;
 static float g_maxLoot  = 120.0f;
 static float g_thick    = 1.5f;
 static float g_entH     = 72.0f;   // 角色高度（世界单位）热键 Home/End
-static float g_offX     = 0.0f;    // 解算结果：FOV 修正后残余偏移为 0
+static float g_offX     = -142.0f;    // 解算结果：FOV 修正后残余偏移为 0
 static float g_halfW    = 16.0f;   // synthetic AABB half width (world units)
-static float g_offY     = 0.0f;    // 解算结果    // 屏幕纵向偏移像素 热键 PgUp/PgDn
+static float g_offY     = -24.0f;    // 解算结果    // 屏幕纵向偏移像素 热键 PgUp/PgDn
 static float g_boxWR    = 0.45f;   // 方框宽高比 热键 [ ]
 static int   g_fpsCap   = 60;
 static bool  g_enemyBox = true;
