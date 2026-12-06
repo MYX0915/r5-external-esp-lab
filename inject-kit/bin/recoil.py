@@ -136,23 +136,23 @@ def open_shm():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--sens", type=float, default=3.0, help="in-game mouse sensitivity")
+    ap.add_argument("--sens", type=float, default=2.5, help="in-game mouse sensitivity")
     ap.add_argument("--scale", type=float, default=1.0, help="extra multiplier")
-    ap.add_argument("--pitch", type=float, default=1.0, help="vertical strength")
-    ap.add_argument("--yaw", type=float, default=1.0, help="horizontal strength")
+    ap.add_argument("--pitch", type=float, default=0.045, help="vertical strength")
+    ap.add_argument("--yaw", type=float, default=0.055, help="horizontal strength")
     ap.add_argument("--ads-only", action="store_true", help="only compensate while ADS")
-    ap.add_argument("--pitch-sign", type=int, default=-1,
+    ap.add_argument("--pitch-sign", type=int, default=1,
                     help="vertical direction; flip to 1 if the crosshair drifts more")
     ap.add_argument("--yaw-sign", type=int, default=-1,
                     help="horizontal direction; flip to 1 if it drifts sideways")
     ap.add_argument("--hz", type=float, default=125.0, help="update rate")
     ap.add_argument("--dry-run", action="store_true", help="never move the mouse")
     ap.add_argument("--log", default=None, help="append every sample to this file")
-    ap.add_argument("--smooth", type=float, default=0.35,
+    ap.add_argument("--smooth", type=float, default=1.0,
                     help="EMA alpha for the punch signal (lower = smoother)")
-    ap.add_argument("--dead", type=float, default=0.03,
+    ap.add_argument("--dead", type=float, default=0.01,
                     help="ignore punch below this magnitude (noise floor)")
-    ap.add_argument("--maxstep", type=float, default=6.0,
+    ap.add_argument("--maxstep", type=float, default=40.0,
                     help="max mouse counts per update, limits spikes")
     ap.add_argument("--mode", choices=("inc", "abs"), default="inc",
                     help="inc = only compensate punch INCREASES (standard RCS); "
