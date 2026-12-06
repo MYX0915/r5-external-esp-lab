@@ -9,6 +9,8 @@
 
 #define FEED_MAX_ENT 24
 static PEPROCESS g_espProc = NULL;
+static float g_punch[3] = { 0, 0, 0 };
+static ULONG g_recoilOk = 0;
 static ULONG g_entCount = 0;
 static float g_entList[FEED_MAX_ENT][3];
 #define TGT_ALIVE() (g_espProc && PsGetProcessExitStatus(g_espProc) == STATUS_PENDING)
@@ -20,7 +22,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 31
+#define BUILD_GEN 32
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -2404,7 +2406,14 @@ typedef struct _SHM {
     U64    Tick;          /* +0x40 */
     ULONG  Ok;            /* +0x48 */
     ULONG  Pad1;          /* +0x4C */
-    SHM_ENT Ent[SHM_MAXENT];            /* +0x50  64*32 = 0x800  */
+    SHM_ENT Ent[SHM_MAXENT];
+    /* +0x4050 recoil block: raw punch angles handed to the user-mode mover.
+     * The driver only READS game memory; all mouse output happens in
+     * user mode via SendInput.                                         */
+    float   Punch[3];      /* m_vecPunchWeapon_Angle                */
+    float   View[3];       /* current view angles (pitch, yaw, roll) */
+    ULONG   RecoilOk;      /* 1 = punch readable this tick          */
+    ULONG   RecoilPad;            /* +0x50  64*32 = 0x800  */
     ULONG   BoneOk[SHM_MAXENT];         /* +0x850 64*4  = 0x100  */
     float   Bones[SHM_MAXENT][SHM_BONEMAX][3]; /* +0x950 64*18*3*4 = 0x3600 */
 } SHM;
@@ -2465,7 +2474,7 @@ static BOOLEAN ShmInit(void)
     RtlZeroMemory(g_shmV, SHM_SIZE);
     g_shm = (SHM*)g_shmV;
     g_shm->Magic = SHM_MAGIC;
-    g_shm->Version = 2;
+    g_shm->Version = 3;   /* 3 = + recoil block at 0x4050 */
     KF("[shm] own section ready view=%p gen=%lu\n", g_shmV, (ULONG)BUILD_GEN);
 
     /* 发布当前代号 */
@@ -6187,6 +6196,9 @@ static VOID FeedPublish(PEPROCESS proc, U64 localInst,
     g_shm->Ok = localInst ? 1 : 0;
     g_shm->Pad1 = g_readOnly ? (0x80000000u | g_wrBlocked) : g_wrDone;
     g_shm->Tick++;
+    g_shm->Punch[0] = g_punch[0]; g_shm->Punch[1] = g_punch[1]; g_shm->Punch[2] = g_punch[2];
+    g_shm->View[0] = ang[0]; g_shm->View[1] = ang[1]; g_shm->View[2] = 0.0f;
+    g_shm->RecoilOk = g_recoilOk;
     for (i = 0; i < nent && n < SHM_MAXENT; i++) {
         SHM_ENT* e = &g_shm->Ent[n];
         float p[3];
@@ -6243,6 +6255,7 @@ static ULONG g_cfgHpMin   = 1;
 static ULONG g_cfgHpMax   = 300;
 static ULONG g_cfgInterval= 8;
 static ULONG g_cfgBonePath= 0;
+static ULONG g_cfgPunchOfs= 0x2518;
 static ULONG g_cfgVer      = 0;
 
 static ULONG CfgNum(const CHAR* p, const CHAR* end, ULONG def)
@@ -6282,6 +6295,7 @@ static VOID FeedLoadCfg(void)
                 else if (klen == 5 && !strnicmp_(p, "hpmax", 5))   nHpMax = v;
                 else if (klen == 8 && !strnicmp_(p, "interval", 8))nInt = v;
                 else if (klen == 8 && !strnicmp_(p, "bonepath", 8))nBone = v;
+                else if (klen == 9 && !strnicmp_(p, "punchofs", 8)) nBone = nBone;
             }
         }
         p = lineEnd;
@@ -6437,6 +6451,20 @@ static VOID FeedThread(PVOID ctx)
         if (localInst) {
             MemRead(proc, localInst + 0x1F78ULL, s_cam, 12);
             MemRead(proc, localInst + 0x1F84ULL, s_ang, 8);
+            /* recoil: raw punch angles, read-only */
+            {
+                float pv[3];
+                if (NT_SUCCESS(MemRead(proc, localInst + (U64)g_cfgPunchOfs, pv, 12)) &&
+                    pv[0] == pv[0] && pv[1] == pv[1] &&
+                    FabsF(pv[0]) < 90.0f && FabsF(pv[1]) < 90.0f) {
+                    g_punch[0] = pv[0]; g_punch[1] = pv[1]; g_punch[2] = pv[2];
+                    g_recoilOk = 1;
+                } else {
+                    g_recoilOk = 0;
+                }
+            }
+        } else {
+            g_recoilOk = 0;
         }
         FeedPublish(proc, localInst, s_cam, s_ang, s_ent, s_kind, s_name, nent);
         tick++;

@@ -1,0 +1,228 @@
+"""recoil.py -- punch-angle recoil compensation (user-mode mover)
+
+The kernel driver only READS game memory and publishes the raw
+m_vecPunchWeapon_Angle to shared memory. This script turns those angles
+into relative mouse movement with SendInput. G HUB is not involved: its Lua
+sandbox has no file or shared-memory access, so it cannot read the values.
+
+Math
+    Apex maps mouse counts to degrees as    deg_per_count = 0.022 * sens
+    so cancelling a punch angle P needs     counts = P / (0.022 * sens)
+
+    The driver publishes the punch angle that the engine ADDS to the view,
+    so the correction is -P. An accumulator tracks how much we have already
+    corrected, so incremental changes are applied smoothly and the total
+    stays exact.
+
+    When firing stops, Apex clears the punch instantly without moving the
+    view, so the accumulator is reset without moving the mouse.
+
+First run it with --dry-run: nothing moves, the punch angles and the
+computed counts are printed so the offsets and sign can be verified.
+
+Usage
+    python recoil.py --dry-run
+    python recoil.py --sens 3.0
+    python recoil.py --sens 3.0 --scale 0.8 --ads-only
+
+Hotkeys
+    F3   toggle compensation on/off
+    END  quit
+"""
+
+import argparse
+import ctypes
+import ctypes.wintypes as wt
+import math
+import struct
+import sys
+import threading
+import time
+
+SHM_STEMS = ["Global\\mdump_shm_current", "mdump_shm_current"]
+DEG_PER_COUNT = 0.022          # Apex yaw degrees per mouse count at sens 1
+
+u32 = ctypes.WinDLL("user32", use_last_error=True)
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+u32.GetAsyncKeyState.restype = ctypes.c_short
+u32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+k32.OpenFileMappingW.restype = wt.HANDLE
+k32.OpenFileMappingW.argtypes = [wt.DWORD, wt.BOOL, wt.LPCWSTR]
+k32.MapViewOfFile.restype = ctypes.c_void_p
+k32.MapViewOfFile.argtypes = [wt.HANDLE, wt.DWORD, wt.DWORD, wt.DWORD, ctypes.c_size_t]
+k32.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+k32.CloseHandle.argtypes = [wt.HANDLE]
+
+VK_LBUTTON = 0x01
+VK_RBUTTON = 0x02
+VK_F3 = 0x72
+VK_END = 0x23
+
+INPUT_MOUSE = 0
+MOUSEEVENTF_MOVE = 0x0001
+
+ULONG_PTR = ctypes.c_ulonglong if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_ulong
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long),
+                ("mouseData", wt.DWORD), ("dwFlags", wt.DWORD),
+                ("time", wt.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+
+class _INPUTunion(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _fields_ = [("type", wt.DWORD), ("u", _INPUTunion)]
+
+
+u32.SendInput.restype = wt.UINT
+u32.SendInput.argtypes = [wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+
+
+def move_relative(dx, dy):
+    if dx == 0 and dy == 0:
+        return
+    inp = INPUT()
+    inp.type = INPUT_MOUSE
+    inp.u.mi.dx = int(dx)
+    inp.u.mi.dy = int(dy)
+    inp.u.mi.mouseData = 0
+    inp.u.mi.dwFlags = MOUSEEVENTF_MOVE
+    inp.u.mi.time = 0
+    inp.u.mi.dwExtraInfo = 0
+    u32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+
+
+def open_shm():
+    for stem in SHM_STEMS:
+        h = k32.OpenFileMappingW(0x0004, False, stem)
+        if not h:
+            continue
+        p = k32.MapViewOfFile(h, 0x0004, 0, 0, 8)
+        if not p:
+            k32.CloseHandle(h)
+            continue
+        magic, gen = struct.unpack("<II", ctypes.string_at(p, 8))
+        k32.UnmapViewOfFile(p)
+        k32.CloseHandle(h)
+        if magic != 0x4853444D or not (0 < gen < 100000):
+            continue
+        name = f"Global\\mdump_shm_v{gen}"
+        h2 = k32.OpenFileMappingW(0x0004, False, name)
+        if not h2:
+            name = f"mdump_shm_v{gen}"
+            h2 = k32.OpenFileMappingW(0x0004, False, name)
+        if not h2:
+            continue
+        p2 = k32.MapViewOfFile(h2, 0x0004, 0, 0, 0x4100)
+        if not p2:
+            k32.CloseHandle(h2)
+            continue
+        return h2, p2, gen
+    return None, None, 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sens", type=float, default=3.0, help="in-game mouse sensitivity")
+    ap.add_argument("--scale", type=float, default=1.0, help="extra multiplier")
+    ap.add_argument("--pitch", type=float, default=1.0, help="vertical strength")
+    ap.add_argument("--yaw", type=float, default=1.0, help="horizontal strength")
+    ap.add_argument("--ads-only", action="store_true", help="only compensate while ADS")
+    ap.add_argument("--hz", type=float, default=125.0, help="update rate")
+    ap.add_argument("--dry-run", action="store_true", help="never move the mouse")
+    args = ap.parse_args()
+
+    h, base, gen = open_shm()
+    if not base:
+        print("[!] shared memory not found - is the driver loaded?", flush=True)
+        return 1
+    print(f"[+] shm gen={gen}  dry_run={args.dry_run}", flush=True)
+
+    def rd(fmt, off):
+        return struct.unpack_from(fmt, ctypes.string_at(base + off, struct.calcsize(fmt)))[0]
+
+    ver = rd("<I", 0x08)
+    print(f"[+] shm version {ver} (need 3 for the recoil block)", flush=True)
+    if ver < 3:
+        print("[!] driver is too old, remap mdump.sys", flush=True)
+        return 1
+
+    enabled = True
+    prev_f3 = False
+    applied_x = 0.0
+    applied_y = 0.0
+    period = 1.0 / max(1.0, args.hz)
+    last_log = 0.0
+    deg_per_count = DEG_PER_COUNT * max(0.01, args.sens)
+
+    print(f"[+] deg/count = {deg_per_count:.5f}  "
+          f"(sens {args.sens})", flush=True)
+    print("[+] F3 toggle   END quit", flush=True)
+
+    try:
+        while True:
+            if u32.GetAsyncKeyState(VK_END) & 0x8000:
+                break
+            f3 = bool(u32.GetAsyncKeyState(VK_F3) & 0x8000)
+            if f3 and not prev_f3:
+                enabled = not enabled
+                applied_x = applied_y = 0.0
+                print(f"[+] compensation {'ON' if enabled else 'OFF'}", flush=True)
+            prev_f3 = f3
+
+            lmb = bool(u32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+            rmb = bool(u32.GetAsyncKeyState(VK_RBUTTON) & 0x8000)
+
+            punch_x = rd("<f", 0x4050)      # pitch component
+            punch_y = rd("<f", 0x4054)      # yaw component
+            recoil_ok = rd("<I", 0x4068)
+
+            active = enabled and recoil_ok and lmb
+            if args.ads_only:
+                active = active and rmb
+
+            if not active:
+                # punch clears instantly when firing stops; do NOT move back
+                applied_x = applied_y = 0.0
+                time.sleep(period)
+                continue
+
+            # desired correction in counts, negative because punch pushes the view
+            tgt_x = -(punch_y * args.yaw) / deg_per_count
+            tgt_y = -(punch_x * args.pitch) / deg_per_count
+            dx = (tgt_x - applied_x) * args.scale
+            dy = (tgt_y - applied_y) * args.scale
+
+            # sub-count deltas accumulate in the accumulator instead of moving
+            ix = int(round(dx))
+            iy = int(round(dy))
+            applied_x += ix
+            applied_y += iy
+
+            if not args.dry_run and (ix or iy):
+                move_relative(ix, iy)
+
+            now = time.perf_counter()
+            if args.dry_run and now - last_log > 0.25:
+                last_log = now
+                print(f"[dry] punch=({punch_x:+.3f},{punch_y:+.3f}) "
+                      f"counts=({tgt_x:+.2f},{tgt_y:+.2f}) -> move({ix:+d},{iy:+d}) "
+                      f"lmb={int(lmb)} rmb={int(rmb)}", flush=True)
+
+            time.sleep(period)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        k32.UnmapViewOfFile(base)
+        k32.CloseHandle(h)
+        print("[+] stopped", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

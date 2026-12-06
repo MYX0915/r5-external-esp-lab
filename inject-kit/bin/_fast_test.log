@@ -1,0 +1,8 @@
+﻿[+] detector started
+[+] running   F1 debug   F2 team boxes   END quit
+[stat] infer=0.0ms grab=0.00ms cap=0 det=0 rects=1
+[!] detector error: [ONNXRuntimeError] : 3 : NO_SUCHFILE : Load model from E:\Users\MYX\Desktop\apex-yolo\person_416.onnx failed:Load model E:\Users\MYX\Desktop\apex-yolo\person_416.onnx failed. File doesn't exist
+[stat] infer=0.0ms grab=0.00ms cap=0 det=0 idle
+
+---STDERR---
+
