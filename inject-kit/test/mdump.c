@@ -1,4 +1,4 @@
-// mdump.sys -- two-pass memory dumper for offline analysis
+﻿// mdump.sys -- two-pass memory dumper for offline analysis
 //   pass 1: module .data/.rdata + RW private heap regions -> C:\ProgramData\scdump\p1_*.bin
 //   (user rotates/moves for 8s)
 //   pass 2: same regions -> p2_*.bin
@@ -9,6 +9,8 @@
 
 #define FEED_MAX_ENT 24
 static PEPROCESS g_espProc = NULL;
+static float g_punch[3] = { 0, 0, 0 };
+static ULONG g_recoilOk = 0;
 static ULONG g_entCount = 0;
 static float g_entList[FEED_MAX_ENT][3];
 #define TGT_ALIVE() (g_espProc && PsGetProcessExitStatus(g_espProc) == STATUS_PENDING)
@@ -20,6 +22,8 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
+#define BUILD_GEN 33
+#define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
 
@@ -31,6 +35,11 @@ NTSYSAPI NTSTATUS NTAPI ZwQuerySystemInformation(ULONG, PVOID, ULONG, PULONG);
 NTSYSAPI NTSTATUS NTAPI ZwQueryVirtualMemory(HANDLE, PVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
 NTSYSAPI NTSTATUS NTAPI MmCopyVirtualMemory(PEPROCESS, PVOID, PEPROCESS, PVOID, SIZE_T, KPROCESSOR_MODE, PSIZE_T);
 NTSYSAPI PVOID NTAPI PsGetProcessPeb(PEPROCESS);
+NTSYSAPI NTSTATUS NTAPI MmMapViewInSystemSpace(PVOID Section, PVOID* MappedBase, PSIZE_T ViewSize);
+NTSYSAPI NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE, PVOID*, POBJECT_HANDLE_INFORMATION);
+NTSYSAPI NTSTATUS NTAPI ZwAllocateVirtualMemory(HANDLE, PVOID*, ULONG_PTR, PSIZE_T, ULONG, ULONG);
+NTSYSAPI NTSTATUS NTAPI RtlCreateUserThread(HANDLE, PSECURITY_DESCRIPTOR, BOOLEAN, ULONG,
+                                            PULONG, PULONG, PVOID, PVOID, PHANDLE, PCLIENT_ID);
 NTSYSAPI PVOID NTAPI PsGetProcessSectionBaseAddress(PEPROCESS);
 NTSYSAPI PVOID NTAPI MmGetSystemRoutineAddress(PUNICODE_STRING);
 
@@ -407,6 +416,19 @@ static U64 g_localHandleRva = 0x3D3DCD0ULL;
 /* findlocal / setlocal 得到的本地玩家索引；0xFFFFFFFF = 未设置 */
 static ULONG g_localIdx = 0xFFFFFFFFu;
 static volatile U64 g_angInst = 0;   /* ang 推送线程用的本地玩家实例 */
+/* 直接写视角（目标角度 + 每周期平滑系数）
+ * 参考 r5flowstate SDK training_aim.cpp：不走鼠标，直接改视角
+ * alpha 以千分比传入（避开内核无 expf 的问题）*/
+/* 自动初始化是否附带开启队伍伪装
+ * 默认 0：只定位高亮表，不碰 m_iTeamNum
+ * 之前默认会自动开 glowsys，导致小队面板、小地图被污染 */
+static volatile LONG g_autoSys    = 0;
+static ULONG g_loggedInit = 0;
+static volatile LONG g_aimOn      = 0;
+static float  g_aimPitch   = 0.0f;
+static float  g_aimYaw     = 0.0f;
+static float  g_aimAlpha   = 0.15f;    /* 每 8ms 消除的误差比例 */
+static float  g_aimMaxStep = 6.0f;     /* 单周期最大角度 */
 
 /* ===== 内存写入型 ESP 状态 ===== */
 static U64   g_tabBase = 0;          /* 全局样式表基址 */
@@ -457,7 +479,10 @@ static U64 g_vtExtra3 = 0;  /* vt3 命令设置（如假人类） */
 static U64 g_vtExtra4 = 0;  /* vt4 命令设置 */
 static ULONG g_vtManual = 0; /* vt2 ??????????? */
 /* ---- ??????????????????????? ---- */
-static ULONG g_autoGlow  = 1;    /* ???? */
+static ULONG g_autoGlow  = 0;    /* 默认关闭：本项目为纯只读，不需要写高亮 */
+static ULONG g_readOnly  = 1;    /* 1 = 纯只读模式：MemWrite 一律拒绝 */
+static ULONG g_wrBlocked = 0;    /* 被拦截的写入次数（校验用，必须恒为 0） */
+static ULONG g_wrDone    = 0;    /* 实际成功的写入次数（校验用，必须恒为 0） */
 /* ---- 整行高亮样式控制（依据 UC DX12 高亮帖） ---- */
 #define GLOW_FLAG_TEAM_AGNOSTIC      0x00008000u
 #define GLOW_FLAG_DISABLE_DEATH_FADE 0x00004000u
@@ -711,6 +736,8 @@ static NTSTATUS SetRowStyle(PEPROCESS proc, ULONG row, ULONG r, ULONG g, ULONG b
 static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r, ULONG g, ULONG b, ULONG gr, ULONG gg, ULONG gb);
 static VOID GrenadeReport(float d2, float h, U64 target);
 static VOID HeldItem(PEPROCESS proc, U64 modBase);
+static VOID LogPeb(PEPROCESS proc);
+static VOID InjectViaLla(PEPROCESS proc, U64 lla, const UCHAR* s, ULONG n);
 static VOID NearAll(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx);
 static VOID FindWeapon(PEPROCESS proc, U64 modBase);
@@ -723,6 +750,7 @@ static VOID GlowColor(PEPROCESS proc, ULONG r, ULONG g, ULONG b);
 static VOID GlowSetup(PEPROCESS proc);
 static VOID GlowSysTick(PEPROCESS proc, U64 modBase);
 static VOID SysRowClear(VOID);
+static VOID SysRestoreAll(PEPROCESS proc);
 static VOID EntRestore(PEPROCESS proc);
 static VOID EntBackupInfo(PROCESSOR_NUMBER* dummy);
 static VOID GlowHit(PEPROCESS proc, U64 ent, ULONG row);
@@ -731,11 +759,166 @@ static VOID ByteRestore(PEPROCESS proc);
 static VOID ByteBackupInfo(VOID);
 static VOID Scan32(PEPROCESS proc, ULONG value);
 static VOID FindVal(PEPROCESS proc, U64 value, int bits);
+static VOID FindStr(PEPROCESS proc, const UCHAR* pat, ULONG patLen);
+static VOID FindSig(PEPROCESS proc, U64 base, U64 size, const UCHAR* pat, const UCHAR* mask, ULONG patLen);
 static VOID AngFast(PEPROCESS proc, ULONG nonce, U64 inst);
 static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le);
 static VOID MultiWrite(PEPROCESS proc, UCHAR* p, UCHAR* le);
+
+/* ===== 找视图矩阵 =====
+ * 视图矩阵特征：
+ *   3x3 部分正交归一（每行长度 1，两两垂直）
+ *   第 4 行（或第 4 列）是 (0,0,0,1)
+ *   平移分量非零但量级正常
+ * 模块里满足这些的块很少，扫出来再按相机角度人工确认。
+ */
+static VOID VmFind(PEPROCESS proc, U64 modBase)
+{
+    CHAR* txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x4000, 'vmtx');
+    PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x1000, 'vmbf');
+    CHAR* w;
+    ULONG hits = 0;
+    U64 off;
+
+    if (!txt || !buf) { if (txt) ExFreePoolWithTag(txt, 'vmtx'); if (buf) ExFreePoolWithTag(buf, 'vmbf'); return; }
+    RtlZeroMemory(txt, 0x4000); w = txt; w[0] = 0;
+    w = AppendFmt(w, txt + 0x4000, "vmfind base=0x%llX\n", modBase);
+
+    for (off = 0; off < 0xE000000ULL && hits < 40; off += 0xFF0) {
+        ULONG k;
+        if (!NT_SUCCESS(MemRead(proc, modBase + off, buf, 0x1000))) continue;
+        for (k = 0; k + 64 <= 0x1000 && hits < 40; k += 4) {
+            float m[16];
+            float r0[3], r1[3], r2[3], r3[3];
+            float l0, l1, l2, d01, d02, d12;
+            RtlCopyMemory(m, buf + k, 64);
+            /* 第 4 行必须是 (0,0,0,1) */
+            if (m[12] != 0.0f || m[13] != 0.0f || m[14] != 0.0f || m[15] != 1.0f) continue;
+            r0[0] = m[0]; r0[1] = m[1]; r0[2] = m[2];
+            r1[0] = m[4]; r1[1] = m[5]; r1[2] = m[6];
+            r2[0] = m[8]; r2[1] = m[9]; r2[2] = m[10];
+            r3[0] = m[3]; r3[1] = m[7]; r3[2] = m[11];
+            l0 = sqrtf(r0[0]*r0[0] + r0[1]*r0[1] + r0[2]*r0[2]);
+            l1 = sqrtf(r1[0]*r1[0] + r1[1]*r1[1] + r1[2]*r1[2]);
+            l2 = sqrtf(r2[0]*r2[0] + r2[1]*r2[1] + r2[2]*r2[2]);
+            if (l0 < 0.98f || l0 > 1.02f) continue;
+            if (l1 < 0.98f || l1 > 1.02f) continue;
+            if (l2 < 0.98f || l2 > 1.02f) continue;
+            d01 = r0[0]*r1[0] + r0[1]*r1[1] + r0[2]*r1[2];
+            d02 = r0[0]*r2[0] + r0[1]*r2[1] + r0[2]*r2[2];
+            d12 = r1[0]*r2[0] + r1[1]*r2[1] + r1[2]*r2[2];
+            if (FabsF(d01) > 0.03f || FabsF(d02) > 0.03f || FabsF(d12) > 0.03f) continue;
+            /* 平移分量要有意义 */
+            if (FabsF(r3[0]) < 0.5f && FabsF(r3[1]) < 0.5f && FabsF(r3[2]) < 0.5f) continue;
+            if (FabsF(r3[0]) > 500000.0f || FabsF(r3[1]) > 500000.0f || FabsF(r3[2]) > 500000.0f) continue;
+
+            w = AppendFmt(w, txt + 0x4000,
+                "HIT 0x%llX  R=(%.4f %.4f %.4f)(%.4f %.4f %.4f)(%.4f %.4f %.4f) T=(%.1f %.1f %.1f)\n",
+                modBase + off + (U64)k,
+                r0[0], r0[1], r0[2], r1[0], r1[1], r1[2], r2[0], r2[1], r2[2],
+                r3[0], r3[1], r3[2]);
+            hits++;
+        }
+    }
+    w = AppendFmt(w, txt + 0x4000, "hits=%lu\n", hits);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_vmfind.txt", txt, (ULONG)(w - txt) + 1);
+    KF("[mdump] vmfind done hits=%lu\n", hits);
+    ExFreePoolWithTag(txt, 'vmtx');
+    ExFreePoolWithTag(buf, 'vmbf');
+}
+
 static VOID FindTeam(PEPROCESS proc, U64 arrVa, int wantTeam);
 static VOID FindLocal(PEPROCESS proc, U64 arrVa);
+/* ================= 进程内代码注入 ================= */
+
+static int HexNibInj(CHAR c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static VOID LogPeb(PEPROCESS proc)
+{
+    PVOID peb = PsGetProcessPeb(proc);
+    KF("[inject] peb=0x%llX\n", (U64)(ULONG_PTR)peb);
+}
+
+typedef struct _MY_TBI {
+    LONG  ExitStatus;
+    PVOID TebBaseAddress;
+    CLIENT_ID ClientId;
+    KAFFINITY AffinityMask;
+    LONG  Priority;
+    LONG  BasePriority;
+} MY_TBI;
+#define MY_ThreadBasicInformation 0
+
+/* ACG 兼容：分配 RW 写入 DLL 路径，把 LoadLibraryA 当线程入口 */
+static VOID InjectViaLla(PEPROCESS proc, U64 lla, const UCHAR* s, ULONG n)
+{
+    UCHAR  buf[2048];
+    ULONG  bl = 0, i = 0;
+    KAPC_STATE apc;
+    PVOID  base = NULL;
+    PVOID  pbase = NULL;
+    SIZE_T sz;
+    HANDLE hThread = NULL;
+    NTSTATUS stA = STATUS_UNSUCCESSFUL, stT = STATUS_UNSUCCESSFUL;
+
+    if (lla < 0x10000) { K("[injlla] bad lla\n"); return; }
+
+    while (i < n && bl < sizeof(buf) - 1) {
+        CHAR c = (CHAR)s[i];
+        int hi, lo;
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') { i++; continue; }
+        hi = HexNibInj(c);
+        if (hi < 0 || (i + 1) >= n) break;
+        lo = HexNibInj((CHAR)s[i + 1]);
+        if (lo < 0) break;
+        buf[bl++] = (UCHAR)((hi << 4) | lo);
+        i += 2;
+    }
+    if (bl == 0) { K("[injlla] empty path\n"); return; }
+    buf[bl] = 0;
+
+    KeStackAttachProcess(proc, &apc);
+    sz = (SIZE_T)(((bl + 1 + 0xFFFu) & ~0xFFFu));
+    pbase = NULL;
+    stA = ZwAllocateVirtualMemory(ZwCurrentProcess(), &pbase, 0, &sz,
+                                  MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (NT_SUCCESS(stA) && pbase) {
+        RtlCopyMemory(pbase, buf, bl + 1);
+        stT = RtlCreateUserThread(ZwCurrentProcess(), NULL, FALSE, 0,
+                                  NULL, NULL, (PVOID)(ULONG_PTR)lla, pbase,
+                                  &hThread, NULL);
+        if (!NT_SUCCESS(stT)) {
+            ULONG stkRes = 0x100000, stkCommit = 0x1000;
+            KF("[injlla] null-stack failed 0x%X, retry with explicit stack\n", (ULONG)stT);
+            stT = RtlCreateUserThread(ZwCurrentProcess(), NULL, FALSE, 0,
+                                      &stkRes, &stkCommit, (PVOID)(ULONG_PTR)lla, pbase,
+                                      &hThread, NULL);
+        }
+    }
+    KeUnstackDetachProcess(&apc);
+
+    if (hThread) {
+        LARGE_INTEGER d;
+        MY_TBI tbi;
+        ULONG rl = 0;
+        NTSTATUS q;
+        d.QuadPart = -8000000LL;   /* 800ms */
+        KeDelayExecutionThread(KernelMode, FALSE, &d);
+        RtlZeroMemory(&tbi, sizeof(tbi));
+        q = ZwQueryInformationThread(hThread, MY_ThreadBasicInformation, &tbi, sizeof(tbi), &rl);
+        KF("[injlla] thread q=0x%X exit=0x%X\n", (ULONG)q, (ULONG)tbi.ExitStatus);
+        ZwClose(hThread);
+    }
+    KF("[injlla] len=%lu lla=0x%llX base=0x%llX stA=0x%X stT=0x%X\n",
+       bl, lla, (U64)(ULONG_PTR)pbase, (ULONG)stA, (ULONG)stT);
+}
+
 static VOID GlowSearch(PEPROCESS proc, U64 modBase);
 static VOID ModInfo(PEPROCESS proc, U64 modBase);
 static VOID RowSet(PEPROCESS proc, U64 globalVa, ULONG row, ULONG fieldOff, const UCHAR* hex, ULONG hexLen);
@@ -747,10 +930,13 @@ static VOID XrefScan(PEPROCESS proc, U64 base, ULONG size, U64 value);
 static VOID FindDict(PEPROCESS proc, U64 base, ULONG size, U64* vals, ULONG nvals);
 static VOID GlowFields(PEPROCESS proc, U64 ent);
 static VOID BoneScan(PEPROCESS proc, U64 ent);
+static VOID VmFind(PEPROCESS proc, U64 modBase);
 static VOID BoneDump(PEPROCESS proc, U64 base, ULONG stride, ULONG idx);
 static BOOLEAN BoneChainSig(PEPROCESS proc, U64 base, ULONG stride, float* headOut, float* originOut);
 static BOOLEAN ParseIOpt(const UCHAR** pp, const UCHAR* end, int* out);
 static BOOLEAN ParseUOpt(const UCHAR** pp, const UCHAR* end, ULONG* out);
+static U64 ParseHexU64(const UCHAR** pq, const UCHAR* end);
+static U64 ParseNumU64(const UCHAR** pq, const UCHAR* end);
 static BOOLEAN GlowRowAddr(PEPROCESS proc, U64 globalVa, ULONG row, U64* entry);
 static VOID GlowSetupRow(PEPROCESS proc, U64 globalVa, ULONG row,
                          float r, float g, float b, ULONG flags, ULONG vis);
@@ -758,6 +944,7 @@ static VOID GlowDumpRow(PEPROCESS proc, U64 globalVa, ULONG row);
 static VOID GlowFindFree(PEPROCESS proc, U64 globalVa);
 static VOID GlowCloneRow(PEPROCESS proc, U64 globalVa, ULONG src, ULONG dst);
 static VOID HeapValueScan(PEPROCESS proc, float tx, float ty, float tz, float rad);
+static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len);
 static BOOLEAN ReadEntPos(PEPROCESS proc, U64 inst, float* out);
 static VOID LootScan(PEPROCESS proc, U64 arrVa);
 static VOID ArrScan(PEPROCESS proc, ULONG stride, ULONG minCount);
@@ -1045,6 +1232,35 @@ static VOID ArrScan(PEPROCESS proc, ULONG stride, ULONG minCount)
     KF("[mdump] arrscan done stride=0x%X cands=%lu\n", stride, cands);
 }
 
+
+/* ===== 代际让位：新实例声明代号，旧实例自动退出工作循环 ===== */
+static BOOLEAN StillOwner(void)
+{
+    CHAR b[32];
+    ULONG len = 0, v = 0, i;
+    if (!NT_SUCCESS(ReadFileAllPath(GEN_FILE, b, sizeof(b) - 1, &len)) || len == 0) return TRUE;
+    b[len] = 0;
+    for (i = 0; i < len; i++) {
+        if (b[i] >= '0' && b[i] <= '9') v = v * 10 + (ULONG)(b[i] - '0');
+        else break;
+    }
+    if (v == 0) return TRUE;
+    return (v == BUILD_GEN);
+}
+
+static VOID DeclareGen(void)
+{
+    CHAR b[16], t[12];
+    ULONG i = 0, v = BUILD_GEN;
+    int n = 0;
+    if (v == 0) t[n++] = '0';
+    while (v) { t[n++] = (CHAR)('0' + (v % 10)); v /= 10; }
+    while (n) b[i++] = t[--n];
+    b[i++] = '\n';
+    WriteFileAt(GEN_FILE, b, i);
+    KF("[mdump] gen=%lu declared\n", BUILD_GEN);
+}
+
 static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN)
 {
     PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, DUMP_CHUNK, 'snap');
@@ -1053,9 +1269,18 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
     ULONG n = 0;
     if (!buf || !req) { if(buf) ExFreePoolWithTag(buf,'snap'); if(req) ExFreePoolWithTag(req,'reqS'); return; }
     K("[mdump] serving requests\n");
+    DeclareGen();
     static ULONG hb = 0;
+    ULONG genTick = 0;
 
     for (;;) {
+        /* 每 64 轮检查一次是否已被新实例取代 */
+        if ((++genTick & 63) == 0) {
+            if (!StillOwner()) {
+                K("[mdump] superseded by newer build, worker exit\n");
+                return;
+            }
+        }
         /* sync target process each iteration (g_espProc changes on reattach) */
         if (g_espProc && g_espProc != proc) { proc = g_espProc; KF("[mdump] req proc sync 0x%llX\n", (U64)(ULONG_PTR)proc); }
         if (!TGT_ALIVE()) { SleepMs(500); continue; }
@@ -1516,7 +1741,8 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         }
                         else if (PrefixIs(p, le, "glowoff")) {
                             g_userOff = 1; g_sysOn = 0;
-                            K("[mdump] glow OFF（自动初始化已暂停）\n");
+                            SysRestoreAll(proc);
+                            K("[mdump] glow OFF（自动初始化已暂停，已还原队伍号）\n");
                         }
                         else if (PrefixIs(p, le, "glowon")) {
                             g_userOff = 0;
@@ -1567,7 +1793,8 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 }
                             } else {
                                 g_sysOn = 0;
-                                K("[mdump] glowsys OFF\n");
+                                SysRestoreAll(proc);
+                                K("[mdump] glowsys OFF（已还原队伍号）\n");
                             }
                         }
                         else if (PrefixIs(p, le, "glowhit")) {
@@ -1633,6 +1860,99 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             if (got) FindVal(proc, v, is64 ? 64 : 32);
                             else K("[mdump] find32/find64: usage find32 0x<value>\n");
                         }
+                        else if (PrefixIs(p, le, "findstr")) {
+                            /* findstr <ascii text>  例如: findstr reconScanRUIs */
+                            const UCHAR* qs = p + 7;
+                            UCHAR pat[65]; ULONG pl = 0;
+                            while (qs < le && *qs == ' ') qs++;
+                            if (qs + 1 < le && qs[0] == '0' && (qs[1] == 'x' || qs[1] == 'X')) {
+                                /* 十六进制模式：0x<hex pairs>  例 findstr 0x602C5931 */
+                                qs += 2;
+                                while (qs + 1 < le && pl < 64) {
+                                    UCHAR c1 = *qs, c2 = *(qs + 1), n1, n2;
+                                    if (c1 >= '0' && c1 <= '9') n1 = c1 - '0';
+                                    else if ((c1|0x20) >= 'a' && (c1|0x20) <= 'f') n1 = (c1|0x20) - 'a' + 10;
+                                    else break;
+                                    if (c2 >= '0' && c2 <= '9') n2 = c2 - '0';
+                                    else if ((c2|0x20) >= 'a' && (c2|0x20) <= 'f') n2 = (c2|0x20) - 'a' + 10;
+                                    else break;
+                                    pat[pl++] = (UCHAR)((n1 << 4) | n2);
+                                    qs += 2;
+                                }
+                            } else {
+                                while (qs < le && *qs != ' ' && *qs != '\r' && *qs != '\n' && pl < 64) {
+                                    pat[pl++] = *qs++;
+                                }
+                            }
+                            if (pl >= 2) FindStr(proc, pat, pl);
+                            else K("[mdump] findstr: usage findstr <ascii|0xhex>\n");
+                        }
+                        else if (PrefixIs(p, le, "sigscan")) {
+                            /* sigscan 0x<base> <size> <hex|??> ... */
+                            const UCHAR* qs = p + 7;
+                            U64 sbase = 0, ssize = 0;
+                            UCHAR spat[64], smask[64];
+                            ULONG spl = 0;
+
+                            while (qs < le && *qs == ' ') qs++;
+                            sbase = ParseNumU64(&qs, le);
+                            ssize = ParseNumU64(&qs, le);
+                            while (qs < le && *qs == ' ') qs++;
+
+                            while (qs < le && spl < 64) {
+                                UCHAR c1, c2;
+                                while (qs < le && (*qs == ' ' || *qs == '\t')) qs++;
+                                if (qs >= le || *qs == '\r' || *qs == '\n') break;
+                                c1 = *qs;
+                                if (c1 == '?' ) {
+                                    spat[spl] = 0; smask[spl] = 0; spl++;
+                                    while (qs < le && *qs != ' ') qs++;
+                                    continue;
+                                }
+                                if (qs + 1 >= le) break;
+                                c2 = *(qs + 1);
+                                {
+                                    UCHAR n1, n2;
+                                    if (c1 >= '0' && c1 <= '9') n1 = (UCHAR)(c1 - '0');
+                                    else if ((c1|0x20) >= 'a' && (c1|0x20) <= 'f') n1 = (UCHAR)((c1|0x20) - 'a' + 10);
+                                    else break;
+                                    if (c2 >= '0' && c2 <= '9') n2 = (UCHAR)(c2 - '0');
+                                    else if ((c2|0x20) >= 'a' && (c2|0x20) <= 'f') n2 = (UCHAR)((c2|0x20) - 'a' + 10);
+                                    else break;
+                                    spat[spl] = (UCHAR)((n1 << 4) | n2);
+                                    smask[spl] = 1;
+                                    spl++;
+                                    qs += 2;
+                                }
+                            }
+
+                            if (sbase && ssize && spl >= 4) FindSig(proc, sbase, ssize, spat, smask, spl);
+                            else K("[mdump] sigscan: usage sigscan 0x<base> <size> <hex|??> ...\n");
+                        }
+                        else if (PrefixIs(p, le, "aimset")) {
+                            /* aimset <pitch> <yaw> <alphaPercent> <on>   例：aimset -3.5 120.0 15 1 */
+                            const UCHAR* qa = p + 6;
+                            float ap = 0.0f, ay = 0.0f, aa = 15.0f;
+                            ULONG aon = 0; BOOLEAN gp = FALSE, gy = FALSE, ga = FALSE, go = FALSE;
+                            ap = ParseF(&qa, le); gp = (ap > -900.0f && ap < 900.0f);
+                            ay = ParseF(&qa, le); gy = (ay > -900.0f && ay < 900.0f);
+                            { float t = ParseF(&qa, le); if (t > 0.0f && t < 100.0f) { aa = t; ga = TRUE; } }
+                            { ULONG t = 0; if (ParseUOpt(&qa, le, &t)) { aon = t; go = TRUE; } }
+                            if (!go) {
+                                /* 不带参数：直接关闭 */
+                                g_aimOn = 0;
+                                K("[mdump] aimset OFF\n");
+                            } else if (gp && gy) {
+                                g_aimPitch = ap;
+                                g_aimYaw   = ay;
+                                if (ga) g_aimAlpha = aa / 100.0f;
+                                g_aimOn = (LONG)(aon ? 1 : 0);
+                                KF("[mdump] aimset on=%lu pitch=%.2f yaw=%.2f alpha=%.3f\n",
+                                   (ULONG)g_aimOn, g_aimPitch, g_aimYaw, g_aimAlpha);
+                            } else {
+                                K("[mdump] aimset: usage aimset <pitch> <yaw> <alphaPercent 1..99> <on 0|1>\n");
+                            }
+                        }
                         else if (PrefixIs(p, le, "ang ")) {
                             const UCHAR* qa = p + 4;
                             ULONG nonce = 0; BOOLEAN gn = FALSE;
@@ -1659,6 +1979,24 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             if (ParseUOpt(&qt, le, &tv)) FindTeam(proc, modBaseForNpc + RVA_ENTITY_ARRAY, (int)tv);
                             else K("[mdump] findteam: usage findteam <team>\n");
                         }
+                        else if (PrefixIs(p, le, "vmfind")) {
+                            K("[mdump] vmfind start\n");
+                            VmFind(proc, modBaseForNpc);
+                        }
+                        else if (PrefixIs(p, le, "readonly")) {
+                            /* 运行时校验：查询纯只读状态与写入计数 */
+                            CHAR* t2 = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x400, 'roTx');
+                            if (t2) {
+                                CHAR* w2 = t2;
+                                RtlZeroMemory(t2, 0x400);
+                                w2 = AppendFmt(w2, t2 + 0x400,
+                                    "readonly=%lu\nwrBlocked=%lu\nwrDone=%lu\nautoGlow=%lu\nglowOn=%lu\nsysOn=%lu\nweaponOn=%lu\n",
+                                    g_readOnly, g_wrBlocked, g_wrDone, g_autoGlow, g_glowOn, g_sysOn, g_weaponOn);
+                                WriteFileAt(L"\\??\\C:\\ProgramData\\sc_readonly.txt", t2, (ULONG)(w2 - t2) + 1);
+                                ExFreePoolWithTag(t2, 'roTx');
+                                K("[mdump] readonly report written\n");
+                            }
+                        }
                         else if (PrefixIs(p, le, "findlocal")) {
                             FindLocal(proc, modBaseForNpc + RVA_ENTITY_ARRAY);
                         }
@@ -1667,6 +2005,49 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         }
                         else if (PrefixIs(p, le, "modinfo")) {
                             ModInfo(proc, modBaseForNpc);
+                        }
+                        else if (PrefixIs(p, le, "peb")) {
+                            LogPeb(proc);
+                        }
+                        else if (PrefixIs(p, le, "injpid")) {
+                            const UCHAR* qp = p + 6;
+                            ULONG tpid = 0;
+                            U64 lla = 0;
+                            if (ParseUOpt(&qp, le, &tpid)) {
+                                PEPROCESS np = NULL;
+                                while (qp < le && *qp == ' ') qp++;
+                                { int guard = 0;
+                                  while (qp < le && guard < 32) {
+                                      int hi = HexNibInj(*qp);
+                                      if (hi < 0) break;
+                                      lla = (lla << 4) | (U64)hi;
+                                      qp++; guard++;
+                                  } }
+                                while (qp < le && *qp == ' ') qp++;
+                                if (lla && tpid &&
+                                    NT_SUCCESS(PsLookupProcessByProcessId((HANDLE)(ULONG_PTR)tpid, &np))) {
+                                    KF("[injpid] pid=%lu lla=0x%llX\n", tpid, lla);
+                                    InjectViaLla(np, lla, qp, (ULONG)(le - qp));
+                                    ObDereferenceObject(np);
+                                } else K("[injpid] lookup failed or bad args\n");
+                            } else K("[injpid] usage injpid <pid> <lla_hex> <path_hex>\n");
+                        }
+                        else if (PrefixIs(p, le, "injlla")) {
+                            const UCHAR* q = p + 6;
+                            U64 lla = 0;
+                            while (q < le && *q == ' ') q++;
+                            {
+                                int guard = 0;
+                                while (q < le && guard < 32) {
+                                    int hi = HexNibInj(*q);
+                                    if (hi < 0) break;
+                                    lla = (lla << 4) | (U64)hi;
+                                    q++; guard++;
+                                }
+                            }
+                            while (q < le && *q == ' ') q++;
+                            if (lla) InjectViaLla(proc, lla, q, (ULONG)(le - q));
+                            else K("[injlla] usage injlla <lla_hex> <path_hex>\n");
                         }
                         else if (PrefixIs(p, le, "rowset")) {
                             const UCHAR* qr = p + 6;
@@ -1993,6 +2374,124 @@ typedef struct _FEED {
     EINFO Info[FEED_MAX_ENT];
 } FEED;
 
+
+/* ================= 共享内存发布器（overlay 用）================= */
+#define SHM_NAME  L"\\BaseNamedObjects\\mdump_shmV1"
+#define SHM_SIZE  0x20000
+#define SHM_MAGIC 0x4853444DUL   /* 'MDSH' */
+#define SHM_MAXENT 256
+#define SHM_BONEMAX 18
+
+#pragma pack(push, 8)
+typedef struct _SHM_ENT {
+    U64   Inst;        /* +0x00 */
+    float X, Y, Z;     /* +0x08 */
+    INT32 Hp;          /* +0x14 */
+    INT32 Team;        /* +0x18 */
+    ULONG Kind;        /* +0x1C  0=玩家 1=物资 2=交互物 3=其它 */
+    CHAR  Name[24];    /* +0x20  m_iSignifierName 截断 */
+    ULONG Pad[2];      /* +0x38 */
+} SHM_ENT;             /* 64 字节 */
+
+typedef struct _SHM {
+    volatile LONG Seq;    /* +0x00 奇数=正在写 */
+    ULONG  Magic;         /* +0x04 */
+    ULONG  Version;       /* +0x08 */
+    ULONG  Count;         /* +0x0C */
+    float  Cam[3];        /* +0x10 */
+    float  Ang[3];        /* +0x1C */
+    float  Pos[3];        /* +0x28 */
+    ULONG  Pad0;          /* +0x34 */
+    U64    LocalInst;     /* +0x38 */
+    U64    Tick;          /* +0x40 */
+    ULONG  Ok;            /* +0x48 */
+    ULONG  Pad1;          /* +0x4C */
+    SHM_ENT Ent[SHM_MAXENT];
+    /* +0x4050 recoil block: raw punch angles handed to the user-mode mover.
+     * The driver only READS game memory; all mouse output happens in
+     * user mode via SendInput.                                         */
+    float   Punch[3];      /* m_vecPunchWeapon_Angle                */
+    float   View[3];       /* current view angles (pitch, yaw, roll) */
+    ULONG   RecoilOk;      /* 1 = punch readable this tick          */
+    ULONG   RecoilPad;            /* +0x50  64*32 = 0x800  */
+    ULONG   BoneOk[SHM_MAXENT];         /* +0x850 64*4  = 0x100  */
+    float   Bones[SHM_MAXENT][SHM_BONEMAX][3]; /* +0x950 64*18*3*4 = 0x3600 */
+} SHM;
+#pragma pack(pop)
+
+static HANDLE g_shmH = NULL;
+static PVOID  g_shmV = NULL;
+static SHM*   g_shm  = NULL;
+
+static NTSTATUS ShmMapNamed(const WCHAR* name, SIZE_T size, HANDLE* outH, PVOID* outV)
+{
+    UNICODE_STRING nm; OBJECT_ATTRIBUTES oa; LARGE_INTEGER mx;
+    NTSTATUS st; SIZE_T vs = size;
+    HANDLE h = NULL;
+
+    RtlInitUnicodeString(&nm, (PWSTR)name);
+    InitializeObjectAttributes(&oa, &nm, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    mx.QuadPart = (LONGLONG)size;
+    st = ZwCreateSection(&h, SECTION_ALL_ACCESS, &oa, &mx, PAGE_READWRITE, SEC_COMMIT, NULL);
+    if (!NT_SUCCESS(st)) {
+        if (!NT_SUCCESS(ZwOpenSection(&h, SECTION_ALL_ACCESS, &oa))) return st;
+    }
+    {
+        PVOID secObj = NULL;
+        st = ObReferenceObjectByHandle(h, SECTION_ALL_ACCESS, NULL, KernelMode, &secObj, NULL);
+        if (!NT_SUCCESS(st) || !secObj) { ZwClose(h); return st; }
+        vs = size;
+        st = MmMapViewInSystemSpace(secObj, outV, &vs);
+        ObDereferenceObject(secObj);
+        if (!NT_SUCCESS(st) || !*outV) { ZwClose(h); *outV = NULL; return st; }
+    }
+    *outH = h;
+    return STATUS_SUCCESS;
+}
+
+/* 每代实例创建自己的段 \BaseNamedObjects\mdump_shm_v<BUILD_GEN>，
+ * 并把代号写进 \BaseNamedObjects\mdump_shm_current。
+ * 这样旧实例（无法卸载）继续写自己的段也不会污染新实例的数据。
+ */
+static BOOLEAN ShmInit(void)
+{
+    WCHAR nameBuf[64];
+    const WCHAR* pre = L"\\BaseNamedObjects\\mdump_shm_v";
+    ULONG i = 0, gen = (ULONG)BUILD_GEN;
+    WCHAR dg[8]; ULONG gl = 0;
+
+    if (g_shm) return TRUE;
+
+    while (pre[i] && i < 40) { nameBuf[i] = pre[i]; i++; }
+    do { dg[gl++] = (WCHAR)(L'0' + (gen % 10)); gen /= 10; } while (gen);
+    while (gl) nameBuf[i++] = dg[--gl];
+    nameBuf[i] = 0;
+
+    if (!NT_SUCCESS(ShmMapNamed(nameBuf, SHM_SIZE, &g_shmH, &g_shmV))) {
+        K("[shm] map own section failed\n");
+        g_shmH = NULL; g_shmV = NULL; return FALSE;
+    }
+    RtlZeroMemory(g_shmV, SHM_SIZE);
+    g_shm = (SHM*)g_shmV;
+    g_shm->Magic = SHM_MAGIC;
+    g_shm->Version = 3;   /* 3 = + recoil block at 0x4050 */
+    KF("[shm] own section ready view=%p gen=%lu\n", g_shmV, (ULONG)BUILD_GEN);
+
+    /* 发布当前代号 */
+    {
+        HANDLE ch = NULL; PVOID cv = NULL;
+        if (NT_SUCCESS(ShmMapNamed(L"\\BaseNamedObjects\\mdump_shm_current", 0x1000, &ch, &cv)) && cv) {
+            *(ULONG*)((PUCHAR)cv + 0) = SHM_MAGIC;
+            *(ULONG*)((PUCHAR)cv + 4) = (ULONG)BUILD_GEN;
+            KF("[shm] current gen published = %lu\n", (ULONG)BUILD_GEN);
+        } else {
+            K("[shm] publish current failed\n");
+        }
+    }
+    return TRUE;
+}
+
+
 #define ENT_STRIDE       0x20ULL
 #define OFF_CAMERA       0x1F78ULL
 #define OFF_ANGLES       0x1F84ULL
@@ -2012,8 +2511,21 @@ static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len)
 
 static NTSTATUS MemWrite(PEPROCESS proc, U64 va, PVOID src, SIZE_T len)
 {
+    /* ===== 纯只读模式 =====
+     * 本项目走「驱动只读 + 共享内存 + 外部 overlay」的架构，
+     * 完全不需要写游戏内存。这里做入口级硬拦截，
+     * 无论哪条遗留路径（glow/aim/team/byte patch）想写都写不进去。
+     * 拦截次数计入 g_wrBlocked，成功次数计入 g_wrDone，都必须是 0。 */
+    if (g_readOnly) {
+        if (g_wrBlocked < 0xFFFFFFFFu) g_wrBlocked++;
+        return STATUS_ACCESS_DENIED;
+    }
     SIZE_T done = 0;
-    return MmCopyVirtualMemory(PsGetCurrentProcess(), src, proc, (PVOID)(ULONG_PTR)va, len, KernelMode, &done);
+    {
+        NTSTATUS st2 = MmCopyVirtualMemory(PsGetCurrentProcess(), src, proc, (PVOID)(ULONG_PTR)va, len, KernelMode, &done);
+        if (NT_SUCCESS(st2) && g_wrDone < 0xFFFFFFFFu) g_wrDone++;
+        return st2;
+    }
 }
 
 static ULONG HexNib(UCHAR c)
@@ -2588,6 +3100,44 @@ static BOOLEAN PrefixIs(const UCHAR* p, const UCHAR* end, const char* tag)
         p++; tag++;
     }
     return TRUE;
+}
+
+static U64 ParseHexU64(const UCHAR** pq, const UCHAR* end)
+{
+    const UCHAR* q = *pq;
+    U64 v = 0;
+    while (q < end && (*q == ' ' || *q == '\t')) q++;
+    if (q + 1 < end && q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) q += 2;
+    while (q < end) {
+        UCHAR c = *q; U64 d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+        else break;
+        v = v * 16 + d; q++;
+    }
+    *pq = q;
+    return v;
+}
+
+static U64 ParseNumU64(const UCHAR** pq, const UCHAR* end)
+{
+    const UCHAR* q = *pq;
+    U64 v = 0;
+    while (q < end && (*q == ' ' || *q == '\t')) q++;
+    if (q + 1 < end && q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) {
+        q += 2;
+        while (q < end) {
+            UCHAR c = *q; U64 d;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+            else break;
+            v = v * 16 + d; q++;
+        }
+    } else {
+        while (q < end && *q >= '0' && *q <= '9') { v = v * 10 + (*q - '0'); q++; }
+    }
+    *pq = q;
+    return v;
 }
 
 static BOOLEAN ParseUOpt(const UCHAR** pp, const UCHAR* end, ULONG* out)
@@ -3301,21 +3851,36 @@ static VOID GlowSearch(PEPROCESS proc, U64 modBase)
         if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + off), PsGetCurrentProcess(),
                                             buf, CHUNK, KernelMode, &got)) || got < CHUNK)
             continue;
-        /* 以 4 字节对齐滑动，检查 ROWS 行 */
+        /* 以 4 字节对齐滑动，检查 ROWS 行
+         * 严格判据：每一行必须同时满足
+         *   ① +0x04 / +0x08 / +0x0C 三个 float 在 [0,1] 且非 NaN
+         *   ② functionBits 最高位（postProcess）置位
+         *   ③ +0x30 <= 8（DrawFunc / vis 小整数）
+         * 连续 ROWS 行全部满足才判为候选。
+         * 旧判据只要求「8 行里至少 3 行有 postProcess」，
+         * 在模块 .data 里会大量误报。 */
         for (i = 0; i + ROWS * STRIDE + 0x34 <= CHUNK; i += 4) {
-            ULONG r, ok = 0, drawOk = 0;
+            ULONG r, ok = 0;
             for (r = 0; r < ROWS; r++) {
                 ULONG b, d;
-                RtlCopyMemory(&b, buf + i + r * STRIDE, 4);
-                RtlCopyMemory(&d, buf + i + r * STRIDE + 0x30, 4);
-                if (b & 0x80000000u) ok++;
-                if (d <= 8) drawOk++;
+                float cr, cg, cb;
+                RtlCopyMemory(&b,  buf + i + r * STRIDE,        4);
+                RtlCopyMemory(&cr, buf + i + r * STRIDE + 0x04, 4);
+                RtlCopyMemory(&cg, buf + i + r * STRIDE + 0x08, 4);
+                RtlCopyMemory(&cb, buf + i + r * STRIDE + 0x0C, 4);
+                RtlCopyMemory(&d,  buf + i + r * STRIDE + 0x30, 4);
+                if (!(b & 0x80000000u)) break;
+                if (!(cr == cr) || !(cg == cg) || !(cb == cb)) break;   /* NaN */
+                if (cr < 0.0f || cr > 1.0f) break;
+                if (cg < 0.0f || cg > 1.0f) break;
+                if (cb < 0.0f || cb > 1.0f) break;
+                if (d > 8) break;
+                ok++;
             }
-            /* 至少 4 行有 postProcess 位，且 8 行 DrawFunc 都是小整数 */
-            if (ok >= 3 && drawOk >= ROWS) {
+            if (ok == ROWS) {
                 w = AppendFmt(w, txt + 0x4000,
-                              "  candidate rva=0x%X (postProcessRows=%lu/%lu)\n",
-                              off + i, ok, ROWS);
+                              "  candidate rva=0x%X (all %lu rows valid)\n",
+                              off + i, ROWS);
                 found++;
                 if (found >= 40) goto done;
             }
@@ -3771,12 +4336,10 @@ static VOID FindVal(PEPROCESS proc, U64 value, int bits)
                         for (i = 0; i + 8 <= chunk; i += 4) {
                             U64 v;
                             RtlCopyMemory(&v, buf + i, 8);
-                            if (v > 0x00007FF000000000ULL && v < 0x0000800000000000ULL) {
-                                if (v == value) {
-                                    w = AppendFmt(w, out + 0x7000, "hit64 0x%llX\n", base + off + i);
-                                    hits++;
-                                    if (hits >= 256) break;
-                                }
+                            if (v == value) {
+                                w = AppendFmt(w, out + 0x7000, "hit64 0x%llX\n", base + off + i);
+                                hits++;
+                                if (hits >= 256) break;
                             }
                         }
                     }
@@ -3792,6 +4355,131 @@ static VOID FindVal(PEPROCESS proc, U64 value, int bits)
     ExFreePoolWithTag(buf, 'fvBF');
     ExFreePoolWithTag(out, 'fvOU');
 }
+
+/* ================= findstr：字符串（字节模式）扫描 =================
+ * 用途：在目标进程可读内存里搜 ASCII 字节串，例如 reconScanRUIs
+ * 与 find32/find64 的区别：按字节模式匹配，不受对齐限制
+ * 保护属性放宽到只读 / 写拷贝等（字符串常量通常在 .rdata）
+ */
+static VOID FindStr(PEPROCESS proc, const UCHAR* pat, ULONG patLen)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    U64 addr = 0x10000;
+    ULONG hits = 0;
+    KAPC_STATE apc;
+    ULONG i;
+
+    if (!patLen || patLen > 64) { K("[findstr] pattern 1..64 bytes\n"); return; }
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x400000, 'fsBF');   /* 4 MB */
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x8000, 'fsOU');
+    if (!buf || !out) { if (buf) ExFreePoolWithTag(buf,'fsBF'); if (out) ExFreePoolWithTag(out,'fsOU'); return; }
+    RtlZeroMemory(out, 0x8000); w = out;
+    w = AppendFmt(w, out + 0x7000, "findstr len=%lu\n", patLen);
+
+    while (addr < 0x1000000000ULL && hits < 256) {
+        MBINF m; SIZE_T rr = 0;
+        U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc);
+            addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = m.Size;
+        KeUnstackDetachProcess(&apc);
+
+        /* 只扫已提交、且可读的区域（含只读 / 可执行） */
+        if (m.State == 0x1000 && (m.Protect & 0x100) == 0 &&
+            ((m.Protect & 0xFF) == 0x02 || (m.Protect & 0xFF) == 0x04 ||
+             (m.Protect & 0xFF) == 0x08 || (m.Protect & 0xFF) == 0x20 ||
+             (m.Protect & 0xFF) == 0x40 || (m.Protect & 0xFF) == 0x80)) {
+            off = 0;
+            while (off < sz && hits < 256) {
+                SIZE_T got = 0;
+                ULONG chunk = 0x400000;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < patLen + 1) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    for (i = 0; i + patLen <= chunk; i++) {
+                        if (buf[i] != pat[0]) continue;
+                        if (RtlCompareMemory(buf + i, pat, patLen) == patLen) {
+                            w = AppendFmt(w, out + 0x7000, "hit 0x%llX\n", base + off + i);
+                            hits++;
+                            if (hits >= 256) break;
+                        }
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+    }
+    w = AppendFmt(w, out + 0x7000, "hits=%lu\n", hits);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findstr.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] findstr done len=%lu hits=%lu\n", patLen, hits);
+    ExFreePoolWithTag(buf, 'fsBF');
+    ExFreePoolWithTag(out, 'fsOU');
+}
+
+/* ================= sigscan：带通配符的字节模式扫描 =================
+ * 用途：在模块代码里定位函数/全局变量引用
+ *   例：sigscan 0x<base> <size> 48 83 EC 28 48 8B 05 ?? ?? ?? ??
+ * mask[i] = 1 表示该字节要比较，0 表示通配符
+ */
+static VOID FindSig(PEPROCESS proc, U64 base, U64 size, const UCHAR* pat, const UCHAR* mask, ULONG patLen)
+{
+    PUCHAR buf;
+    CHAR*  out;
+    CHAR*  w;
+    ULONG  hits = 0;
+    U64    off = 0;
+    ULONG  i;
+
+    if (!patLen || patLen > 64 || !size) { K("[sigscan] bad args\n"); return; }
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x400000, 'sgBF');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x4000, 'sgOU');
+    if (!buf || !out) { if (buf) ExFreePoolWithTag(buf,'sgBF'); if (out) ExFreePoolWithTag(out,'sgOU'); return; }
+    RtlZeroMemory(out, 0x4000); w = out;
+    w = AppendFmt(w, out + 0x3000, "sigscan base=0x%llX size=0x%llX len=%lu\n", base, size, patLen);
+
+    while (off < size && hits < 64) {
+        SIZE_T got = 0;
+        ULONG chunk = 0x400000;
+        if (off + chunk > size) chunk = (ULONG)(size - off);
+        if (chunk < patLen) break;
+
+        if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                           buf, chunk, KernelMode, &got)) && got == chunk) {
+            for (i = 0; i + patLen <= chunk; i++) {
+                ULONG k;
+                BOOLEAN ok = TRUE;
+                if (buf[i] != pat[0]) continue;
+                for (k = 0; k < patLen; k++) {
+                    if (mask[k] && buf[i + k] != pat[k]) { ok = FALSE; break; }
+                }
+                if (ok) {
+                    w = AppendFmt(w, out + 0x3000, "hit 0x%llX\n", base + off + i);
+                    hits++;
+                    if (hits >= 64) break;
+                }
+            }
+        }
+        /* 重叠 patLen-1 字节，避免跨块漏报 */
+        off += chunk - (patLen > 1 ? patLen - 1 : 0);
+    }
+
+    w = AppendFmt(w, out + 0x3000, "hits=%lu\n", hits);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_sig.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] sigscan done len=%lu hits=%lu\n", patLen, hits);
+    ExFreePoolWithTag(buf, 'sgBF');
+    ExFreePoolWithTag(out, 'sgOU');
+}
+
 
 /* 字节级备份/回滚：写全局表前先备份，出问题立刻还原 */
 #define BAK_MAX 0x200
@@ -4066,6 +4754,29 @@ static UCHAR SysTeamGet(U64 inst)
 static VOID SysRowClear(VOID)
 {
     RtlZeroMemory(g_sysRow, sizeof(g_sysRow));
+}
+
+/* 关闭伪装时把所有被改过的队伍号写回去
+ * 只写缓存里有记录、且与当前伪装值不同的实体
+ * 写之前重新校验 vtable，实体已失效就跳过 */
+static VOID SysRestoreAll(PEPROCESS proc)
+{
+    ULONG i, n = 0, skip = 0;
+    if (!proc) return;
+    for (i = 0; i < SYS_MAX; i++) {
+        U64 vt = 0;
+        ULONG ot;
+        if (!g_sysRow[i].Used) continue;
+        if (!g_sysRow[i].Inst || g_sysRow[i].Inst < 0x10000) { skip++; continue; }
+        if (g_sysRow[i].Team < 1 || g_sysRow[i].Team > 60) { skip++; continue; }
+        if ((ULONG)g_sysRow[i].Team == g_sysTeam) { skip++; continue; }
+        if (!NT_SUCCESS(MemRead(proc, g_sysRow[i].Inst, &vt, 8)) || !vt) { skip++; continue; }
+        ot = (ULONG)g_sysRow[i].Team;
+        if (NT_SUCCESS(MemWrite(proc, g_sysRow[i].Inst + 0x340, &ot, 4))) n++;
+        else skip++;
+    }
+    SysRowClear();
+    KF("[mdump] SysRestoreAll 还原 %lu 个，跳过 %lu 个\n", n, skip);
 }
 
 /* 主循环：每调用一次扫描一遍玩家实体 */
@@ -4462,15 +5173,19 @@ static VOID GlowAutoTick(PEPROCESS proc, U64 modBase)
         KF("[auto] 表基址 = 0x%llX  扫描耗时 %lu ms\n", g_tabBase, t1 - t0);
     }
 
-    /* 4) 开启 */
-    if (!g_sysOn) {
+    /* 4) 开启：只有显式要求时才开队伍伪装
+     * 默认行为改为“只定位表”，避免污染 UI */
+    if (!g_sysOn && g_autoSys) {
         g_sysOn = 1; g_sysPass = 0; SysRowClear();
         KF("[auto] 已自动开启 team=%lu maxDist=%lu米\n",
            g_sysTeam, (ULONG)(g_sysMaxDist / 100.0f));
-        /* 启动总耗时（从驱动映射到现在） */
+    }
+    if (!g_loggedInit) {
+        g_loggedInit = 1;
         {
             ULONG up = (ULONG)(KeQueryInterruptTime() / 10000000ULL);
-            KF("[auto] 系统已运行 %lu 秒时完成初始化\n", up);
+            KF("[auto] 表已就绪（队伍伪装=%lu）系统运行 %lu 秒\n",
+               (ULONG)g_autoSys, up);
         }
     }
 }
@@ -5462,6 +6177,308 @@ static VOID AutoGlowAll(PEPROCESS proc)
     g_glowCacheN = newN;
 }
 
+
+/* ================= 独立最小发布线程 =================
+ * 只做：找本地玩家 -> 读相机角度 -> 枚举实体(带类型/名称) -> 写共享内存
+ * 不在驱动里做队伍/种类过滤，全部交给 overlay，方便随时调整
+ */
+static VOID FeedPublish(PEPROCESS proc, U64 localInst,
+                        const float cam[3], const float ang[3],
+                        const U64* ent, const ULONG* kind,
+                        const CHAR (*name)[24], ULONG nent)
+{
+    ULONG i, n = 0;
+    if (!g_shm) return;
+    InterlockedIncrement(&g_shm->Seq);
+    RtlCopyMemory(g_shm->Cam, cam, 12);
+    RtlCopyMemory(g_shm->Ang, ang, 12);
+    g_shm->LocalInst = localInst;
+    g_shm->Ok = localInst ? 1 : 0;
+    g_shm->Pad1 = g_readOnly ? (0x80000000u | g_wrBlocked) : g_wrDone;
+    g_shm->Tick++;
+    g_shm->Punch[0] = g_punch[0]; g_shm->Punch[1] = g_punch[1]; g_shm->Punch[2] = g_punch[2];
+    g_shm->View[0] = ang[0]; g_shm->View[1] = ang[1]; g_shm->View[2] = 0.0f;
+    g_shm->RecoilOk = g_recoilOk;
+    for (i = 0; i < nent && n < SHM_MAXENT; i++) {
+        SHM_ENT* e = &g_shm->Ent[n];
+        float p[3];
+        INT32 hp = 0, team = 0;
+        if (!ent[i]) continue;
+        if (!ReadEntPos(proc, ent[i], p)) continue;
+        MemRead(proc, ent[i] + 0x330ULL, &hp, 4);
+        MemRead(proc, ent[i] + 0x340ULL, &team, 4);
+        e->Inst = ent[i];
+        e->X = p[0]; e->Y = p[1]; e->Z = p[2];
+        e->Hp = hp; e->Team = team;
+        e->Kind = kind[i];
+        RtlCopyMemory(e->Name, name[i], 24);
+        e->Pad[0] = 0; e->Pad[1] = 0;
+        n++;
+    }
+    g_shm->Count = n;
+    InterlockedIncrement(&g_shm->Seq);
+}
+
+/* 读 m_iSignifierName(0x478)，判断实体种类并取出名字 */
+static VOID FeedClassify(PEPROCESS proc, U64 inst, ULONG* kindOut, CHAR* nameOut)
+{
+    U64 sp = 0;
+    CHAR nm[32];
+    *kindOut = 3;
+    RtlZeroMemory(nameOut, 24);
+    if (!NT_SUCCESS(MemRead(proc, inst + 0x478ULL, &sp, 8)) || !sp) return;
+    if (sp < 0x10000 || (sp >> 47)) return;
+    RtlZeroMemory(nm, sizeof(nm));
+    if (!NT_SUCCESS(MemRead(proc, sp, nm, 31))) return;
+    if (!nm[0]) return;
+    nm[31] = 0;
+    {
+        ULONG i;
+        for (i = 0; i < 23 && nm[i]; i++) nameOut[i] = nm[i];
+        nameOut[i] = 0;
+    }
+    if (!strncmp(nm, "prop_", 5)) {
+        *kindOut = 1;                     /* 物资 / 交互物 */
+    } else if (!strncmp(nm, "npc_", 4) || !strncmp(nm, "player", 6)) {
+        *kindOut = 0;
+    } else {
+        *kindOut = 2;
+    }
+}
+
+
+/* ===== 运行时配置 ===== */
+#define CFG_FILE L"\\??\\C:\\ProgramData\\mdump_feed.cfg"
+static ULONG g_cfgTeamMin = 1;
+static ULONG g_cfgTeamMax = 255;
+static ULONG g_cfgHpMin   = 1;
+static ULONG g_cfgHpMax   = 300;
+static ULONG g_cfgInterval= 8;
+static ULONG g_cfgBonePath= 0;
+static ULONG g_cfgPunchOfs= 0x24E0;   /* measured: m_vecPunchWeapon_Angle */
+static ULONG g_cfgVer      = 0;
+
+static ULONG CfgNum(const CHAR* p, const CHAR* end, ULONG def)
+{
+    ULONG v = 0; BOOLEAN got = FALSE;
+    while (p < end) {
+        if (*p >= '0' && *p <= '9') { v = v * 10 + (ULONG)(*p - '0'); got = TRUE; p++; }
+        else break;
+    }
+    return got ? v : def;
+}
+
+static VOID FeedLoadCfg(void)
+{
+    CHAR b[512];
+    ULONG len = 0;
+    CHAR* p; CHAR* end;
+    ULONG nTeamMin = 1, nTeamMax = 255, nHpMin = 1, nHpMax = 300, nInt = 8, nBone = 0;
+    ULONG nPunch = g_cfgPunchOfs;
+
+    if (!NT_SUCCESS(ReadFileAllPath(CFG_FILE, b, sizeof(b) - 1, &len)) || len == 0) return;
+    b[len] = 0;
+    p = b; end = b + len;
+
+    while (p < end) {
+        CHAR* lineEnd = p;
+        CHAR* eq;
+        while (lineEnd < end && *lineEnd != '\n' && *lineEnd != '\r') lineEnd++;
+        eq = p;
+        while (eq < lineEnd && *eq != '=') eq++;
+        if (eq < lineEnd) {
+            ULONG v = CfgNum(eq + 1, lineEnd, 0xFFFFFFFFUL);
+            ULONG klen = (ULONG)(eq - p);
+            if (v != 0xFFFFFFFFUL) {
+                if (klen == 7 && !strnicmp_(p, "teammin", 7)) nTeamMin = v;
+                else if (klen == 7 && !strnicmp_(p, "teammax", 7)) nTeamMax = v;
+                else if (klen == 5 && !strnicmp_(p, "hpmin", 5))   nHpMin = v;
+                else if (klen == 5 && !strnicmp_(p, "hpmax", 5))   nHpMax = v;
+                else if (klen == 8 && !strnicmp_(p, "interval", 8))nInt = v;
+                else if (klen == 8 && !strnicmp_(p, "bonepath", 8))nBone = v;
+                else if (klen == 8 && !strnicmp_(p, "punchofs", 8)) nPunch = v;
+            }
+        }
+        p = lineEnd;
+        while (p < end && (*p == '\n' || *p == '\r')) p++;
+    }
+
+    if (nTeamMin != g_cfgTeamMin || nTeamMax != g_cfgTeamMax ||
+        nHpMin != g_cfgHpMin || nHpMax != g_cfgHpMax ||
+        nInt != g_cfgInterval || nBone != g_cfgBonePath ||
+        nPunch != g_cfgPunchOfs) {
+        g_cfgTeamMin = nTeamMin; g_cfgTeamMax = nTeamMax;
+        g_cfgHpMin = nHpMin; g_cfgHpMax = nHpMax;
+        g_cfgInterval = nInt; g_cfgBonePath = nBone; g_cfgPunchOfs = nPunch;
+        g_cfgVer++;
+        KF("[cfg] team=%lu~%lu hp=%lu~%lu interval=%lu bonepath=%lu punchofs=0x%X (v%lu)\n",
+           g_cfgTeamMin, g_cfgTeamMax, g_cfgHpMin, g_cfgHpMax,
+           g_cfgInterval, g_cfgBonePath, g_cfgPunchOfs, g_cfgVer);
+    }
+}
+
+static VOID FeedThread(PVOID ctx)
+{
+    static U64   s_ent[SHM_MAXENT];
+    static ULONG s_kind[SHM_MAXENT];
+    static CHAR  s_name[SHM_MAXENT][24];
+    static float s_cam[3];
+    static float s_ang[3];
+    U64   localInst = 0;
+    U64   localCand = 0;
+    static float s_camCand[3];
+    static float s_angCand[2];
+    ULONG tick = 0, nent = 0;
+    K("[mdump] feed thread start\n");
+
+    for (;;) {
+        PEPROCESS proc = g_espProc;
+        U64 modBase = (U64)g_modBase;
+        if (!proc || !TGT_ALIVE() || !modBase) {
+            /* 游戏重启后 g_espProc 会指向已经退出的旧进程，
+             * 这里必须主动重新接管，否则本线程会永远空转（ent 恒为 0）。
+             * Waiter 线程只在启动时接管一次就 break 了，管不到重开游戏。 */
+            if (TryReattach()) modBase = (U64)g_modBase;
+            SleepMs(200);
+            continue;
+        }
+
+        if ((tick % 250) == 0) {
+            U64 arrVa = modBase + RVA_ENTITY_ARRAY;
+            PUCHAR buf;
+            ULONG slots = 0, chunksOk = 0;
+            FeedLoadCfg();
+            localInst = 0; nent = 0;
+            localCand = 0;
+            BOOLEAN camFresh = FALSE;
+            slots = 0; chunksOk = 0;
+            /* 用 MemRead 分块读实体数组，不用 MmCopyVirtualMemory：
+             * 后者在 FeedThread 自己的线程上下文里会失败（同样的调用在
+             * ServeRequests 里却正常），而 MemRead 在两边都验证可用。 */
+            buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x1000, 'fdrB');
+            if (buf) {
+                U64 off;
+                for (off = 0; off < 0x200000; off += 0x1000) {
+                    ULONG k;
+                    if (!NT_SUCCESS(MemRead(proc, arrVa + off, buf, 0x1000))) continue;
+                    chunksOk++;
+                    for (k = 0; k + 0x20 <= 0x1000; k += 0x20) {
+                        U64 inst = *(U64*)(buf + k);
+                        U64 vt = 0;
+                        float c[3];
+                        ULONG kind = 3;
+                        CHAR  nm24[24];
+                        if (!inst || inst < 0x10000 || (inst >> 47)) continue;
+                        slots++;
+                        if (!NT_SUCCESS(MemRead(proc, inst, &vt, 8)) || !vt) continue;
+
+                        /* ===== 本地玩家识别：完全照搬 FindLocal 的判据 =====
+                         * 之前只检查 +0x1F78 是否像个坐标，判据太松，
+                         * 会把 z=1639 的空中实体误判成本地玩家，
+                         * 导致相机错、所有实体距离和投影全错。
+                         * FindLocal 真正的判据是 cam 与 org 的相对关系：
+                         *   dz = cam.z - org.z 必须在 20~120 之间（相机在脚底上方）
+                         *   (cam.x-org.x)^2 + (cam.y-org.y)^2 <= 400^2
+                         * 并优先取 hp>0 && hp<=200 && team 1~60 的那个。
+                         */
+                        {
+                            float c2[3], o2[3];
+                            if (NT_SUCCESS(MemRead(proc, inst + 0x1F78ULL, c2, 12)) &&
+                                NT_SUCCESS(MemRead(proc, inst + 0x376CULL, o2, 12)) &&
+                                c2[0] == c2[0] && c2[1] == c2[1] && c2[2] == c2[2] &&
+                                o2[0] == o2[0] && o2[1] == o2[1] && o2[2] == o2[2] &&
+                                c2[0] > -100000.0f && c2[0] < 100000.0f &&
+                                o2[0] > -100000.0f && o2[0] < 100000.0f &&
+                                !(c2[0] == 0.0f && c2[1] == 0.0f) &&
+                                !(o2[0] == 0.0f && o2[1] == 0.0f)) {
+                                float dzz = c2[2] - o2[2];
+                                float dxy2 = (c2[0]-o2[0])*(c2[0]-o2[0]) + (c2[1]-o2[1])*(c2[1]-o2[1]);
+                                if (dzz >= 20.0f && dzz <= 120.0f && dxy2 <= 400.0f*400.0f) {
+                                    INT32 hp3 = 0, tm3 = 0;
+                                    MemRead(proc, inst + 0x330ULL, &hp3, 4);
+                                    MemRead(proc, inst + 0x340ULL, &tm3, 4);
+                                    BOOLEAN good = (hp3 > 0 && hp3 <= 200 && tm3 >= 1 && tm3 <= 60);
+                                    if (!localInst && good) {
+                                        localInst = inst;
+                                        camFresh = TRUE;
+                                        RtlCopyMemory(s_cam, c2, 12);
+                                        MemRead(proc, inst + 0x1F84ULL, &s_ang[0], 4);
+                                        MemRead(proc, inst + 0x1F88ULL, &s_ang[1], 4);
+                                        s_ang[2] = 0;
+                                        continue;
+                                    }
+                                    if (!localCand && !localInst) {
+                                        localCand = inst;
+                                        camFresh = TRUE;
+                                        RtlCopyMemory(s_camCand, c2, 12);
+                                        MemRead(proc, inst + 0x1F84ULL, &s_angCand[0], 4);
+                                        MemRead(proc, inst + 0x1F88ULL, &s_angCand[1], 4);
+                                    }
+                                }
+                            }
+                        }
+                        if (inst == localInst || nent >= SHM_MAXENT) continue;
+                        if (!ReadEntPos(proc, inst, c)) continue;
+                        FeedClassify(proc, inst, &kind, nm24);
+                        /* 按类型设距离上限：实体数组里的槽位是杂乱顺序，
+                         * 不做距离筛选的话前 128 个名额会被远处无关实体占满，
+                         * 眼前的假人反而推不出去（实测 ent=128 但屏幕上一个框都没有） */
+                        {
+                            float ddx = c[0] - s_cam[0];
+                            float ddy = c[1] - s_cam[1];
+                            float ddz = c[2] - s_cam[2];
+                            float d2  = ddx * ddx + ddy * ddy + ddz * ddz;
+                            float lim = (kind == 0) ? (400.0f * 39.37f) : (150.0f * 39.37f);
+                            /* 只有本帧真的找到本地玩家时才用 s_cam 做距离筛选。
+                             * 否则 s_cam 是上一帧（甚至换图前）的旧位置，
+                             * 会把所有实体都当成「太远」筛掉，导致 ent=0、Ok=0。 */
+                            if (camFresh && s_cam[0] != 0.0f && d2 > lim * lim) continue;
+                        }
+                        s_ent[nent] = inst;
+                        s_kind[nent] = kind;
+                        RtlCopyMemory(s_name[nent], nm24, 24);
+                        nent++;
+                    }
+                }
+                ExFreePoolWithTag(buf, 'fdrB');
+            }
+            if (!localInst && localCand) {
+                localInst = localCand;
+                RtlCopyMemory(s_cam, s_camCand, 12);
+                s_ang[0] = s_angCand[0]; s_ang[1] = s_angCand[1]; s_ang[2] = 0;
+            }
+            KF("[mdump] feed scan mb=0x%llX arr=0x%llX local=0x%llX ent=%lu chunks=%lu slots=%lu ro=%lu wrblk=%lu wrok=%lu\n", modBase, arrVa, localInst, nent, chunksOk, slots, g_readOnly, g_wrBlocked, g_wrDone);
+        }
+
+        if (localInst) {
+            MemRead(proc, localInst + 0x1F78ULL, s_cam, 12);
+            MemRead(proc, localInst + 0x1F84ULL, s_ang, 8);
+            /* recoil: raw punch angles, read-only */
+            {
+                float pv[3];
+                if (NT_SUCCESS(MemRead(proc, localInst + (U64)g_cfgPunchOfs, pv, 12)) &&
+                    pv[0] == pv[0] && pv[1] == pv[1] &&
+                    FabsF(pv[0]) < 90.0f && FabsF(pv[1]) < 90.0f) {
+                    g_punch[0] = pv[0]; g_punch[1] = pv[1]; g_punch[2] = pv[2];
+                    g_recoilOk = 1;
+                } else {
+                    g_recoilOk = 0;
+                }
+            }
+        } else {
+            g_recoilOk = 0;
+        }
+        FeedPublish(proc, localInst, s_cam, s_ang, s_ent, s_kind, s_name, nent);
+        tick++;
+        if ((tick & 63) == 0 && !StillOwner()) {
+            K("[mdump] feed thread superseded, exit\n");
+            return;
+        }
+        SleepMs(g_cfgInterval ? g_cfgInterval : 8);
+    }
+}
+
+
 static VOID EspLoop(PEPROCESS proc, U64 modBase);
 /* ================= 视角推送线程 =================
  * 独立线程每 8ms 读本地玩家的 pitch/yaw 并写 sc_ang.bin
@@ -5481,6 +6498,30 @@ static VOID AngPushThread(PVOID ctx)
             if (NT_SUCCESS(MemRead(proc, inst + 0x1F84ULL, &pitch, 4)) &&
                 NT_SUCCESS(MemRead(proc, inst + 0x1F88ULL, &yaw, 4))) {
                 UCHAR rec[24];
+
+                /* ===== 直接写视角（目标在驱动内完成平滑）===== */
+                if (g_aimOn) {
+                    float dp = g_aimPitch - pitch;
+                    float dy = g_aimYaw - yaw;
+                    float sp, sy;
+                    while (dy >  180.0f) dy -= 360.0f;
+                    while (dy < -180.0f) dy += 360.0f;
+                    sp = dp * g_aimAlpha;
+                    sy = dy * g_aimAlpha;
+                    if (sp >  g_aimMaxStep) sp =  g_aimMaxStep;
+                    if (sp < -g_aimMaxStep) sp = -g_aimMaxStep;
+                    if (sy >  g_aimMaxStep) sy =  g_aimMaxStep;
+                    if (sy < -g_aimMaxStep) sy = -g_aimMaxStep;
+                    pitch += sp;
+                    yaw   += sy;
+                    if (pitch >  89.0f) pitch =  89.0f;
+                    if (pitch < -89.0f) pitch = -89.0f;
+                    while (yaw >  180.0f) yaw -= 360.0f;
+                    while (yaw < -180.0f) yaw += 360.0f;
+                    MemWrite(proc, inst + 0x1F84ULL, &pitch, 4);
+                    MemWrite(proc, inst + 0x1F88ULL, &yaw, 4);
+                }
+
                 float cam[3] = {0,0,0};
                 IO_STATUS_BLOCK io;
                 LARGE_INTEGER off;
@@ -5525,6 +6566,7 @@ static VOID EspLoop(PEPROCESS proc0, U64 modBase0)
     ULONG tick = 0;
 
     KF("[mdump] esp loop start, module=0x%llX\n", modBase);
+    ShmInit();
     for (;;) {
         ULONG h = 0xFFFFFFFF;
         GlowTick(proc);
@@ -5603,7 +6645,7 @@ static VOID EspLoop(PEPROCESS proc0, U64 modBase0)
         if ((tick++ % 120) == 0)
             KF("[mdump] esp tick ok=%lu inst=0x%llX cam=(%.1f,%.1f,%.1f) ang=(%.1f,%.1f)\n",
                f.Ok, f.Inst, f.Cam[0], f.Cam[1], f.Cam[2], f.Ang[0], f.Ang[1]);
-        SleepMs(16);
+        SleepMs(8);
     }
 }
 
@@ -5716,6 +6758,14 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
                 K("[mdump] ExSetTimerResolution not found\n");
             }
         }
+    }
+    ShmInit();
+    DeclareGen();
+    {
+        HANDLE hf = NULL;
+        NTSTATUS stf = PsCreateSystemThread(&hf, THREAD_ALL_ACCESS, NULL, NULL, NULL, FeedThread, NULL);
+        if (NT_SUCCESS(stf) && hf) ZwClose(hf);
+        else KF("[mdump] feed thread failed 0x%X\n", (ULONG)stf);
     }
     st = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Waiter, NULL);
     if (NT_SUCCESS(st) && h) ZwClose(h);

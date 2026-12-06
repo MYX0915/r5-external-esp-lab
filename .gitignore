@@ -29,4 +29,19 @@ refs/*.png
 .vs/
 .vscode/
 Thumbs.db
-desktop.ini
+desktop.ini# 大体积安装包，不纳入版本库（GitHub 单文件上限 100MB）
+tools/NVIDIA_app_*.exe
+tools/*notebook-win10-win11*.exe
+tools/*.exe
+dist/
+obj/build/
+# 可执行文件与构建产物不进版本库（磁盘文件保留）
+*.exe
+*.app
+*.msi
+*.obj
+*.pkg
+*.pdb
+inject-kit/bin/*.exe
+inject-kit/dist/
+inject-kit/share_shake/

@@ -13337,3 +13337,4253 @@ nade-assist.ps1 内的 $script:TraceOn = $true
   → 每帧写 pitch / target / diff / px / ppd
   → 环形缓冲 300 行，便于定位收敛问题
 ```
+
+---
+
+## 187. glowspoof 2 实测证伪（2026-12-02 21:50）
+
+### 187.1 背景
+
+用户提出：物资描边改用点状样式后可以穿墙，而人物不行，
+怀疑是「队伍过滤」这一关可以绕过。据此实现了 `glowspoof 2`：
+不改实体 `m_iTeamNum`，改高亮条目自己的
+`m_highlightTeamIndex(+0x1D4)` / `m_highlightTeamBits(+0x1E4)`，
+期望只影响高亮管线、不污染小队面板与地图。
+
+### 187.2 实测数据（真实对局，60 个玩家类实体）
+
+```
+本地玩家 (team=2)      敌人 (team=13)
+m_highlightTeamIndex    -1              -1
+m_highlightTeamBits      0               0
+m_iTeamNum               2              13
+```
+
+**两边的高亮队伍字段本来就完全相同**，模式 2 把本地玩家的值（-1/0）
+复制给敌人，等于什么都没改。
+
+### 187.3 根因
+
+```
+m_highlightTeamIndex / m_highlightTeamBits 是「后置过滤器」：
+  · 在高亮采集之后过滤，不参与「友方 / 敌方」渲染分支的选择
+  · 默认值 -1 / 0 表示不限
+
+渲染分支的选择依据是 m_iTeamNum：
+  同队 → 友方分支（穿墙）
+  异队 → 敌方分支（深度测试）
+```
+
+### 187.4 这其实是已记录过的结论
+
+`docs/highlight_reference.md` 第 59 / 74 行早已写明：
+
+```
+| 改 teamIndex/Bits = 0 就能解除队伍过滤 | 完全无效；必须改 m_iTeamNum | ❌ 资料有误 |
+✗ 只改 teamIndex(+0x1D4) / teamBits(+0x1E4) → 完全无效果
+```
+
+`docs/uc-question-squad-ui.md` 第 50 行（英文问询稿）同样记录。
+
+本次是重复实现了一个已证伪方案，教训：**动手前先查仓库里的"已证伪"清单**。
+
+### 187.5 最终结论
+
+```
+必须改 m_iTeamNum，没有干净替代方案。
+m_iTeamNum 被四个系统共用：
+  高亮管线 / 小队面板 / 小地图 / 大地图
+所以 UI 污染是这个方案的必然代价，无法隔离。
+```
+
+`glowspoof 2` 代码保留（无害），但标记为无效；
+默认仍用 `glowspoof 1`。
+
+### 187.6 顺带修复
+
+`lib/game.ps1` 在实体列表为空（大厅）时会抛异常，
+已加空集合保护（40b2d87 → 60b2d87）。
+
+---
+
+## 188. 为什么人物没法复用武器的穿墙方案（2026-12-02 22:20）
+
+### 188.1 问题
+
+武器/物资描边改 row 就能穿墙，而人物改 row 不能。
+用户提出：能否把武器那套（row 20 穿墙配方）复用到敌人身上，
+从而避开 m_iTeamNum 伪装带来的 UI 污染。
+
+### 188.2 实测：写入通道本身正常，但字段归属不同
+
+对同一实体（0x22624BEB0，team=13）逐个字段写入并回读：
+
+```
+写 contexts[2] (+0x2A2)  FF → AB     ✓ 写入保持
+写 contexts[0]/[1] (20,20)           ✗ 立刻被改回 (50,50)
+写 m_iTeamNum (+0x340)   13 → 13     ✓ 写入保持
+```
+
+**结论：玩家实体的 `contexts[0]` / `contexts[1]`（高亮行号）由引擎每帧重算，外部写入会被立即覆盖。**
+
+### 188.3 这解释了武器与人物的根本差异
+
+```
+武器 / 物资
+  contexts 引擎不管 → 我们写进去就保持
+  → 改 row 的 functionBits 就能换成穿墙配方 ✓
+
+人物
+  contexts[0]/[1] 引擎每帧重算成 50
+  → 外部写什么都留不住
+  → 行号根本轮不到我们决定 ✗
+```
+
+对照驱动代码也一致：`WeaponTick` 与 `GlowSysTick` 写实体 contexts 的代码
+完全相同（都是 `blk[0]=row; blk[1]=row; ...`），
+但只有武器那条路真的生效。
+
+### 188.4 唯一能用的杠杆
+
+```
+m_iTeamNum 不参与每帧重算 → 写入保持
+且它是渲染分支（友方/敌方）的唯一判据
+→ 想要人物穿墙，只能改 m_iTeamNum
+→ m_iTeamNum 被高亮 / 小队面板 / 小地图 / 大地图共用
+→ UI 污染无法避免
+```
+
+### 188.5 row 50 本身的配置是正确的
+
+```
+row 50: functionBits = 0xC040670F  → [0F 67 40 C0]
+        0x0F insideFunction=15   ✓
+        0x67 void_vision_self    ✓
+        0xC0 postProcess         ✓
+        原生 farFadeDist = 1200 单位 = 30 米  ← 这个偏小，
+        远处敌人会因为淡出完全看不见，需要时把它调大
+```
+
+**注意**：`farFadeDist = 1200` 意味着 30 米外描边完全淡出。
+实际使用中如果发现远处敌人没描边，先查这个值，不要误判成"穿墙失效"。
+
+### 188.6 附带发现：扫描技能的红色描边不是 row 50
+
+把 row 50 改成洋红色后，被扫描敌人的红色描边不变，
+说明扫描技能的轮廓走的是另一套系统（RUI / 客户端后处理），
+不读实体的 highlight contexts。
+
+这条线索如果继续挖，可能是「不靠改队伍实现敌方穿墙」的唯一剩余方向，
+但它和头顶血条同属 ReconScan / RUI 体系，难度同级。
+
+---
+
+## 189. 「干净穿墙」为什么只能走 ReconScan RUI（2026-12-02 22:50）
+
+### 189.1 两套渲染系统完全独立
+
+```
+普通 Highlight 管线（row 0~127）
+  实体 contexts[0]/[1] 指定行号 → 行里配置 functionBits/颜色/淡出
+  玩家实体：contexts 由引擎每帧重算，外部写入留不住
+  受 m_iTeamNum 影响渲染分支（友方穿墙 / 敌方深度测试）
+
+ReconScan RUI 管线（侦查技能轮廓）
+  独立的 Squirrel RUI 后处理系统
+  不读 m_iTeamNum，不读实体 contexts
+  天生产穿墙，且不污染小队面板 / 小地图 / 大地图
+  顺带绑定敌人血条 UI（同一套系统）
+```
+
+**实测印证**：把 row 50 改成洋红色后，
+被扫描敌人的红色轮廓**完全不变** → 两套系统互不干扰。
+
+### 189.2 哪些技能走 ReconScan RUI
+
+```
+寻血猎犬「诸神之眼」/ 大招
+希尔 战术技能
+Crypto 无人机扫描
+Vantage 被动
+```
+
+都是同一套系统的不同触发入口。
+
+### 189.3 为什么外部驱动做不了
+
+```
+① RUI 对象挂在 Squirrel 脚本虚拟机里，不在 netvar 偏移表
+② 需要：遍历 Squirrel VM 实例 → 找到 reconScanRUIs 数组
+        → 拿到 RUI 实例 → 控制 isVisible / lifetime
+③ 版本更新极易失效（脚本层结构变化频繁）
+④ 靶场 Dummy 有 IsPlayer() 过滤，轮廓能出但血条 RUI 不创建
+   → 只能在真实对局里调试，迭代成本极高
+⑤ 社区无公开稳定成品，只有少量私有项目在研究
+```
+
+### 189.4 三条路线取舍
+
+| 方案 | 穿墙 | UI 干净 | 工作量 | 状态 |
+|---|---|---|---|---|
+| 模式 1（改 m_iTeamNum） | ✅ | ❌ | 已完成 | **日常使用** |
+| ReconScan RUI | ✅ | ✅ | 大工程 | 长期目标 |
+| 放弃人物穿墙 | ❌ | ✅ | 0 | 备用 |
+
+### 189.5 缓解手段（不能根除）
+
+```
+① 每帧写 m_iTeamNum 用于高亮，渲染完成后立刻写回真实值
+   局限：游戏 tick 与渲染 tick 不同步 → 偶发 UI 闪烁
+② Hook 小地图 / 小队面板的读取函数，过滤伪造实体
+   局限：属进程内 Hook，外部驱动实现困难
+```
+
+**公开资料中不存在「普通 highlight 管线 + 人物穿墙 + 零 UI 污染」的成熟方案。**
+
+### 189.6 一个容易被忽略的事实
+
+```
+如果只是「对局中想干净地看敌人穿墙轮廓」
+——选侦查类传奇按技能就有了
+
+这是游戏原生机制，不需要任何逆向或驱动
+外部工具的价值在于「不按技能也能触发」
+```
+
+### 189.7 下一步（若要推进 RUI 路线）
+
+```
+前置：修扫描能力
+  · findptrs 损坏（sections=0），需修 PE 节表解析
+  · find32/find64 全内存扫描 46~97 秒，需跳过未提交区域
+  · rui-find.ps1 差分工具已就绪，但依赖上述扫描
+
+已确认的 RUI 入口（forum 原文）
+  player.p.reconScanRUIs                       玩家实体的脚本数组
+  ReconScan_ShowHudForTarget(player, enemy, false)   引擎注册函数
+```
+
+---
+
+## 190. ReconScan RUI 路线的工作量与可行性评估（2026-12-02 23:00）
+
+### 190.1 现有资源盘点
+
+**已有**
+
+```
+✅ 完整 Squirrel 源码（refs/squirrel 的 VPK 内解出）
+     th_func_seer_health_esp 完整实现
+     ReconScan_ShowHudForTarget / RemoveHudForTarget 调用方式
+     RuiCreate / RuiTopology_CreatePlane 用法参考
+✅ 驱动原语 rdm / wrm / ang 推送
+✅ 用户态库 lib/drv.ps1 + lib/game.ps1
+✅ 相关偏移 m_scriptName=0x590 / m_scriptNameIndex=0x588 / m_scriptNetData=0x69C
+✅ rui-find.ps1 差分定位工具
+```
+
+**已确认的 Squirrel API（源码原文）**
+
+```squirrel
+void function th_func_seer_health_esp()
+{
+    entity player = GetLocalClientPlayer();
+    int team = player.GetTeam();
+    array<entity> enemies = GetPlayerArrayOfEnemies(team);
+
+    foreach( entity enemy in enemies ) {
+        if(IsValid(enemy) && enemy.IsPlayer() && IsAlive(enemy) && enemy != player) {
+            bool inList = (enemy in player.p.reconScanRUIs);
+            float dis = Distance(player.GetOrigin(), enemy.GetOrigin());
+            if(!inList) {
+                if(dis < draw_dis)
+                    ReconScan_ShowHudForTarget(player, enemy, false);
+            }
+            else if(dis > draw_dis && inList && player.p.reconScanRUIs[enemy] != null)
+                ReconScan_RemoveHudForTarget(player, enemy);
+        }
+    }
+    wait 1.0;
+}
+```
+
+**缺少的**
+
+```
+❌ 实体 → Squirrel 脚本实例 的偏移（不在 netvar 表）
+❌ SQTable / SQArray 内存布局解析
+❌ 扫描工具：findptrs 损坏（sections=0），find32 全内存 46~97 秒
+❌ 靶场验证不了（Dummy 被 IsPlayer() 拦，只能真实对局调试）
+```
+
+### 190.2 分阶段工时估算
+
+| 阶段 | 内容 | 工时 | 风险 |
+|---|---|---|---|
+| ① 修扫描基建 | findptrs PE 解析；find32 跳过未提交区域 | 2~4 h | 低 |
+| ② 定位脚本实例 | 实体 → script scope 偏移 | 4~8 h | 中 |
+| ③ 解析 reconScanRUIs | SQTable 节点、枚举、增删 | 8~16 h | 高 |
+| ④ 让 RUI 真正创建 | 光塞数组可能不够，可能需调引擎函数 | 8~16 h | 高 |
+
+```
+乐观：3~4 个工作日
+现实：1~2 周（含反复重启、版本适配）
+悲观：两周后发现第④阶段必须进程内调用，推倒重来
+成功率估计：40~60%
+```
+
+**最大风险在阶段 ④**：往 `reconScanRUIs` 数组加条目 ≠ RUI 被创建，
+实例化可能发生在 `ReconScan_ShowHudForTarget` 内部。
+
+### 190.3 三个务实方案
+
+**方案 A：低成本改善模式 1 的 UI 污染（30 分钟）**
+
+```
+GlowSysTick 只伪装最近的 N 个敌人（比如 3 个）
+→ 小队面板只多 3 条，而不是 30 条
+→ 改动小、立刻见效
+```
+
+**方案 B：人物穿墙用原生机制（零成本）**
+
+```
+选侦查类传奇（寻血猎犬 / 希尔 / Crypto / Vantage）
+按技能就得到干净的穿墙轮廓
+这是游戏原生机制，不需要逆向
+```
+
+**方案 C：RUI 当长期研究**
+
+```
+不要指望短期出成果
+推进顺序：先做阶段①（修扫描基建），它对其他研究也有价值
+```
+
+### 190.4 建议
+
+```
+日常使用：方案 A + B
+  A 立刻改善污染程度，B 提供干净穿墙的替代方案
+
+长期研究：方案 C
+  先把扫描基建修好，再决定要不要投入阶段②
+```
+
+---
+
+## 191. 扫描技能的内存行为实测（2026-12-02 23:20）
+
+### 191.1 实验方法
+
+新增 `scan-capture.ps1`：用 `rdm` 原语 100ms 一帧连续读取实体内存，
+按 Q 的时刻落在采集区间内即可，事后回放找变化点。
+（比 A/B 两次 dump 可靠，不需要精确卡 3 秒窗口。）
+
+### 191.2 对目标假人（0x118D8C980）的观察
+
+按 Q 后第 34 帧，以下字段同时变化：
+
+```
++0x01C8  0x00000000 → 0x3F000000   0.5f
++0x01CC  0x00000000 → 0x7F7FFFFF   float 最大值
++0x01D4  0xFFFFFFFF → 0xFFFFFF2C   m_highlightTeamIndex   ← 关键
++0x01DC  0xFFFFFFFF → 0xFFFFFF2C   （TeamIndex 副本）
++0x01E4  0x00000000 → 0x00002000   m_highlightTeamBits    ← 关键
++0x0204  0x00000000 → 0x00002000   （TeamBits 副本）
++0x02A0  0xFF45FFFF → 0xFFFFFFFF   m_highlightGenericContexts
++0x02A4  0xFF45FFFF → 0xFFFFFFFF
+```
+
+**重要：实体上没有任何新指针出现**，全部是数值字段。
+
+### 191.3 手动复现失败
+
+把上述值手动写入另一个未被扫描的假人（0xAD5D15A0）：
+
+```
+TeamIndex = 0xFFFFFF2C   ✓ 写入保持
+TeamBits  = 0x00002000   ✓
++0x204    = 0x00002000   ✓
++0x1DC    = 0xFFFFFF2C   ✓
+contexts  = 0xFFFFFFFF   ✓
+```
+
+结果：**假人没有出现任何轮廓**。
+
+### 191.4 结论
+
+```
+扫描 = ① 改实体高亮字段  ② 创建 RUI 对象
+只做 ① 不足以产生轮廓 → 轮廓是 RUI 渲染的
+```
+
+所以 glowspoof 2 即使写对值也没用，因为缺了 RUI 实例。
+
+### 191.5 对玩家实体的观察
+
+扫描生效/过期期间读玩家 0x4000 字节 × 100 帧：
+
+```
++0x02A0  帧10   0x08FF1C08 → 0x08FF1C32   contexts[0]: 0x08 → 0x32(50)
++0x02A8  帧10   0 → 1                     focused
++0x02AC  帧10   0 → 1.0f                  fadeDuration
++0x35C8  帧15   0 → 0x2AE4AE68            ★ 出现新指针（候选）
+```
+
+`+0x35C8` 是 RUI 对象或 reconScanRUIs 的候选位置，
+但单次观察不足以定论，需要多次实验验证。
+
+### 191.6 下一步
+
+```
+① 重复采集玩家内存 3~5 次，确认 +0x35C8 是否每次都变化
+② 若稳定：读该指针，看是不是 Squirrel 表/数组
+③ 若是：解析表结构，找 key=敌人 的条目
+④ 找到后尝试直接创建条目（可能仍需调引擎函数）
+```
+
+### 191.7 新增工具
+
+`inject-kit/scan-capture.ps1`
+连续快照差分，参数 `-Inst` `-Size` `-Count` `-IntervalMs` `-DumpFrames`
+
+---
+
+## 192. 拦截实验定论：扫描轮廓由 RUI 驱动，实体字段无效（2026-12-02 23:30）
+
+### 192.1 实验设计
+
+训练场 4 个假人（team=97），先记录扫描前的完整高亮状态：
+
+```
+全部一致：TeamIndex=0xFFFFFFFF  TeamBits=0  +0x204=0
+          contexts=0xFFFFFFFF   focused=0   fade=0
+```
+
+然后：
+
+```
+① 用户按 Q 扫描
+② 脚本每 40ms 轮询 4 个假人的 TeamBits
+③ 一旦检测到非零 → 进入「压制模式」
+④ 持续 6 秒把【假人 1】的 TeamBits/+0x204 反复清零
+⑤ 其余 3 个假人不做任何干预，作为对照
+```
+
+### 192.2 实测结果
+
+```
+32.8 秒：四个假人 TeamBits 同时变为 0x4
+压制阶段：10 次写入（Drv-WriteBatch 有 ACK 等待，实际约 600ms 一轮）
+用户观察：假人 1 的轮廓【依然存在】，与另外三个无差异
+```
+
+### 192.3 结论
+
+```
+扫描轮廓 ≠ 实体高亮字段驱动
+把 TeamBits 清零不能让轮廓消失
+→ 轮廓由 RUI 对象渲染，实体字段只是「被标记」的状态记录
+```
+
+### 192.4 两个不同的标记位
+
+```
+0x0004 = bit 2     某类扫描/标记
+0x2000 = bit 13    另一类扫描/标记
+```
+
+两种位可能对应不同样式的轮廓（红色人形轮廓 vs 黄色菱形标记 + 描边），
+但都不控制渲染本身。
+
+### 192.5 混淆因素已排除
+
+```
+glowsys 当时是 ON（团队 2，300 米），但 4 个假人的 m_iTeamNum 仍是 97
+→ 我们的系统没有给假人上色
+→ 截图里的黄色轮廓确实是游戏扫描产生的
+→ 实验结论有效
+```
+
+### 192.6 RUI 路线的完整边界（本日最终结论）
+
+```
+✅ 已知：扫描写实体哪些字段、写什么值（精确到字节）
+✅ 已知：只写字段不产生轮廓（手动复现失败）
+✅ 已知：轮廓由 RUI 渲染
+✅ 已知：实体不引用 RUI —— 玩家实体 64KB 范围内无任何扫描痕迹
+              （两次采集 + 一次对照实验确认 +0x35C8 与扫描无关）
+❌ 缺少：定位 Squirrel VM 的手段
+❌ 缺少：驱动的字符串扫描原语（find32/find64 只能搜数值）
+
+### 下一步唯一可行路径
+
+给驱动加 findstr 原语：
+  findstr <hex字节>   在已提交内存里搜字节串
+  → 搜 "reconScanRUIs" 的 ASCII
+  → 找到字符串地址
+  → 用 xref 反向找谁引用这个字符串
+  → 那就是 Squirrel 表的 key
+  → 顺着找到 table → 找到 RUI 对象
+
+预估：findstr 本身 2~3 小时（含扫描速度优化），
+      之后定位 RUI 还需要 1~2 周的反复实验。
+```
+
+### 192.7 新增工具
+
+```
+inject-kit/scan-capture.ps1     连续快照差分
+inject-kit/scan-verify.ps1      玩家内存重复采集（含对照运行）
+inject-kit/scan-intercept.ps1   扫描瞬间检测并清除字段
+inject-kit/scan-intercept2.ps1  检测后持续压制指定实体（本实验用）
+```
+
+---
+
+## 193. findstr 上线：成功定位 Squirrel 字符串驻留表（2026-12-03 00:00）
+
+### 193.1 驱动新增 findstr 原语
+
+```
+命令: findstr <ascii text>
+例:   findstr reconScanRUIs
+
+实现要点（相比原有 find32/find64）
+  按字节模式匹配，不受 4/8 字节对齐限制
+  保护属性放宽到 0x02/0x04/0x08/0x20/0x40/0x80
+    字符串常量通常在 .rdata（只读），FindVal 只扫 0x04 会漏掉
+  单次拷贝 4MB（FindVal 1MB），减少 ZwQueryVirtualMemory 往返
+  最多 256 命中，输出 C:\ProgramData\sc_findstr.txt
+```
+
+实测：扫 64GB 约 110 秒。
+
+### 193.2 首次运行结果
+
+```
+findstr reconScanRUIs
+→ hits=27（第一次，游戏运行较久时）
+→ hits=1 （第二次，状态变化后）
+```
+
+命中地址全部落在 0x11xxxxxx / 0x29xxxxxx 堆区。
+
+### 193.3 Squirrel 字符串驻留表结构（已解出）
+
+```
+每条记录 16 字节对齐、变长:
+
+  +0x00  u32   refcount (实测为 1)
+  +0x04  u64   hash
+  +0x0C  u32   字符串长度（字节数，不含结尾 0）
+  +0x10  chars 字符串内容，不足 16 字节按 16 对齐补零
+
+相邻记录首尾相接。
+```
+
+实测样本：
+
+```
+0x114F3654  refcount=1  hash=0x7E8A0335CF3F39DC  len=0x14(20)  "classActuallyChanged"
+0x114F3694  refcount=1  hash=0x6163536F4143EA9C  len=0x0D(13)  "reconScanRUIs"
+```
+
+**`reconScanRUIs` 的字符串对象位置：chars 在 0x114F36A4，记录头在 0x114F3694。**
+
+### 193.4 命中数量会变化
+
+两次运行命中数 27 → 1，说明字符串驻留表会随游戏状态重建/回收，
+定位时不能硬编码地址，必须每次重新 findstr。
+
+### 193.5 下一步
+
+```
+目标：从字符串 → Squirrel 表
+
+难点：字符串只是「名字」，真正的表是 player 脚本作用域里的一个 SQTable
+      需要：
+        ① 玩家实体的 Squirrel 脚本实例偏移（不在 netvar 表）
+        ② SQTable 布局（bucket 数组 + 链表节点 [key, value]）
+        ③ 名字到表的解析发生在 Squirrel VM 内部
+
+可行路径：
+  A. xref 反查：搜索指向字符串对象的指针 → 找到引用它的代码/数据结构
+  B. 找 VM 根：模块数据段的 Squirrel VM 全局指针 → root table → 逐层下钻
+  C. 从实体侧：先用 find64 搜实体实例地址，看堆里哪里有以实体为 key 的表
+     （该表极可能同时含 reconScanRUIs 条目）
+```
+
+### 193.6 工具状态
+
+```
+驱动 bin/mdump.sys  128512 字节  23:39:46
+  新增 findstr（本次重启后生效，已实测通过）
+  rdm / wrm / ang 推送 均正常
+
+文档第 193 节
+```
+
+---
+
+## 194. xref 定位实体引用（2026-12-03 00:15）
+
+### 194.1 xref 的性能优势
+
+```
+xref <base> <size> <value>   扫 48MB 只需 1 秒
+find64 <value>               扫 64GB 需要约 110 秒
+```
+
+做「监视类」实验（反复采样看变化）应该优先用 xref，find64 只适合一次性全盘搜索。
+
+### 194.2 find64 的 bug（已修）
+
+`FindVal` 的 64 位分支里有一句硬编码判断：
+
+```c
+if (v > 0x00007FF000000000ULL && v < 0x0000800000000000ULL) {
+    if (v == value) { ...记录... }
+}
+```
+
+只报告落在模块地址范围（0x7FF0...0x8000）的命中，原本用于「找代码指针」。
+结果搜堆地址（如实体实例 0x131592C60）永远 `hits=0`。
+已移除该限制。
+
+### 194.3 findstr 支持十六进制（新增）
+
+```
+findstr reconScanRUIs        ASCII 模式
+findstr 0x602C5931           十六进制模式，可搜二进制特征
+```
+
+### 194.4 实测：假人实体 0x131592C60 的引用
+
+```
+区域 0x1100_0000 - 0x1400_0000   命中 1 处: 0x13BD97C8
+区域 0x1400_0000 - 0x1800_0000   命中 1 处: 0x15202338
+区域 0x2800_0000 - 0x2C00_0000   0 处
+区域 0x2C00_0000 - 0x3000_0000   0 处
+区域 0x1000_0000 - 0x1100_0000   0 处
+```
+
+### 194.5 两处引用的性质
+
+**0x13BD97C8 —— 脚本层实体列表（stride 8）**
+
+```
+0x13BD97C8  0x131592C60   ← 目标假人
+0x13BD97D0  0x1256EC690
+0x13BD97D8  0x1257A3710
+0x13BD97E0  0x133D34EE0   ← 另一个假人
+0x13BD97E8  0x1257883E0
+0x13BD97F0  0x133EBE760   ← 第三个假人
+```
+
+连续 8 字节指针数组，含全部假人与其他实体。
+
+**0x15202338 —— 脚本层 array<entity>**
+
+```
+0x15202308  → 0x15202328        (自引用 / 共享头)
+0x15202310  0x40                 (容量 64)
+0x15202318  0xFFFFFFFFFFFFFFFF
+0x15202328  0xEF514120
+0x15202330  0xEF5144E8
+0x15202338  0x131592C60         ← 目标假人
+0x15202340  0x131303028
+0x15202350  0x7FF7E5CB27A0      模块内指针（Squirrel 类型信息）
+```
+
+疑似 `GetPlayerArrayOfEnemies()` 返回的数组。
+
+### 194.6 xref 监视实验：扫描时是否多出引用
+
+脚本 `xref-watch.ps1`：每轮 xref 扫描 48MB 并记录命中列表，共 25 轮。
+
+```
+结果：25 轮全部 hits=1 [13BD97C8]，没有出现第二处引用
+```
+
+两种解释：
+
+```
+A. 扫描没有真正触发（技能冷却 / 未按到）
+B. reconScanRUIs 不存实体指针，而是存实体索引 / 句柄 / 网络 id
+```
+
+待验证。若是 B，则需要换思路：不能靠「搜实体地址」定位该表。
+
+### 194.7 新增工具
+
+```
+inject-kit/xref-watch.ps1   循环 xref 并记录命中列表变化
+  参数 -Value / -Base / -Size / -Rounds
+```
+
+---
+
+## 195. Squirrel 字符串对象与引用追踪（2026-12-03 00:15）
+
+### 195.1 字符串驻留表结构二次验证
+
+字符串表会随游戏状态重建，地址会变，但 hash 由内容决定，保持恒定：
+
+```
+第一次: chars@0x114F36A4   hash=0x6163536F4143EA9C  len=13
+第二次: chars@0x14905BE4   hash=0x6163536F4143EA9C  len=13   ← 完全相同
+```
+
+结构（再次确认）：
+
+```
+objBase +0x00  u32  refcount = 1
+objBase +0x04  u64  hash（内容哈希）
+objBase +0x0C  u32  长度 = 13
+objBase +0x10  chars "reconScanRUIs\0\0\0"
+```
+
+即 `objBase = chars - 0x10`。
+
+### 195.2 引用追踪结果：0 处
+
+```
+xref 0x14905BD4（字符串对象基址）
+  0x1400_0000 + 64MB   hits=0
+  0x1100_0000 + 64MB   hits=0
+  0x1800_0000 + 64MB   hits=0
+覆盖 0x1100_0000 ~ 0x1C00_0000 共 176MB，全部无引用。
+```
+
+### 195.3 结论：Squirrel 表是惰性创建的
+
+```
+字符串被 intern 是因为脚本编译后标识符常驻字符串表
+但 player.p.reconScanRUIs 这个表对象
+只在扫描技能第一次触发时才创建
+→ 没触发过 → 没有对象持有这个 key → 引用数为 0
+```
+
+**这解释了为什么之前用实体指针搜索也找不到**：
+表本身还不存在，自然没有以实体为 key 的节点。
+
+### 195.4 下一步的正确做法
+
+```
+前提：必须先让扫描技能真的触发一次，让表被创建
+然后立刻（3 秒窗口内）：
+  ① findstr reconScanRUIs  → 拿字符串对象地址
+  ② xref 搜该地址 → 应出现 1~2 处引用（表节点的 key 字段）
+  ③ 读该节点的相邻字段 → 就是 SQTable 指针
+  ④ 读 SQTable → bucket 数组 → 节点链表 → [key=实体, value=RUI]
+
+难点：findstr 要 110 秒，扫描只持续 3 秒
+→ 必须先把字符串地址拿到（可缓存），再在扫描瞬间做 xref（1 秒内可完成）
+→ 字符串地址在表重建前是稳定的，可以复用
+```
+
+### 195.5 当前驱动能力
+
+```
+findstr <ascii|0xhex>   全内存字节模式扫描（64GB / 110 秒）
+find64 <value>          全内存 8 字节搜索（已修复地址范围限制，待重启生效）
+xref <base> <size> <v>  指定区域 8 字节搜索（48MB / 1 秒）← 监视实验首选
+rdm / wrm               批量读写
+ang                     视角与相机推送（100Hz）
+```
+
+### 195.6 已确认的实体引用位置
+
+```
+0x13BD97C8   脚本层实体列表（stride 8，含全部假人）
+0x15202338   脚本层 array<entity>（容量 64，带 Squirrel 类型指针）
+```
+
+两处都与扫描无关（扫描前后引用数不变）。
+
+### 195.7 扫描会设的 TeamBits 位
+
+```
+0x0004   bit 2
+0x0100   bit 8
+0x2000   bit 13
+```
+
+三种不同位，分别对应不同的扫描/标记类型。均不控制轮廓渲染（已用拦截实验证实）。
+
+---
+
+## 196. RUI 研究进度总览（2026-12-03 00:20，commit 5065c13）
+
+### 196.1 已完成链条
+
+```
+① 驱动新增 findstr 字符串扫描原语        ✅ 64GB / 110 秒
+② 检索 "reconScanRUIs" 字符串对象        ✅ 解出驻留表结构
+③ 结构二次校验                          ✅ hash 由内容决定，地址变 hash 不变
+④ xref 检索字符串引用                   ❌ 0 命中 → 证实惰性实例化
+⑤ xref 检索实体引用                     ✅ 2 处（实体列表 / 脚本数组），与扫描无关
+⑥ 时序联动采样脚本                      ✅ scan-xref-sync.ps1
+```
+
+### 196.2 核心结论
+
+```
+reconScanRUIs 不是常驻的 Squirrel 哈希表
+仅在扫描技能首次执行时，由 Squirrel VM 惰性实例化
+
+→ 表未创建时，没有任何代码引用该字符串对象
+→ 任何「开局提前检索」的思路都不会命中
+→ 采样必须落在技能生效后的 3 秒窗口内
+```
+
+这一条解释了此前所有尝试（实体字段写入、实体指针搜索、提前 xref）全部失败的共同根因。
+
+### 196.3 下一阶段实验流程
+
+```
+前提：字符串对象地址可缓存（SQTable 销毁重建前稳定）
+
+1. 对局内释放一次扫描技能，触发表实例化
+2. 3 秒窗口内 xref 检索该字符串对象地址（约 1 秒）
+   预期命中 1~2 处引用
+3. 读引用点的相邻字段 → 取出 SQTable 指针
+4. 解析 SQTable：bucket 数组 + 链表节点
+5. 解析节点：[key = 实体句柄][value = RUI 对象]
+6. 摸清布局后封装 AddTarget，手动向该表注册目标实体
+```
+
+### 196.4 进度跟踪
+
+| 阶段 | 状态 |
+|---|---|
+| ① findstr 底层扫描原语 | ✅ 完成 |
+| ② reconScanRUIs 字符串定位与结构解析 | ✅ 完成 |
+| ③ SQTable 节点定位 | ⏳ 下一轮实验 |
+| ④ SQTable 完整布局逆向 | ⏳ |
+| ⑤ RUI 对象增删封装 | ⏳ |
+
+### 196.5 下一轮的操作简化
+
+```
+对局内释放一次扫描技能
+→ 立刻 xref 检索字符串对象地址
+→ 直接尝试完成 SQTable 节点定位
+```
+
+所需前置：只按一次技能键，其余全部由脚本自动完成。
+
+### 196.6 本轮新增/修改文件
+
+```
+驱动
+  test/mdump.c            findstr（新） / find64 地址范围修复 / findstr hex 模式
+  bin/mdump.sys           129024 字节（hex 与 find64 修复版待重启生效）
+
+脚本
+  scan-capture.ps1        连续快照差分
+  scan-verify.ps1         玩家内存重复采集（含对照运行）
+  scan-intercept.ps1      扫描瞬间检测
+  scan-intercept2.ps1     检测后持续压制指定实体
+  scan-xref-sync.ps1      检测 TeamBits 变化并立即 xref（本阶段主力工具）
+  xref-watch.ps1          循环 xref 并记录命中变化
+
+文档
+  主文档第 187~196 节
+
+---
+
+## 197. 关键认知：靶场扫描不走 reconScanRUIs（2026-12-03 00:33）
+
+### 197.1 实验：扫描触发瞬间搜字符串对象引用
+
+```
+字符串对象 0x14905BD4（refcount=1, hash=0x6163536F4143EA9C, len=13）
+基线 TeamBits=0x0
+第 678 轮（35.1 秒）检测到 TeamBits=0x100 → 扫描确实生效
+
+扫描期间 xref 字符串对象：
+  0x1400_0000+64MB   0 hits
+  0x1100_0000+64MB   0 hits
+  0x1800_0000+64MB   0 hits
+```
+
+### 197.2 补测：搜字符串的 hash 值
+
+```
+xref 0x6163536F4143EA9C
+  0x1400+64MB  hits=1  [0x14905BD8]   ← 就是字符串对象自身内部（objBase+4）
+  其余 5 个区域全部 0
+```
+
+hash 只存在于字符串对象内部，没有任何其他地方记录它。
+
+### 197.3 结论：靶场的扫描不走 Squirrel 的 ReconScan
+
+```
+原因：脚本层的 foreach 循环里有 enemy.IsPlayer() 判断
+      Dummy 的 IsPlayer() 返回 false
+      → Squirrel 直接跳过，不做任何登记
+      → reconScanRUIs 表永远不会被创建
+      → 字符串对象永远无人引用
+
+用户看到的假人红色/黄色轮廓
+  = 引擎 C++ 层自己的高亮（技能命中 NPC 也会画）
+  ≠ Squirrel 的 ReconScan RUI
+这也解释了为什么假人只有轮廓、没有血条 —— 血条是 RUI 的一部分
+```
+
+### 197.4 这对实验设计的重大修正
+
+```
+靶场可做：
+  引擎高亮机制、TeamBits 位的语义、轮廓样式差异
+  实体字段写入实验、拦截实验
+
+靶场不可做：
+  reconScanRUIs 相关的一切
+  ReconScan_ShowHudForTarget 的一切
+  血条 RUI 的一切
+
+→ 阶段 ③（SQTable 节点定位）必须在真实对局完成
+```
+
+### 197.5 真实对局下的实验方案
+
+```
+难度：对局内需要遇到敌人、且扫描技能可用
+     一局约 20 分钟，机会有限
+
+提高成功率的关键：把采样做成「全自动待命」
+  ① 预先 findstr 拿到字符串地址（可缓存）
+  ② 脚本持续轮询我方是否释放了扫描技能
+     检测方式：读我方某个技能状态字段，或
+               检测任意敌人实体的 TeamBits 变化
+  ③ 一旦触发 → 立刻 xref 字符串对象（1 秒内完成）
+  ④ 命中后自动 dump 并落盘
+
+这样只要对局里按一次技能就能抓到，不需要人工卡时机。
+```
+
+### 197.6 当前状态
+
+```
+阶段① findstr 原语                    ✅ 完成
+阶段② 字符串定位与结构解析             ✅ 完成
+阶段③ SQTable 节点定位                ⏳ 需真实对局
+阶段④ SQTable 布局逆向                ⏳
+阶段⑤ RUI 增删封装                    ⏳
+```
+
+---
+
+## 198. 真实对局待命脚本完成（2026-12-03 00:25）
+
+### 198.1 rui-standby.ps1
+
+真实对局专用。靶场的 Dummy 会被脚本层 `IsPlayer()` 过滤，
+所以 reconScanRUIs 只可能出现在真实对局，本脚本为该场景设计。
+
+```
+入口: rui-standby.cmd（纯 ASCII 批处理，双击即可）
+参数: -Minutes 25 -PollMs 30 -Vtable <可选> -StrObj <可选>
+
+流程
+  ① 校验缓存的字符串对象（chars-0x10），失效则自动 findstr 重新定位
+  ② 基线 xref 三段区域（各 64MB）
+  ③ 每 20 秒刷新敌人列表（驱动 findlocal + vtable 过滤）
+  ④ 批量轮询所有敌人的 m_highlightTeamBits(0x1E4)，间隔 30ms
+  ⑤ 任意敌人 TeamBits 变化 → 立即 xref 字符串对象
+  ⑥ 出现新引用 → 自动 dump 命中点 ±0x30 并落盘
+
+日志: C:\ProgramData\rui_standby.log
+```
+
+### 198.2 本轮修掉的三个 bug
+
+**① Drv-ModuleBase 返回 0**
+
+```powershell
+# 原实现：Get-Content -Tail 600 里找 module= 行
+# 日志被 esp tick / glowrow 刷满，module 行早就滚出 600 行外
+# 改为整文件正则取最后一个匹配，并加缓存
+```
+
+**② Game-ReadFields 长度检查缺失**
+
+```powershell
+# 部分实体返回的段短于预期，ToSingle($r[$p], 8) 抛异常
+# 已给护盾段（≥8 字节）与相机段（≥20 字节）加长度检查
+```
+
+**③ 靶场验证需要换 vtable**
+
+```powershell
+# 本地玩家是 Player 类，假人是 NPC_Dummie 类，vtable 不同
+# 按玩家 vtable 过滤在靶场只能得到 0 个
+# 新增 -Vtable 参数，靶场测试传假人 vtable（0x7FF7E6B3A620 本局）
+```
+
+### 198.3 验证结果
+
+```
+驱动 findlocal 与用户态 Game-FindLocal 结果一致（0xEF514120, team=8）
+用假人 vtable 过滤 → 7 个假人 → 读字段 7 项 → 全部存活且非我方
+枚举管线正确
+```
+
+### 198.4 一次有价值的 findstr 结果
+
+游戏关闭前最后一次 findstr（hits=3）：
+
+```
+hit 0x116A5EE4
+hit 0x11577CA70    ← 与下一处仅隔 0x28（40 字节）
+hit 0x11577CA98
+```
+
+**两处仅隔 40 字节，很可能是 Squirrel 表节点区域**（key 与相邻字段各出现一份）。
+
+下次进游戏应优先 dump 这两个地址的布局，可能直接命中 SQTable。
+
+### 198.5 下次进入真实对局的完整流程
+
+```
+① 启动.cmd（映射驱动，必须在游戏前）
+② 启动 Apex，进入对局
+③ 双击 rui-standby.cmd（会在后台自动准备，约 8 秒）
+④ 正常游戏，看到敌人时按一次扫描技能
+⑤ 脚本自动捕捉并落盘，结束后查 C:\ProgramData\rui_standby.log
+```
+
+若字符串地址失效，脚本会自动跑一次 findstr（约 110 秒），无需人工干预。
+
+---
+
+## 199. 关键 bug：驱动自动扫描独占 req 循环（2026-12-03 00:50）
+
+### 199.1 现象
+
+所有 `rdm` 批量读全部超时返回空，连模块基址都读不到。
+但 `findstr` / `p` 命令却能正常执行。
+
+### 199.2 根因
+
+驱动日志：
+
+```
+[auto] 扫描高亮表（仅一次）...
+[mdump] scan32 done hits=2
+[auto] 扫描失败（耗时 160197 ms），稍后重试
+[auto] 扫描高亮表（仅一次）...        ← 立刻又开始
+```
+
+自动初始化里的 `scan32` 每次耗时约 **160 秒**，且在此期间独占请求循环。
+`Drv-ReadBatch` 默认超时 8 秒 → 全部失败。
+
+`p` 命令能成功是因为它恰好落在两次扫描之间（`req loop alive` 日志的间隙）。
+
+### 199.3 修复
+
+```
+发送 glowoff → 停止自动初始化 → req 循环立即恢复
+
+实测：
+  glowoff 后 rdm 读模块基址成功（MZ 头 4D 5A 90 00）
+  字符串对象 0x1205D654 读取成功（len=13, "reconScanRUIs"）
+```
+
+**所有依赖 rdm 的脚本都应在启动时先发一次 `glowoff`。**
+需要描边时再手动 `glowsys on`。
+
+### 199.4 连带修掉的两个脚本问题
+
+**① 读到陈旧的 findstr 结果**
+
+```
+rui-standby.ps1 的自动重新定位只判断「文件存在 + 含 hits=」
+游戏重启后旧文件还在 → 读到上一局的地址 → 校验失败
+修复：记录发送时刻，要求文件 mtime 晚于发送时刻
+```
+
+**② 靶场验证 vtable**
+
+```
+本地玩家是 Player 类，假人是 NPC_Dummie 类，vtable 不同
+按玩家 vtable 过滤在靶场只能得到 0 个
+rui-standby.ps1 新增 -Vtable 参数用于靶场冒烟测试
+```
+
+### 199.5 待命脚本当前状态
+
+```
+rui-standby.cmd
+  ① 先发 glowoff 停止自动扫描
+  ② 校验缓存的字符串对象（失效则自动 findstr，带时间戳校验）
+  ③ 基线 xref 三段区域
+  ④ 每 20 秒刷新敌人列表
+  ⑤ 批量轮询所有敌人 TeamBits（30ms）
+  ⑥ 变化即 xref，新引用自动 dump 落盘
+
+已验证：字符串对象校验通过、基线 xref 正常
+未验证：真实对局中的捕获（需要活着且有敌人）
+```
+
+### 199.6 下次使用的完整要求
+
+```
+① 启动.cmd（游戏前）
+② 启动 Apex，进对局并活着落地
+③ 双击 rui-standby.cmd
+④ 看到敌人时按一次扫描技能
+⑤ 结束后查 C:\ProgramData\rui_standby.log
+```
+
+---
+
+## 200. 推翻「重启游戏必须重启系统」的误判（2026-12-03 01:10）
+
+### 200.1 实测证据
+
+```
+[mdump] esp loop start, module=0x7FF7E3A50000
+[mdump] reattached pid=4352  base=0x7FF7E3A50000
+[mdump] reattached pid=23244 base=0x7FF7E3A50000   ← 全新游戏进程，未重启系统
+```
+
+驱动在游戏进程退出后，由 `EspLoop` 每秒调用 `TryReattach()`，
+新游戏一启动即在 1 秒内自动接管。
+
+### 200.2 误判的两个真实原因
+
+**① 请求循环在无游戏时静默跳过**
+
+```c
+for (;;) {
+    if (!TGT_ALIVE()) { SleepMs(500); continue; }   /* 不处理命令、不写日志 */
+    if (FilePresent(REQ_FILE)) { ... }
+}
+```
+
+游戏关闭后命令无响应、日志停止 → 看起来像驱动死了。
+证据：`sc_req.txt` 里始终躺着未处理的请求。
+
+**② 自动扫描独占请求循环**
+
+```
+[auto] 扫描高亮表（仅一次）...
+[mdump] scan32 done hits=2
+[auto] 扫描失败（耗时 160197 ms），稍后重试
+[auto] 扫描高亮表（仅一次）...      ← 立刻又开始
+```
+
+每次 160 秒，期间 `rdm`（8 秒超时）全部失败。
+这是「读取全失败」的真正元凶，与驱动存活无关。
+
+### 200.3 正确的启动模型
+
+```
+开机一次        启动.cmd      映射驱动（唯一需要的一次）
+随时            menu.cmd      功能菜单常驻
+随时开关游戏    ——            驱动 1 秒内自动 TryReattach
+```
+
+**只有一种情况需要重启系统**：驱动本身要换版本（kdmapper 无法卸载）。
+
+### 200.4 所有程序的自恢复机制
+
+| 程序 | 检测周期 | 触发条件 | 动作 |
+|---|---|---|---|
+| 驱动 EspLoop | 1 秒 | 目标进程退出 | TryReattach |
+| menu.ps1 | 2 秒 | vtable 不匹配 | 重新 findlocal + 重取 vtable |
+| menu.ps1 | 2 秒 | 我方队伍号变化 | 重发 glowspoof + glowsys |
+| nade-agent.ps1 | 8 秒 | 模块基址失效 / 摄像机跳变 >5000 / 列表空 | 重发 glowoff + findteam |
+
+### 200.5 设计对照（DLL 方案 vs 本方案）
+
+| 层 | DLL 注入 | 本方案 | 自动化程度 |
+|---|---|---|---|
+| 内核常驻 | 驱动服务 | kdmapper 映射 | 开机一次 |
+| 进程接入 | 注入一次 | TryReattach | 全自动 |
+| 逻辑循环 | DLL 内线程 | menu.ps1 常驻 + Watch-Game | 全自动 |
+| 失效恢复 | 封禁后重注入 | 仅驱动换版本需重启 | 几乎不需要 |
+
+---
+
+## 201. 反汇编定位视角复制函数（2026-12-03 03:40）
+
+### 201.1 思路
+
+视角角度写在 `localPlayer + 0x1F84`（pitch）/ `+0x1F88`（yaw）/ `+0x1F8C`（roll），
+相机原点在 `+0x1F78`。外部写入会被引擎每帧覆盖，所以必须找到**权威来源**。
+
+从「谁在写 +0x1F84」入手：
+`mov [reg+0x1F84], eax` 的机器码含 disp32 = `84 1F 00 00`，可以 sigscan。
+
+### 201.2 扫描结果
+
+`84 1F 00 00` 命中 21 处，但绝大多数是 `0F 84 1F 00 00 00`（`jz +0x1F`），属于误报。
+
+用带通配符的完整指令重扫：
+
+```
+89 ?? 84 1F 00 00        mov [reg+0x1F84], eax    1 处
+F3 0F 11 ?? 84 1F 00 00  movss [reg+0x1F84], xmm  0 处
+F3 0F 10 ?? 84 1F 00 00  movss xmm, [reg+0x1F84]  0 处
+89 ?? 88 1F 00 00        mov [reg+0x1F88], eax    4 处
+F3 0F 10 ?? 88 1F 00 00  movss xmm, [reg+0x1F88]  2 处
+```
+
+### 201.3 找到完整的视角复制函数
+
+`0x7FF6328C6270`（模块基址 0x7FF630840000 时）：
+
+```
+movss [rdi+0x1F78], xmm1      ; camX
+mov   eax, [rcx]
+mov   [rdi+0x1F7C], eax       ; camY
+mov   eax, [r9]
+mov   [rdi+0x1F80], eax       ; camZ
+mov   eax, [r8]
+mov   [rdi+0x1F84], eax       ; pitch   ← 来源 [r8]
+mov   eax, [r8+4]
+mov   [rdi+0x1F88], eax       ; yaw     ← 来源 [r8+4]
+mov   eax, [r8+8]
+mov   [rdi+0x1F8C], eax       ; roll    ← 来源 [r8+8]
+```
+
+函数序言在 `0x7FF6328C61F8`，签名等价于：
+
+```c
+void SetViewState(entity* rcx, Vector3* rdx /*cam*/, float3* r8 /*angles*/, ...);
+```
+
+内部做「比较后复制」：先 `ucomiss` 比较传入值与实体当前值，不同才写入。
+
+**`r8` 就是权威角度向量的指针** —— 拿到它就能绕过引擎覆盖。
+
+### 201.4 实体视角状态布局（已确认）
+
+```
++0x1F78  camX
++0x1F7C  camY
++0x1F80  camZ
++0x1F84  pitch
++0x1F88  yaw
++0x1F8C  roll
+```
+
+这与 ang 推送读取的字段完全一致（推送读 0x1F78 十二字节 + 0x1F84/0x1F88）。
+
+### 201.5 卡在哪里
+
+```
+① 找调用者：需要在整个 .text（44.6MB）里搜 E8 rel32 → 该函数
+   用户态逐字节扫描太慢（PowerShell 遍历 4400 万次）
+   尝试转 Latin1 字符串用原生 IndexOf，仍然超时
+   → 必须在驱动里实现 callscan
+
+② 搜相机坐标找源结构：findstr 有 256 命中上限
+   低地址的实体数组先占满配额，扫不到高地址区域
+   → findstr 需要支持起始地址参数
+
+③ 搜角度 float：视角有 idle 漂移，110 秒扫描期间值就变了
+```
+
+### 201.6 下一步（需要驱动改动，一次重启）
+
+```
+callscan <target> <base> <size>
+  在指定区域搜 E8 rel32 指向 target 的调用点
+  内核里 44MB 扫描约 0.2 秒
+
+findstr 增加起始地址参数
+  findstr 0x<start> <pattern>
+  跳过低地址实体数组，直接扫堆区
+```
+
+拿到调用者后，反查 `r8` 的来源（很可能是 CInput 或 usercmd 的副本），
+即可实现真正的零延迟视角写入。
+
+---
+
+## 202. 从游戏内存提取 Squirrel 脚本源码（2026-12-04 22:30）
+
+### 202.1 意外发现
+
+追查 reconScanRUIs 字符串时，findstr 命中的不只是字符串表，还有**明文的脚本源码**：
+
+```
+0x2977430E: " ( victim in attacker.p.reconScanRUIs )\n{\n rui = attacker.p.reconScanRUIs[victim]..."
+0x11888EF17: "if ( !(enemy in player.p.reconScanRUIs) )\n{\n Assert( false, \"..."
+```
+
+Apex 的 Squirrel 脚本以明文形式常驻在客户端内存中。
+
+### 202.2 提取方法
+
+```
+驱动读取 0x11888A000 / 0x11888D000 / 0x29774000 三块区域各 0x6000 字节
+ASCII 过滤（保留 0x20~0x7E、换行、制表符）
+按空字节切行，去掉短于 4 字符的碎片
+保存为 docs/apex-script-dump.txt（约 58 KB）
+```
+
+脚本区域地址在不同会话会变，但找法很简单：`findstr <任意脚本函数名>` 即可命中附近区域。
+
+### 202.3 高亮的真实判定链（脚本源码）
+
+```c
+// 通用高亮类型与 context 槽位（L150-158）
+if ( Highlight_ShouldObserverHighlight( viewPlayer, ent ) ) {
+    result.contextId = GetHighlightId( "pure_observer_highlight" );
+} else if ( entTeam != TEAM_UNASSIGNED ) {
+    result.genericType = eHighlightGenericType.ENEMY;
+    result.contextId = ent.Highlight_GetGenericHighlightContext( eHighlightGenericType.ENEMY );
+} else {
+    result.genericType = eHighlightGenericType.NEUTRAL;
+    result.contextId = ent.Highlight_GetGenericHighlightContext( eHighlightGenericType.NEUTRAL );
+}
+
+// 猎犬声呐高亮（L337-339）
+if ( StatusEffect_HasSeverity( ent, eStatusEffect.sonar_detected )
+     && ( viewPlayerEmoting
+          || ent.IsHighlightEnabledForTeam( GetHighlightId(HIGHLIGHT_BLOODHOUND_SONAR),
+                                            viewTarget.GetTeam() ) ) )
+{
+    result.contextId = GetHighlightId( HIGHLIGHT_BLOODHOUND_SONAR );
+}
+```
+
+**结论：`m_highlightGenericContexts` 只是一个"容器"，真正决定是否渲染的是
+实体身上挂的状态效果（sonar_detected）以及 IsHighlightEnabledForTeam 的团队授权。
+这解释了全部实测现象：**
+
+```
+写 context 存得进去    → 不渲染（因为没有对应状态效果）
+引擎自己写 contexts[0]  → 不渲染（同样因为没有状态效果）
+靶场假人按 Q 后有描边   → 因为 Q 给它们加了 sonar_detected
+```
+
+### 202.4 完整函数清单（从内存提取）
+
+**ReconScan（猎犬/希尔扫描 RUI）**
+```
+var  ReconScan_ShowHudForTarget( player, enemy, mode, pinToEdge = false,
+                                 ruiFile = $"ui/recon_scan_target.rpak",
+                                 populateInfoCallback = null )
+var  ReconScan_ShowHudForSimpleEntity( player, enemy )
+void ReconScan_RemoveHudForTarget( player, enemy, mode )
+void ReconScan_RemoveHudForSimpleEntity( player, enemy )
+void ReconScan_TrackTargetData( refEntity, enemy, player )
+void ReconScan_TrackSimpleTargetData( player, enemy )
+int  GetTotalReconScansForEnemy( player, enemy )
+int  GetTotalLOSRequiredReconScans( player, enemy )
+int  GetTotalAlwaysVisibleReconScans( player, enemy )
+int  GetTotalLOSRequiredHideNonPermReconScans( player, enemy )
+int  GetTotalLOSRequiredNoRestoreReconScans( player, enemy )
+int  GetActiveReconScanMode( player, enemy )
+```
+
+**RUI 数据表（都在 player.p 脚本作用域上）**
+```
+player.p.reconScanRUIs
+player.p.reconScannedByThisPlayerRefCount
+player.p.reconScannedByThisPlayerRequiresLOSRefCount
+player.p.reconScannedByThisPlayerRequiresLOSHideNonPermCount
+player.p.reconScannedByThisPlayerRequiresLOSRestoreRefCount
+```
+
+**高亮通用接口**
+```
+void ShowEntityHighlight( entity ent, float duration )
+void HideEntityHighlight( entity ent, float duration )
+void DumpEntityHighlight( entity ent )
+void Highlight_SetAllianceProximityDrawFunc( entity ent, string highlightName )
+int  GetHighlightId( string highlightName )
+int  HighlightContext_GetId( string name )
+bool UseDefaultOwnedHighlightBehavior( entity ent )
+```
+
+**Sonar / 标记相关**
+```
+void SonarViewModelHighlight( entity viewModelEntity, vector color = HIGHLIGHT_COLOR_ENEMY )
+void SonarViewModelClearHighlight( entity viewModelEntity )
+void SonarPlayerCloneHighlight( entity ent, float durationOverride = 1.0, string highlightOverride = "" )
+void SpotViewModelHighlight( entity viewModelEntity, vector color = HIGHLIGHT_COLOR_ENEMY )
+void PingViewModelHighlight( entity viewModelEntity, vector color = HIGHLIGHT_COLOR_FRIENDLY )
+void PingViewModelClearHighlight( entity viewModelEntity )
+void ServerCallback_CreateSonarClone( entity sonarTarget, float duration )
+void CreateSonarCloneForEnt( entity sonarTarget, float duration )
+void ServerCallback_RemoveSonarClone( ... )
+```
+
+**训练场专用**
+```
+void ShowDummieHealthBar( entity attacker, entity victim, float duration, float maxDrawDist = MAX_DISTANCE )
+void ShowDummieHealthBar_Thread( ... )
+bool DisplayEnemyHealthBar()
+void FiringRangeSupplyBoxHighlight( entity viewModelEntity )
+```
+
+**其它**
+```
+void DeployableModelHighlight / DeployableModelHighlightNewcastle / DeployableModelInvalidHighlight
+void PlayWeaponEvolveHighlight( entity weaponModelEnt, int lootTier )
+void Campfire_InRadius_Enabled / Disabled / OnGameStatePlaying / OnLocalClientPlayerSpawned
+void MinimapPackage_Campfire / RegisterMinimapPackages
+float GetMidpointHeight( entity ent )
+float GetHullTraceSizeForEnt( entity ent )
+bool  ShouldHideHealthForPlayer( entity victim )
+```
+
+### 202.5 状态效果偏移
+
+```
+m_currentFramePlayer            = 0x2128   （客户端当前帧数据）
+  .timeBase                     = 0x2128
+  .statusEffectsTimedPlayerCUR  = 0x2130   （限时状态效果，含严重度浮点）
+  .statusEffectsEndlessPlayerCUR= 0x2220   （常驻状态效果）
+m_statusEffectsTimedPlayerNV    = 0x27b0   （网络同步版本）
+m_statusEffectsEndlessPlayerNV  = 0x28a0
+```
+
+`StatusEffect_HasSeverity(ent, id)` 就是读这些表判断严重度 > 0。
+
+**下一步实验**：按猎犬 Q 前后对 `+0x27b0` / `+0x28a0` 区域做差分，
+定位 `sonar_detected` 对应的槽位/位，之后直接写到敌人身上即可获得原生穿墙描边，
+且完全不碰 `m_iTeamNum`，没有 UI 污染。
+
+---
+
+## 203. 意外发现：骨骼矩阵区（2026-12-04 22:35）
+
+### 203.1 现象
+
+为了找状态效果，dump 了训练场假人的 `实体 + 0x2100 ~ +0x2900`（2 KB）。
+在 `+0x2300` 之后出现大量规整的 4x4 矩阵结构：
+
+```
+0x...62F0  00 00 80 3F | 00 00 00 00 | 00 00 00 00 | 00 00 00 00
+0x...6300  00 00 00 00 | 00 00 00 00 | 00 00 80 3F | 00 00 00 00
+0x...6310  00 00 00 00 | 00 00 00 00 | 00 00 00 00 | 00 00 80 3F
+```
+
+`00 00 80 3F` = 1.0f，这是标准的**单位阵 / 骨骼变换矩阵**特征。
+而 `+0x2100 ~ +0x2300` 段则是大量 0~1 的浮点与较大坐标值混排。
+
+### 203.2 意义
+
+如果能确认这是骨骼矩阵数组，可以带来：
+
+```
+· 自瞄瞄准头部而不是固定高度偏移（现在 -Height 50 是硬编码的胸部高度）
+· 骨骼选择：头 / 颈 / 胸 / 手
+· 更准的可见性判断（对每个骨骼点做投影）
+```
+
+参考本地 SDK 里的实现（r5flowstate training_aim.cpp）：
+
+```c
+const void* hdr    = *(void**)((char*)entity + 0x1000);   // studio header
+const char* studio = *(char**)((char*)hdr + 8);
+int count          = *(int16_t*)(studio + 0x74);          // 骨骼数量
+index = Studio_LookupBone(hdr, "def_c_head");
+Animating_GetBoneOrigin(entity, &out, index);
+```
+
+### 203.3 待验证
+
+```
+① 确认 +0x2700 附近到底是状态效果还是骨骼矩阵
+   （两块区域可能重叠，需要更细的 dump）
+② 如果是骨骼：找 Studio_LookupBone 与 Animating_GetBoneOrigin 的签名
+   或直接从矩阵数组按索引取骨位置
+③ 骨骼数量与索引顺序需要用假人对照验证（头部矩阵应在最高 z）
+```
+
+---
+
+## 204. 今日修正汇总（2026-12-04）
+
+```
+实体原点偏移
+  其他玩家：0x7830（m_vecAbsOrigin），不是 0x376C
+  0x376C 只有本地玩家有效
+  0x170 是 (2,0,2) 的缩放值，0x978 全零
+  修正前距离全是 0 米，附近敌人反而被过滤掉
+
+驱动行为
+  自动初始化不再默认开启队伍伪装（g_autoSys 默认 0）
+  新增 SysRestoreAll，glowsys off / glowoff 会真正还原队伍号
+  aimset：驱动内 8ms 平滑写视角（实测会被引擎每帧覆盖，仅作记录）
+
+工具链
+  hl-locate.ps1    自动定位高亮表 + 克隆 row50 配方
+  hl-row.ps1       调整指定行的 functionBits / 颜色
+  ctx-hl.ps1       给敌人挂 context（实测不渲染，留作记录）
+  ctx-probe.ps1    给不同敌人挂不同行号做筛选
+  status-diff.ps1  状态效果区差分，定位 sonar_detected
+  ads-flag.ps1     找随开镜翻转的标志位
+  rui-catch.ps1    ReconScan 表捕获
+  Game-AllEntities 改 64KB 分块读，容忍单块失败
+
+已排除的路线
+  context 单独写入        → 引擎不渲染
+  m_bZooming 单次强制     → 引擎立刻重置为 0
+  reconScanRUIs xref      → 表创建窗口太短，且字符串表频繁重建
+```
+
+---
+
+## 205. 状态效果区差分实验与结论（2026-12-04 22:20）
+
+### 205.1 实验设计
+
+利用训练场特性构造干净环境：
+
+```
+① 清掉假人的 m_highlightGenericContexts → 隔墙看不见假人
+② 按猎犬 Q → 出现橙色轮廓（含菱形标记），确认是 RUI 而非训练场自带
+③ 对假人实体做全量差分（0x0 ~ 0x8000，20 帧）
+```
+
+### 205.2 差分结果：35 个 dword 变化
+
+最有价值的是 `0x0B88 ~ 0x0BA0` 连续区块，变化次数仅 2~3 次（二进制翻转，不是噪声）：
+
+```
++0x0B88   0 -> 1                激活标志
++0x0B8C   0 -> 0.449 ~ 0.91     严重度
++0x0B90   0 -> 0x99 / 0x9B      效果 ID（两个值交替，可能是两种声呐效果）
++0x0B98   0 -> 1.0
++0x0B9C   0 -> 递增的时间戳     扫描时持续增长，过期后归零
++0x0BA0   0 -> 0.3
++0x0CC0   0 -> 1                另一个标志
++0x0E04   0 -> 1
+```
+
+**确认这是 sonar_detected 的客户端记录**：扫描时置位，过期后全部归零。
+
+### 205.3 覆盖速度实测
+
+```
+写入后  0ms  读回 1  ✓
+        5ms  读回 1  ✓
+       20ms  读回 1  ✓
+       50ms  读回 0  ✗ 被引擎覆盖
+```
+
+引擎覆盖周期约 30~50ms。
+
+### 205.4 高频写入尝试（三轮）
+
+```
+第一轮  30 Hz  完整快照          → 无渲染
+第二轮 410 Hz  裸发 Drv-Send     → 无渲染（此前的"闪一下"是新生机器人自带红光，误判）
+第三轮  26 Hz  读当前时间戳再回写 → 无渲染
+```
+
+第三轮的关键修正是发现 `0x0B9C` 是递增的时间戳，抄来的旧值会被判定过期。
+
+### 205.5 结论
+
+**写客户端状态效果记录（即使是完整的、带正确时间戳的、以 410Hz 维持的）不会触发渲染。**
+
+对照脚本源码：
+
+```c
+if ( StatusEffect_HasSeverity( ent, eStatusEffect.sonar_detected )
+     && ( viewPlayerEmoting
+          || ent.IsHighlightEnabledForTeam( GetHighlightId(HIGHLIGHT_BLOODHOUND_SONAR),
+                                            viewTarget.GetTeam() ) ) )
+{
+    result.contextId = GetHighlightId( HIGHLIGHT_BLOODHOUND_SONAR );
+}
+```
+
+我们满足了第一个条件，但**第二个条件 `IsHighlightEnabledForTeam` 未满足**。
+而且扫描期间 `m_highlightTeamIndex(0x1D4)` / `m_highlightTeamBits(0x1E4)` 并未变化
+（全量差分里没有出现），说明这道门不是由这两个字段控制的。
+
+### 205.6 下一步候选
+
+```
+A. 找到 IsHighlightEnabledForTeam 的判定依据
+   可能是一张按 team 索引的全局高亮启用表，需要从脚本/引擎侧继续挖
+
+B. 转向那一下真正生效的路径：RUI（reconScanRUIs）
+   V 表在 player.p 脚本作用域，需要找到 Squirrel VM 根表
+   已知函数名与表名，可从脚本源码里继续定位
+
+C. 回到已验证可行的方案：队伍伪装 + 开镜绑定
+   有 UI 污染，但效果确定
+```
+
+### 205.7 本轮的附带资产
+
+```
+docs/apex-script-dump.txt        58KB 客户端脚本源码（40 个函数名）
+status-diff.ps1                  状态效果区差分工具（已修变量名冲突）
+ads-flag.ps1                     开镜翻转标志位搜索（同样修了冲突）
+状态效果区 = 0x0B88 ~ 0x0BA0     已确认是 sonar_detected 的客户端记录
+引擎覆盖周期 = 30~50ms           已实测
+```
+
+### 205.8 踩坑记录
+
+PowerShell 大小写不敏感：参数 `$Frames` 与局部变量 `$frames` 是同一个变量，
+把 ArrayList 赋给 Int32 参数会抛 `Cannot convert ArrayList to Int32`。
+`status-diff.ps1` 与 `ads-flag.ps1` 都踩过，已统一改名为 `$cap`。
+
+---
+
+## 206. 高亮表生命周期与 A 路线风险排查（2026-12-04 22:25）
+
+### 206.1 重要教训：高亮表每局都会重新分配
+
+```
+同一个游戏进程（PID 未变）内：
+  第 1 局  表基址 0xE57D3594，row50 = 0xC040670F  ✓
+  换局后   同一地址变成字节码数据，row50 读出 0x93520AC0  ✗
+  RVA_HIGHLIGHT_GLOBAL(0x72BE6C0) 解出的全局指针变成 0
+```
+
+结论：**hl-locate 不能只在游戏重启后跑，每换一局都要重跑。**
+
+大厅/加载界面里引擎不分配这张表，此时 `scan32 0xC040670F` 命中 0 处是正常的。
+
+### 206.2 定位方式改进：用 scan32 代替 glowon
+
+之前 `hl-locate.ps1` 靠发 `glowon` 触发驱动的自动初始化来定位表。
+但**旧版驱动的自动初始化会顺手打开队伍伪装**，造成小队面板/小地图污染。
+
+替代方案（安全，不触发任何伪装）：
+
+```
+驱动命令：scan32 0xC040670F
+  全局扫描该 32 位值，输出命中地址到 sc_scan.txt
+  对每个命中 h，候选表基址 = h - 50 * 0x34
+  校验 row50 的 functionBits == 0xC040670F 且 rgb 在 0~1 之间即认定有效
+```
+
+耗时约 320 秒（扫描整个用户地址空间），比 glowon 路径慢但不污染。
+
+### 206.3 排除了「行表之后 0x1A00 是队伍允许位表」的猜想
+
+UC 提示 `HighlightTeamAllowTable` 可能在 HighlightSettings 内。实测：
+
+```
+0x1A00 起分析 0x400 字节：
+  不同字节值 196 种
+  最常见：0x00(29) 0x0C(26) 0xC1(23) 0x20(23) 0x06(22) 0x03(20) 0x41(20)
+  前 64 字节：00 40 10 0C F0 20 8F 83 19 0E 6E 35 F0 E1 60 34 ...
+```
+
+真正的 bitmask 表只会有 `00/01/03/07/0F/1F/3F/7F/FF` 这几种取值。
+**196 种不同值说明这里是字节码或压缩数据，不是队伍允许位表。**
+
+结论：不要往 0x1A00 写 0xFF，会破坏相邻数据。
+
+### 206.4 待验证的新猜想：行结构自己的尾部字段
+
+行结构 0x34 字节的布局里，`+0x24` / `+0x28` / `+0x2C` / `+0x30` 四个 dword 用途未知。
+驱动里把 `+0x30` 命名为 `vis`（visibility），**有可能是队伍可见位掩码**。
+
+已验证的样本（表有效时）：
+
+```
+row 50:  +0x24=0  +0x28=0  +0x2C=0  +0x30=0x08
+row 69:  +0x24=0  +0x28=0  +0x2C=0  +0x30=0x08
+```
+
+两次取样都是 0x08。下次拿到有效表后应：
+
+```
+① 逐行读出 +0x24 ~ +0x30，看是否有 2 的幂 / 位组合特征
+② 若是队伍掩码，把 sonar 对应行改成全开（单个 dword，风险极低）
+③ 配合 sonar_detected 状态效果维持，观察是否渲染
+```
+
+这个方向比填 0xFF 安全得多，因为只改一个已知结构内的 dword。
+
+### 206.5 实验前置检查清单
+
+```
+[ ] 已在对局内（实体槽 > 3000，不是大厅的几百）
+[ ] hl-locate 读到有效表（row50 = 0xC040670F，rgb 合理）
+[ ] 已确认当前驱动版本（旧版发 glowon 会污染 UI，优先用 scan32）
+[ ] allow_backup.bin 等备份机制在位
+[ ] sonar-clear.cmd 可执行，用于清理实体残留
+```
+
+### 206.6 归档要点
+
+```
+成功渲染轮廓   → 记录是哪条路径（行尾字段 / 全局位表）
+表位置         → 结论：不在 0x1A00
+副作用         → 记录物资高亮、ping 标记是否异常
+最小刷新频率   → 实测引擎覆盖 30~50ms，400Hz 稳定压住
+```
+
+---
+
+## 207. 高亮表定位方法的实测对比与限制（2026-12-04 22:50）
+
+### 207.1 三种定位方式实测结果
+
+目标：在**对局中**（实体槽 7700）定位 HighlightSettings 表。
+
+| 方法 | 命令 | 耗时 | 结果 |
+|---|---|---|---|
+| 值扫描 | `scan32 0xC040670F` | 363 秒 | 命中 0 |
+| 字节模式扫描 | `findstr 0x0F6740C0` | 122 秒 | 命中 3 处，但地址立刻失效 |
+| 模块内结构扫描 | `glowsearch` | 50 秒 | 40 个候选，全部误报 |
+| 全局指针直读 | 读 `modBase+0x72BE6C0` | 瞬间 | 值为 0 |
+
+### 207.2 各方法的局限
+
+**scan32** 只扫描 `State==MEM_COMMIT && Protect&0xFF==PAGE_READWRITE && Type==MEM_PRIVATE && size>=64KB` 的区域。
+高亮表若分配在 MEM_MAPPED 或小块区域会被漏掉。
+
+**findstr** 保护类型范围更宽（0x02/04/08/20/40/80），能扫到 scan32 漏的区域。
+但命中的堆地址寿命极短——扫描结束到读取之间就已被释放或移动。
+
+**glowsearch** 的判定是「8 个连续 0x34 行里 bit31 置位的行 ≥3 且 +0x30 ≤ 8」。
+实测该判据会大量误报：模块 `RVA 0x359B700` 附近被识别为候选，
+但逐行解析后 functionBits 是 `0x002180A1` 这类值、颜色字段是 NaN 或天文数字，
+明显不是高亮行。**需要更严格的判据（颜色必须在 0~1 且非 NaN）。**
+
+### 207.3 关键未知
+
+```
+同一个游戏进程内：
+  22:0x 那一局  表基址 0xE57D3594，row50=0xC040670F，可读可写 ✓
+  之后换局      同一地址变成字节码，全局指针归零
+  22:40 这一局  scan32/findstr/glowsearch 全部找不到
+```
+
+**表的分配时机尚未摸清。** 可能是：
+- 只有训练场会常驻分配，正式对局按需分配
+- 或与本地玩家出生/技能初始化绑定
+
+后续应先在**训练场**验证表是否稳定存在（训练场是之前唯一成功定位过的环境）。
+
+### 207.4 待办：给 glowsearch 加严格判据
+
+```
+现有：bit31 置位 + (+0x30) <= 8
+追加：+0x04 / +0x08 / +0x0C 三个 float 必须在 [-0.01, 1.01] 且非 NaN
+追加：连续 8 行都满足
+```
+这样可以把误报压下去。需要改驱动，等下次重启一起做。
+
+### 207.5 `+0x30 vis` 假设的验证前提
+
+假设：`+0x30` 是该行高亮的「队伍可见位掩码」，`0x08` 表示仅本地队伍可见，
+改成全 1 可对所有队伍放行，从而绕过 `IsHighlightEnabledForTeam`。
+
+验证前提（按顺序）：
+
+```
+① 拿到有效表基址（先在训练场确认表稳定存在）
+② hl-rows.cmd 导出 128 行，统计 +0x30 是否为单个 2 的幂
+   若是 → 位掩码特征成立，可以继续
+③ hl-row.ps1 只改 sonar 对应行的 +0x30（单 dword，风险低）
+④ sonar-hl.cmd 维持 sonar_detected
+⑤ 观察是否渲染；无论结果如何都恢复原值
+```
+
+脚本 `hl-rows.ps1` 已就绪（纯只读 + 自动判定位掩码特征），
+`hl-row.ps1` 还需要补 `-Vis` 参数。
+
+### 207.6 本轮工具改进归档（2026-12-04 23:00）
+
+**① glowsearch 加连续 8 行强校验**
+
+原判据「8 行里至少 3 行有 postProcess 位」在模块 `.data` 上大量误报
+（实测 RVA 0x359B700 附近被识别为候选，但 functionBits = 0x002180A1、颜色是 NaN）。
+
+新判据：连续 8 行每一行都必须同时满足
+
+```
+① +0x04 / +0x08 / +0x0C 三个 float 在 [0,1] 且非 NaN
+② functionBits 最高位（postProcess）置位
+③ +0x30 <= 8
+```
+
+任何一行不满足立即 break，8 行全过才判为候选。
+代价是扫描耗时略增，训练场内存规模小，影响可控。
+
+**② hl-row.ps1 新增 -Vis 参数**
+
+```
+hl-row.ps1 -Row 69 -Vis FFFFFFFF
+```
+
+```
+写前：原值备份到 C:\ProgramData\vis_backup.txt
+写后：每 250ms 采样一次，共 6 次（1.5 秒），全部为 0 才判定被引擎强制回滚
+      只要有一次非 0 就认为已生效，不回滚
+范围：只改 +0x30 单个 dword，functionBits / 颜色 / fade / param 全部不动
+```
+
+**为什么改成多次采样**：引擎刷新高亮上下文需要一两帧，
+写入后立刻读到 0 可能是瞬时状态，单次判定会误回滚有效值。
+
+**③ 修复备份路径的 `\v` 转义漏洞**
+
+补丁脚本里 `'C:\ProgramData\vis_backup.txt'` 中的 `\v` 被 Python 当成垂直制表符，
+实际写入脚本的是 `C:\ProgramData` + VT + `is_backup.txt`，
+备份会写到错误路径，一旦需要回滚就找不到原值。已按行号重写修正。
+
+**④ 新版驱动能力汇总**
+
+```
+bin\mdump.sys  133632 字节
+  glowsearch   连续 8 行强校验，过滤 .data 静态模板误报
+  SysRestoreAll 关闭队伍伪装时真正写回队伍号
+  sigscan      带通配符的字节模式扫描
+  aimset       驱动内 8ms 平滑写视角
+  g_autoSys=0  默认关闭自动队伍伪装，不手动触发就不会污染 UI/小地图
+```
+
+**⑤ 两条使用注意（社区踩坑）**
+
+1. `Vis = 0xFFFFFFFF` 是全位放行，训练场测试无妨；
+   如果验证成功，正式使用应收窄掩码，避免其他高亮管线被意外放开。
+2. 写入 `vis` 后渲染管线不会实时刷新，需等一到两帧，
+   不要写入后立刻判定失败（脚本已按多次采样处理）。
+
+### 207.7 `+0x30 vis` 假设的实测结论：否定（2026-12-04 23:50）
+
+**实验设计（A/B 对照，唯一变量是 vis）**
+
+```
+基线  假人 contexts = 0xFF45FFFF（槽2 = 69），row69 vis = 0x0F（原生）
+      不开镜、不按 Q → 假人红色轮廓穿透墙体显示 ✅
+
+实验  仅把 row69 vis 改为 0xFFFFFFFF，其他全不动
+      观测：颜色、粗细、可见数量、可见范围 — 完全无变化
+```
+
+**结论：`+0x30` 不是渲染放行开关。** 它可能是视锥/距离相关的绘制参数，
+与 `IsHighlightEnabledForTeam` 的队伍校验无关。
+
+### 207.8 本轮的确定性发现
+
+**① 训练场假人只写 context 就能穿墙渲染**
+
+```
+写 contexts = 0xFF45FFFF（槽2 = 69）
+不开镜、不按 Q
+→ 红色轮廓穿透墙体稳定显示
+```
+
+这一条重复验证了两次，可确认。
+
+**② row 69 的 postProcess 位是 0，但轮廓仍然穿墙**
+
+```
+functionBits = 0x4040A90C → b3 = 0x40，bit31(postProcess) = 0
+```
+
+说明这条 RUI/context 管线自带穿透，不依赖 functionBits 的 postProcess 位。
+之前调整该位的思路需要修正。
+
+**③ 训练场能渲染 / 正式对局不能渲染**
+
+```
+训练场假人   写 context → 渲染 ✅
+正式对局玩家 写 context → 不渲染 ❌
+```
+
+两者都带 team、都写入了 context。差异一定在 `IsHighlightEnabledForTeam`
+这道校验上，而不是 context 值或 vis 字段。
+
+### 207.9 下一步方向
+
+放弃继续猜行内字段，转为直接定位校验来源，两个候选路径：
+
+```
+路径 1  反汇编追踪 IsHighlightEnabledForTeam
+        从脚本调用点反查 C++ 实现，看它读哪个内存
+        需要：定位该函数地址（sigscan 找调用特征）→ 反汇编 → 找 mov 源
+
+路径 2  对比训练场与正式对局中同一个敌人的差异
+        训练场假人（能渲染）vs 正式对局玩家（不渲染）
+        逐字段对比找唯一差异项
+        难点：两个环境不能同时存在，且玩家实体类型不同（NPC vs Player）
+```
+
+路径 1 更直接，但需要签名；路径 2 需要在两个环境分别采集数据再离线比对。
+
+### 207.10 已排除的 A 路线分支汇总
+
+```
+✗ context 单独写入（正式对局玩家）   → 不渲染
+✗ m_bZooming 强制设为 1              → 引擎立刻重置
+✗ sonar_detected 状态效果高频维持    → 不渲染
+✗ +0x30 vis 改为全 1                 → 无任何视觉变化
+✗ 全局 HighlightTeamAllowTable @0x1A00 → 该区域是字节码，非位表
+✓ 训练场假人写 context                → 穿墙渲染（仅训练场）
+```
+
+---
+
+## 208. 原生穿墙高亮首次干净复现（2026-12-05 00:05）
+
+### 208.1 实验设计（完全排除干扰的单一变量测试）
+
+```
+步骤 1  取全部 7 个假人，按与本地玩家距离排序并编号
+步骤 2  把 7 个的 contexts 全部清成 0xFFFFFFFF
+步骤 3  用户确认：透过墙看，一个轮廓都没有（基线为空）
+步骤 4  只给 #0（最近，5.1 米）写 contexts = 0x45454545（槽位全为 69）
+步骤 5  其余 6 个保持 0xFFFFFFFF
+步骤 6  用户观察结果
+```
+
+### 208.2 结果
+
+```
+只有 #0 穿透墙体显示出橙红色轮廓
+其余 6 个完全不可见
+```
+
+**过程中没有按 Q、没有开镜、没有修改任何别的字段。**
+这是第一个单一变量、基线为空、结果唯一的干净验证。
+
+### 208.3 确认的结论
+
+**给实体写 `m_highlightGenericContexts`（+0x2A0）= 某个有效 context 行号，
+就能让它获得原生穿墙高亮轮廓，不需要任何前置条件。**
+
+这推翻了之前的若干个猜想：
+
+```
+✗ 不需要 sonar_detected 状态效果
+✗ 不需要开镜（m_bZooming）
+✗ 不需要改 vis（+0x30）
+✗ 不需要 postProcess 位（row69 的 b3=0x40，bit31=0）
+```
+
+**这条 RUI/context 管线本身就是穿墙的**，之前一直在调的 postProcess 位是多余的方向。
+
+### 208.4 剩余待解问题
+
+训练场假人能渲染 ✅，正式对局真实玩家不渲染 ❌。
+
+已观察到的关键差异：
+
+```
+训练场假人   写 contexts = 0x45454545  → 值稳定保持，渲染
+正式对局玩家 写 contexts = 0x45454545  → 读回变成 0x45454532
+             即槽位 0 被引擎改写成 0x32（十进制 50 = row 50）
+```
+
+推测：真实玩家实体的 `contexts[0]` 由引擎每帧重写，
+如果渲染读取的是槽位 0，我们的写入就永远被覆盖。
+
+### 208.5 下一步验证方案
+
+**方案 A：识别哪个槽位是 ENEMY**
+
+```
+给真实玩家分别只写槽位 1 / 2 / 3（不碰槽位 0）
+观察是否有任一槽位能保持并触发渲染
+```
+
+**方案 B：高频写入压过引擎覆盖（已验证可行）**
+
+```
+已有能力：裸发 Drv-Send 可达 410Hz
+实体 context 的引擎覆盖周期未知（状态效果区实测 30~50ms）
+做法：对真实玩家以 400Hz 循环写 contexts，观察是否渲染
+```
+
+**方案 C：确认训练场与正式对局的实体类型差异**
+
+```
+训练场假人 = NPC_Dummie 类
+正式对局玩家 = CPlayer 类
+vtable 不同，可能影响渲染管线对实体的处理分支
+```
+
+### 208.6 训练场环境注意事项
+
+```
+假人 contexts 原生值 = 0xFF45FFFF（槽位 2 = 0x45 = 69）
+清成 0xFFFFFFFF 后隔墙不可见，可作为干净基线
+每个假人独立，写入互不影响 —— 适合做单实体对照实验
+```
+
+### 208.7 单字节写槽 2 的完整闭环验证（2026-12-05 00:25）
+
+**实验（训练场，7 个假人）**
+
+```
+步骤 1  全部 contexts 清成 0xFFFFFFFF
+        用户确认：墙后完全看不到任何轮廓（基线为空）
+
+步骤 2  只写 +0x2A2 这 1 个字节 = 0x45（槽 2 = context 69）
+        槽 0(+0x2A0) / 槽 1(+0x2A1) / 槽 3(+0x2A3) 一个字节都没动
+
+步骤 3  回读确认
+        0xFF45FFFF   slots=[FF,FF,45,FF]
+        与假人原生值完全一致
+
+步骤 4  用户观察
+        槽位保持住，7 个假人全部出现穿墙红色轮廓
+```
+
+**结论**
+
+```
+✅ 单字节写槽 2 即可构造出与原生完全一致的高亮状态
+✅ 物理上不触碰槽 0，不存在与引擎主槽同步逻辑的写冲突
+✅ 渲染生效，轮廓穿透墙体
+```
+
+### 208.8 工具 ctx-slot.ps1 的设计与自判据
+
+```powershell
+# 只写目标槽位的 1 个字节
+$targetOff = 0x2A0 + $Slot          # 默认 $Slot = 2
+@{ Addr = $inst + $targetOff; Bytes = [byte[]]@($ctxByte) }
+```
+
+**自带量化判据**（每 500ms 采样一次，统计有多少实体保持住）：
+
+```
+采样（每 500ms，保持住的数量）：5 5 5 5 5 5 5 5 5 5 5 5
+  ✓ 全部 5 个实体的槽位 2 保持住了，方案 A 成立
+
+采样：5 3 1 0 0 0 0 0 0 0 0 0
+  ✗ 全部被引擎改回，方案 A 不成立，需改用 -Hz 高频维持（方案 B）
+```
+
+参数
+
+```
+-Context 69     目标 context 行号
+-Slot 2         目标槽位 0~3
+-Hz 0           大于 0 时启用高频维持（方案 B 兜底）
+-Restore        从 ctx_slot_backup.txt 还原原值
+```
+
+写入前会把每个实体的 4 个槽位原值备份到 `C:\ProgramData\ctx_slot_backup.txt`，
+`ctx-slot-restore.cmd` 可完整还原。
+
+### 208.9 下一步：真实对局测试的三个判读分支
+
+```
+分支 1  槽位保持 + 有轮廓
+        方案 A 完全打通，可封装成品（零 UI 污染、原生穿墙、单字节写入）
+
+分支 2  槽位保持 + 没轮廓
+        槽位覆盖问题已解决，卡点收敛到 IsHighlightEnabledForTeam 队伍校验
+        下一步转反汇编追踪该函数的内存来源
+
+分支 3  槽位被引擎改回
+        说明引擎的 EntityHighlightSync 会同步全部 4 个槽
+        改用 ctx-slot.cmd -Hz 300 高频维持（方案 B）
+```
+
+### 208.10 真实对局测试结果：槽位保持但无渲染（2026-12-05 00:40）
+
+**实验（机器人大逃杀对局，55 个敌对实体）**
+
+```
+原 contexts = 0x08FF1C08   slots = [0x08, 0x1C, 0xFF, 0x08]
+只写槽 2(+0x2A2) = 0x45，槽 0/1/3 不动
+
+采样（每 500ms，槽2 保持住的数量）：
+  55 55 55 55 55 55 53 53 53 53 53 53 53 53 53 53
+
+用户观察：没有任何穿墙轮廓
+```
+
+**结论双分**
+
+```
+✅ 槽位覆盖问题解决
+   真实玩家的槽 2 引擎不维护，单字节写入后稳定保持 8 秒以上
+   （55 → 53 是 2 个实体消失/死亡，不是被覆盖）
+   这推翻了「引擎会同步全部 4 个槽」的猜想
+
+❌ 渲染仍未发生
+   槽位写对、保持住、但敌人不发光
+   卡点不在槽位，而在渲染管线的准入判定
+```
+
+### 208.11 环境差异数据对比
+
+```
+训练场假人   0xFF45FFFF   slots = [FF, FF, 45, FF]   写槽2 → 渲染 ✅
+正式对局玩家 0x08FF1C08   slots = [08, 1C, FF, 08]   写槽2 → 不渲染 ❌
+```
+
+两点观察：
+
+```
+① 假人槽 2 原生就是 0x45（有值），玩家槽 2 原生是 0xFF（空）
+② 假人四个槽里两个有值，玩家四个槽里三个有值
+```
+
+但这些差异本身不足以解释渲染与否，因为写入后两者槽 2 都是 0x45。
+
+### 208.12 下一步：卡点收敛到渲染准入
+
+现在可以排除的因素（全部实测）：
+
+```
+✗ context 值不对            —— 训练场证明 69 有效
+✗ 槽位被引擎覆盖            —— 实测 53/55 稳定保持
+✗ 缺少 sonar_detected       —— 训练场不需要
+✗ 缺少开镜状态              —— 训练场不需要
+✗ vis 字段                  —— 实测改全开无变化
+✗ postProcess 位            —— row69 该位为 0 仍穿墙渲染
+```
+
+剩下的唯一可能：**渲染管线对 CPlayer 类实体有一套额外的准入检查**，
+训练场 NPC_Dummie 走的是另一条分支或被硬编码放行。
+
+**建议的下一步（按成本排序）**
+
+```
+① 用 sigscan 找 IsHighlightEnabledForTeam 的调用特征
+   从脚本 dump 里的调用上下文反查 C++ 实现
+   找到它读取的内存地址，直接改那个判定
+
+② 对比同一实体在「训练场能渲染」与「对局不能渲染」时的差异
+   难点：两个环境不能共存
+
+③ 尝试把玩家实体的 4 个槽全部写成假人的 0xFF45FFFF
+   风险：会动到槽 0，可能被引擎改回，且属于批量写
+   价值：如果渲染了，说明是某个槽的组合问题而非准入问题
+```
+
+### 208.13 定位到高亮 context 的读取与清空函数（2026-12-05 00:05）
+
+**搜索思路**
+
+不盲搜 `IsHighlightEnabledForTeam` 的签名（无参考特征），
+而是搜「谁在读 entities 的 contexts 槽位」——渲染路径必然要读它。
+
+```
+搜 movzx 索引寻址读 +0x2A0：0F B6 84 ?? A0 02 00 00
+结果：2 处命中
+  0x RVA 0x20198D3
+  0x RVA 0x202DB14
+```
+
+### 208.13.1 函数一：Highlight_GetGenericHighlightContext
+
+```
+RVA 0x20198CC
+  48 63 C2                  movsxd rax, edx
+  0F B6 84 08 A0 02 00 00   movzx eax, byte ptr [rax+rcx+0x2A0]
+  C3                        ret
+```
+
+签名等价于 `uint8_t GetGenericHighlightContext(this, int index)`。
+整个函数只有一条读取指令，就是渲染取槽位值的地方。
+
+**紧邻的清空函数（RVA 0x20198A8）**
+
+```
+  C6 84 1F A0 02 00 00 FF   mov byte ptr [rdi+rbx+0x2A0], 0FFh
+```
+
+这解释了为什么清空槽位后的值是 `0xFF` —— 引擎的清空逻辑就是写 0xFF。
+也解释了训练场假人原生 `0xFF45FFFF` 是「三个槽被清空、槽2 有值」。
+
+### 208.13.2 函数二：高亮提交/入队逻辑
+
+```
+RVA 0x202DACC
+  40 53                     push rbx
+  48 83 EC 20               sub  rsp, 0x20
+  48 8D 54 24 38            lea  rdx, [rsp+0x38]
+  48 8B D9                  mov  rbx, rcx
+  E8 5D 16 74 00            call （某个前置判定，返回 al）
+  84 C0                     test al, al
+  0F 84 A2 00 00 00         jz   +0xA2          ← 判定失败则跳过整个提交
+  ...
+  8B 4B 58                  mov  ecx, [rbx+0x58]        ; 索引
+  0F B6 84 10 A0 02 00 00   movzx eax, [rax+rdx+0x2A0]  ; 读 contexts[索引]
+  48 B8 .. 00 18            mov  rax, 0x1800000000000000
+  4C 0B C0                  or   r8, rax                 ; 构造标记
+  8D 41 01                  lea  eax, [rcx+1]
+  89 43 58                  mov  [rbx+0x58], eax        ; 索引自增
+  48 8B 43 60               mov  rax, [rbx+0x60]
+  48 8B 0C C8               mov  rcx, [rax+rcx*8]
+  4C 89 04 D0               mov  [rax+rdx*8], r8        ; 写入队列
+```
+
+关键点：函数开头有一次 `call` + `test al,al` + `jz` 提前退出。
+**这个前置判定很可能就是实体类型/队伍准入检查** —— 判定失败直接跳过整个高亮提交。
+
+### 208.14 下一步的明确目标
+
+```
+目标函数一：RVA 0x202DACC 开头调用的那个判定（call 后紧跟 test al,al / jz）
+做法：
+  ① 读该 call 的目标地址（E8 rel32 在 RVA 0x202DADD）
+  ② dump 那个函数，看它是不是做实体类型 / 队伍比较
+  ③ 若是，找它的 false 分支；确认是「玩家被拦 / NPC 放行」
+
+目标函数二：谁调用 RVA 0x20198D3（GetGenericHighlightContext）
+做法：扫 E8 调用（需要在驱动里实现 callscan，用户态逐字节太慢）
+```
+
+**目前定位到的三个关键 RVA**
+
+```
+0x20198A8  清空槽位（写 0xFF）
+0x20198D3  读取槽位（GetGenericHighlightContext）
+0x202DACC  高亮提交，开头有准入判定
+```
+
+### 208.15 追踪 submit 函数的前置 call：不是队伍校验（2026-12-05 00:20）
+
+**定位过程**
+
+```
+submit 函数 RVA 0x202DACC
+  0x202DACC +0x12 处是 call E8 5D 16 74 00
+  rel32 = 0x74165D，下一条指令 0x202DAE4
+  目标 = 0x7FF68154F140，RVA 0x276F140
+```
+
+（注意：call 在 +0x12 而不是 +0x0D，因为前面是 push rbx / sub rsp,0x20 / lea rdx / mov rbx,rcx 共 0x12 字节）
+
+**目标函数分析（RVA 0x276F140）**
+
+```asm
+48 89 5C 24 08         mov  [rsp+8], rbx
+48 89 74 24 10         mov  [rsp+0x10], rsi
+57                     push rdi
+48 81 EC 50 01 00 00   sub  rsp, 0x150
+48 8B 41 40            mov  rax, [rcx+0x40]
+48 8B D9               mov  rbx, rcx
+48 8B FA               mov  rdi, rdx
+...
+48 8D 15 A9 EF A8 00   lea  rdx, [rip+0xA8EFA9]     ; ← 数据段指针（字符串）
+E8 E9 E4 00 00         call ...
+...
+48 8D 15 3B E3 A8 00   lea  rdx, [rip+0xA8E33B]     ; ← 又一个数据段指针
+48 8D 15 13 E3 A8 00   lea  rdx, [rip+0xA8E313]
+48 8D 15 14 E3 A8 00   lea  rdx, [rip+0xA8E314]
+...
+32 C0                  xor  al, al                   ; return false
+4C 8D 9C 24 50 01 00 00  lea r11, [rsp+0x150]
+49 8B E3               mov  rsp, r11
+5F                     pop  rdi
+C3                     ret
+```
+
+**结论：这不是队伍校验，是资源/样式查找函数。**
+
+依据：
+
+```
+· 函数体内多次 lea rdx, [rip+...] 指向数据段，是典型的字符串/资源名查找
+· 结构是「按名字查表 → 找到就返回句柄，找不到返回 false」
+· 没有任何 m_iTeamNum(+0x340) 的读取
+· 没有任何实体类型判断（虚表比较）
+```
+
+所以 submit 函数开头那次 `test al,al / jz` 判断的是
+「这个 highlight style 是否可用」，而不是「这个实体能不能渲染」。
+
+### 208.16 目前掌握的代码坐标
+
+```
+RVA 0x20198A8   清空槽位         mov byte ptr [rdi+rbx+0x2A0], 0FFh
+RVA 0x20198D3   读取槽位         movsxd rax,edx; movzx eax,[rax+rcx+0x2A0]; ret
+RVA 0x202DACC   高亮提交         内部有多个分支，开头 call 是样式查找
+RVA 0x276F140   样式查找函数     资源名查表，返回 bool
+```
+
+### 208.17 下一步建议
+
+队伍校验很可能不在 submit 函数开头的那个 call 里，而在：
+
+```
+① submit 函数内部其它分支（0x202DAE4 之后的逻辑）
+② 或者根本不在 submit 里，而在更上层「决定要不要调用 submit」的地方
+```
+
+继续追需要：
+
+```
+· 把 submit 函数完整反汇编（0x202DACC 起至少 0x200 字节）
+· 找出所有 test al,al / jz 组合，逐个判断哪个与实体类型相关
+· 或者从 m_iTeamNum(0x340) 的读取点反查：
+  搜 8B 8? 40 03 00 00（mov 读 +0x340），找附近带虚表比较的代码
+```
+
+**后一种（从 m_iTeamNum 读取点反查）比继续顺着 submit 往下挖更直接**，
+因为队伍校验必然要读 +0x340，而全模块读这个偏移的地方数量有限。
+
+### 208.18 反查 m_iTeamNum 读取点的尝试（2026-12-05 00:35）
+
+**搜索**
+
+```
+8B 8? 40 03 00 00        mov r32, [rcx+0x340]       → 0 处
+8B 8C ?? 40 03 00 00     mov r32, [rcx+reg+0x340]   → 3 处
+0F B6 8? 40 03 00 00     movzx                      → 0 处
+```
+
+**3 处命中的实际内容**
+
+```
+0x7FF68096AA48   48 8B 8C DD 40 03 00 00   mov rcx, [rbp+rbx*8+0x340]
+0x7FF6819F76E7   8B 8C 85 40 03 00 00      mov ecx, [rbp+rax*4+0x340]
+0x7FF6819F7756   44 8B 8C 85 40 03 00 00   mov r9d, [rbp+rax*4+0x340]
+```
+
+全部是**基址+索引+0x340** 的数组访问，不是 `entity->m_iTeamNum`。
+
+**搜索模式的局限**
+
+`8B 8?` 中的 ModRM 第二位固定为 001，意味着只覆盖 `[rcx+disp32]`。
+如果编译器用的是 `[rdx+disp32]` / `[rbx+disp32]` / `[rdi+disp32]` / `[r8-r15+disp32]`，
+这些都会被漏掉。
+
+下次应改用更宽的模式：
+
+```
+8B 80 40 03 00 00   [rax+0x340]
+8B 82 40 03 00 00   [rdx+0x340]
+8B 83 40 03 00 00   [rbx+0x340]
+8B 86 40 03 00 00   [rsi+0x340]
+8B 87 40 03 00 00   [rdi+0x340]
+8B 81 40 03 00 00   [rcx+0x340]
+8B 89 40 03 00 00   [rcx+0x340] (r64)
+...
+```
+
+或者干脆搜 disp32 本身 `40 03 00 00`，再逐个检查前导 opcode 是否属于
+`8B / 8A / 0F B6` 这类读取指令。
+
+### 208.19 当前代码地图汇总
+
+```
+RVA 0x20198A8   清空槽位          mov byte ptr [rdi+rbx+0x2A0], 0FFh
+RVA 0x20198D3   读取槽位          movsxd rax,edx; movzx eax,[rax+rcx+0x2A0]; ret
+RVA 0x202DACC   高亮提交入口      内部有多个分支
+RVA 0x276F140   样式查找函数      资源名查表，无队伍判定
+```
+
+### 208.20 阶段结论
+
+**A 路线到目前为止的完整状态**
+
+```
+✅ 确认：给 +0x2A0 槽位写有效 context 行号，即可获得原生穿墙轮廓（训练场验证）
+✅ 确认：真实玩家的槽 2(+0x2A2) 引擎不维护，单字节写入稳定保持
+✅ 确认：读取槽位的函数无任何校验，内存层完全通畅
+❌ 未解：真实玩家仍不渲染，说明准入判定在提交路径的某处
+
+已排除：行内字段（vis/postProcess）、状态效果、开镜状态、槽位覆盖
+已定位：三个关键函数 RVA，但 submit 函数开头的 call 不是队伍校验
+```
+
+**下次开工的两个方向**
+
+```
+方向一（推荐）：扩大 m_iTeamNum 读取点的搜索模式
+  逐个 opcode 变体搜索，而不是只搜 8B 8?
+  找到后看它周围有没有「虚表比较 + 条件跳转 + 返回 bool」的组合
+
+方向二：完整反汇编 submit 函数（RVA 0x202DACC 起 0x200 字节）
+  找出所有 test/jz 组合，逐个判断语义
+  工作量更大但更确定
+```
+
+### 208.21 反查 m_iTeamNum 与原生函数注册表的尝试（2026-12-05 01:05）
+
+**尝试一：暴力搜 m_iTeamNum 读取点**
+
+```
+8B ?? 40 03 00 00        mov r32, [base+0x340]      → 64 处
+48 8B ?? 40 03 00 00     mov r64, [base+0x340]      → 54 处
+0F B6 ?? 40 03 00 00     movzx                      → 10 处
+合计唯一 128 处
+```
+
+按「读 team 后紧跟 cmp / setcc / 条件跳转 / 返回布尔」打分排序，最高分 6 分的那个解出来是：
+
+```asm
+48 8B 0F               mov rcx, [rdi]
+48 8B 81 40 03 00 00   mov rax, [rcx+0x340]
+FF D0                  call rax                  ← +0x340 在这里是函数指针
+FF C3                  inc ebx                   ← 循环
+3B D8                  cmp ebx, eax
+7C CF                  jl  -0x31
+32 C0                  xor al, al
+```
+
+**+0x340 在这个类里是函数指针，不是队伍号**，属于别的类。
+128 处候选基本都是这类误报，暴力法命中率极低。
+
+**尝试二：搜原生函数名字符串**
+
+```
+findstr IsHighlightEnabledForTeam  → 命中 1 处 @ 0x110E0524
+```
+
+周边结构（每 0x50 字节一条，下一条是 "Highlight_PushPingedState"）：
+
+```
++0x10   0x7FF681FDC6D0     两条条目共用同一指针（不是各自函数）
++0x20   0x00000047 (71)
++0x24   0x00000001
++0x28   0x0D25108E         4 字节，疑似名字哈希
++0x30   0x00000019 (25)    字符串长度，与名字长度吻合
++0x34   "IsHighlightEnabledForTeam"
+```
+
+**结论：这是原生函数注册表，但函数指针没有内联存 Entry 里。**
+两条不同函数共用 +0x10 的同一个指针，说明那是共用对象（可能是 SQNative 闭包或签名结构），
+真正的实现指针应当通过 +0x28 的哈希在另一张表里查。
+
+### 208.22 两条失败路线的经验
+
+```
+暴力搜偏移（+0x340）
+  同一个偏移在不同类里含义完全不同
+  128 处候选里绝大多数是别的类的字段
+  → 除非能同时约束「读偏移 + 虚表比较 + 布尔返回」三个特征，否则命中率太低
+
+搜字符串找实现
+  注册表里只有名字和哈希，没有直接指向实现的指针
+  → 需要先搞清哈希→函数的查表机制，成本高于直接反汇编 submit
+```
+
+### 208.23 建议：回到反汇编 submit
+
+```
+RVA 0x202DACC  submit 函数
+已有的调用关系：
+  +0x12  call RVA 0x276F140（样式查找，已排除）
+
+待做：
+  把 0x202DACC 起完整 dump（建议 0x300~0x400 字节）
+  逐条解读，找出所有条件跳转及其语义
+  特别关注：
+    · 是否有 test/cmp 依赖实体的某个字段
+    · 是否有对 this->contexts[x] 之外的实体字段读取（如 +0x1D4 / +0x1E4 / +0x340）
+```
+
+这条路更慢但确定，不需要猜。
+
+### 208.24 按高亮区域过滤后的搜索结果（2026-12-05 01:20）
+
+**过滤规则（UC 建议的第三条）**
+
+```
+优先保留 RVA 落在 0x1F00000 ~ 0x2100000 的命中
+理由：已知的高亮函数都在这个区间
+  0x20198A8  清空槽位
+  0x20198D3  读取槽位
+  0x202DACC  高亮提交
+```
+
+**读 m_iTeamNum(+0x340) 的命中**
+
+```
+128 处候选 → 落在高亮区的仅 2 处
+
+RVA 0x1F2A5DA   movzx eax, byte [rdx+0x340]
+                读的是字节不是 dword，之后 lea rbx,[rdx+0x1A0]
+                与队伍判定无关
+
+RVA 0x1F4FB87   mov rax,[rdx+0x340]; mov [rcx+0x340],rax
+                后续连续复制 +0x348 / +0x350 / +0x358 ...
+                是结构体整块拷贝，不是比较
+```
+
+**结论：高亮代码区里没有直接读 m_iTeamNum 的地方。**
+
+### 208.25 m_highlightTeamBits(+0x1E4) 的真实含义
+
+搜「读 +0x1E4」共 24 处，高亮区内 11 处。其中最靠近已知高亮函数的是 RVA 0x2017CE8，
+dump 后确认它是**实体句柄解引用**，不是队伍位掩码：
+
+```asm
+8B 83 E4 01 00 00      mov   eax, [rbx+0x1E4]     ; 读 32 位
+83 F8 FF               cmp   eax, -1              ; 0xFFFFFFFF 表示空
+74 28                  jz    +0x28                ; 空则跳过
+0F B7 D0               movzx edx, ax              ; 低 16 位 = 槽索引
+48 C1 E2 05            shl   rdx, 5               ; ×32（实体槽大小）
+49 03 D4               add   rdx, r12             ; + 实体数组基址
+C1 E8 10               shr   eax, 0x10            ; 高 16 位 = 序列号
+39 42 08               cmp   [rdx+8], eax         ; 序列号比对（防复用）
+75 14                  jnz   +0x14                ; 不匹配则丢弃
+48 8B 02               mov   rax, [rdx]           ; 解出实体指针
+```
+
+标准 CBaseEntity 句柄解引用模式：index(低16) + serial(高16) + 槽大小32 + 序列号校验。
+
+**所以 +0x1E4 是一个实体句柄字段，偏移表里命名 m_highlightTeamBits 是误命名。**
+这也解释了为什么之前写它没有任何效果——写一个句柄值不会改变任何队伍判定。
+
+### 208.26 目前对「准入判定」的判断
+
+```
+已排除：高亮区内直接读 m_iTeamNum
+已排除：+0x1E4 是队伍掩码（实为实体句柄）
+已排除：submit 函数开头的 call（资源样式查找）
+```
+
+剩下两种可能：
+
+```
+① 准入判定读的是 m_highlightTeamIndex(+0x1D4)
+   高亮区内 24 处读它，是当前最可疑的字段
+
+② 准入判定根本不读实体字段，而是查一张全局表
+   表的 key 是 contextId + 观看者队伍
+   （与 UC 说的 HighlightTeamAllowTable 一致，但那片区域我们已确认是字节码）
+```
+
+### 208.27 下次开工建议
+
+```
+优先级一：dump RVA 0x1F7F3E6 附近
+  这是读 +0x1D4 的命中里，最靠近其它高亮函数的一批
+  0x1F7F3E6 / 0x1F7F468 / 0x1F7F979 / 0x1F7FB5A ... 连续多个
+  说明那里有一组函数都在读 m_highlightTeamIndex
+
+优先级二：完整反汇编 submit（0x202DACC 起 0x300 字节）
+  逐条解读条件跳转
+
+优先级三：验证 +0x1D4 写入是否影响渲染
+  训练场假人写 +0x1D4 试试（单 dword，有备份）
+```
+
+### 208.28 RVA 0x1F7F3E6 分析结果：不是队伍判定（2026-12-05 01:30）
+
+**目标**：验证 m_highlightTeamIndex(+0x1D4) 是否是高亮准入的队伍字段。
+
+**dump 结果**
+
+```asm
+0x1F7F3E6  8B 82 D4 01 00 00      mov  eax, [rdx+0x1D4]
+           85 C0                  test eax, eax
+           0F 4E C7               cmovle eax, edi          ; <=0 则取 edi
+           41 89 82 D4 01 00 00   mov  [r10+0x1D4], eax    ; 写回
+```
+
+邻近还有同型代码操作 +0x144：
+
+```asm
+41 8B 8A 44 01 00 00   mov  ecx, [r10+0x144]
+85 C9                  test ecx, ecx
+7E 5D                  jle  +0x5D
+FF C9                  dec  ecx
+8B C7                  mov  eax, edi
+0F 4E C1               cmovle eax, ecx
+```
+
+**结论：这是「钳位 + 复制」逻辑，不是队伍比较。**
+
+没有 cmp 两个队伍号、没有 sete/setne、没有返回布尔的路径。
++0x1D4 在这里是某种计数器/索引，被夹到 >= 0 后写回另一个对象。
+
+### 208.29 偏移表命名的可靠性问题（重要教训）
+
+```
+偏移表 L775: m_highlightTeamBits  = 0x1e4
+偏移表 L776: m_highlightTeamIndex = 0x1d4
+```
+
+但实测两者都不是队伍字段：
+
+```
+0x1E4  RVA 0x2017CE8 解出来是实体句柄：
+       cmp eax,-1 / movzx 低16位 / shl 5 / add 实体表基址 / shr 高16位 / cmp 序列号
+0x1D4  RVA 0x1F7F3E6 解出来是钳位复制，无比较无布尔返回
+```
+
+而且同一份偏移表里还有：
+
+```
+L875: m_outOfBoundsDeadTime = 0x1e4   ← 同一偏移在另一个 DT 类里是时间字段
+L844: m_disembarkStartTime  = 0x1dc
+```
+
+**教训：Apex 的类继承结构会复用偏移，脱离类上下文单独看偏移表会得出错误结论。**
+凡是拿偏移表里的字段名直接去写内存，都必须先用反汇编验证该偏移在本类的真实语义。
+
+### 208.30 已系统性排除的清单（累计）
+
+```
+字段层面
+  ✗ m_highlightGenericContexts 写入（在真实玩家上不触发渲染，训练场可以）
+  ✗ m_highlightTeamBits(0x1E4)  —— 实为实体句柄，写它无意义
+  ✗ m_highlightTeamIndex(0x1D4) —— 钳位复制用，非队伍比较
+  ✗ vis(+0x30)                  —— 改全开无视觉变化
+  ✗ functionBits postProcess 位 —— 该位为 0 仍能穿墙渲染
+  ✗ sonar_detected 状态效果     —— 训练场不需要
+  ✗ m_bZooming 强制             —— 引擎立刻重置
+
+定位方法层面
+  ✗ 暴力搜 m_iTeamNum 读取点    —— 128 处候选，同偏移跨类复用，误报率极高
+  ✗ 搜原生函数名字符串          —— 注册表只有名字和哈希，实现指针在别处
+  ✗ glowsearch 原判据           —— 模块 .data 模板误报（已加严格判据）
+
+submit 路径层面
+  ✗ RVA 0x276F140              —— 资源样式查表，非队伍校验
+```
+
+### 208.31 当前代码地图与下次开工建议
+
+**已确证的高亮相关函数**
+
+```
+RVA 0x20198A8   清空槽位        mov byte ptr [rdi+rbx+0x2A0], 0FFh
+RVA 0x20198D3   读取槽位        movsxd rax,edx; movzx eax,[rax+rcx+0x2A0]; ret
+RVA 0x202DACC   高亮提交入口
+RVA 0x276F140   样式查找        （已排除）
+```
+
+**下次开工建议按这个顺序**
+
+```
+① 完整反汇编 submit（0x202DACC 起 0x300~0x400 字节）
+   这是唯一还没做过的系统性分析
+   逐条解读所有 test/cmp/jcc，找依赖实体状态的判定
+   注意：不要只看开头那个 call（已排除），要看中间和后面
+
+② 如果 submit 里找不到，再考虑：
+   · 找「决定是否调用 submit」的上层（从 submit 的调用点反查）
+   · 或对比训练场/对局同一份代码路径的差异（需要能同时观测两个环境）
+
+③ 不做的事：
+   · 不再猜偏移表里的字段名
+   · 不再暴力扫全局偏移
+   · 不再顺着一两个 call 往下跳
+```
+
+### 208.32 完整反汇编 submit 函数族：全部是命令入队，且无人调用（2026-12-05 00:35）
+
+**解码结果**
+
+RVA 0x202DACC ~ 0x202DE3C 是 6 个同构函数，结构完全一致：
+
+```asm
+push rbx
+sub  rsp, 0x20
+lea  rdx, [rsp+0x38]              ; 出参
+mov  rbx, rcx
+call 0x276F140                    ; 样式校验（已排除）
+test al, al
+jz   +0xA2                        ; 失败直接返回
+
+mov  rax, [rbx+0x40]
+mov  rcx, [rax+8]
+shr  rax, 0x3B
+cmp  al, 3                        ; 句柄类型 == 3
+jz   +0xA
+cvttss2si ecx, [rsp+0x38]         ; 转索引
+mov  ecx, [rbx+0x58]              ; 队列计数器
+movzx r8d, byte [rax+rdx+0x2A0]   ; ← 读 contexts[索引]
+mov  rax, 0x1800000000000000
+or   r8, rax                      ; 打命令类型标记
+lea  eax, [rcx+1]
+mov  [rbx+0x58], eax              ; 计数器+1
+mov  rax, [rbx+0x60]
+mov  rcx, [rax+rcx*8]
+mov  [rax+rdx*8], r8              ; ← 压入队列
+```
+
+6 个函数读的字段不同（布尔 / +0x33C 位 / 坐标 float 组），
+但**全部只做「打包成命令 → 压队列」，没有一处实体准入判定**。
+
+**调用者追踪：完全找不到**
+
+```
+E8 直接调用     ：0 处（扫完整 44.6MB .text）
+8 字节数据指针  ：0 处（findstr 全内存）
+```
+
+地址 `0x7FF680E0DACC` 在整个内存里一次都没被引用。
+
+**结论：这 6 个函数是死代码或已被内联，实际渲染路径不走这里。**
+
+### 208.33 callscan 工具与踩坑
+
+**新增 callscan.ps1**
+
+```
+用途：扫 .text 找 E8 rel32 指向目标函数的调用点
+性能：44.6MB / 23 块 / 6.2 秒（优化后）
+实现：Latin1 字符串 IndexOf 做原生字节搜索 + hashtable 查目标
+```
+
+**踩坑：Object[] vs byte[]**
+
+```
+Drv-ReadBatch 返回的是 Object[] 包装，不是 byte[]
+直接 [BitConverter]::ToInt32($b, $idx+1) 会每次抛非终止错误
+PowerShell 记录错误极慢 -> 单块扫描卡死（CPU 117 秒仍未完成 8 块）
+修复：显式 [byte[]]$b 转换后，单块从「几分钟未完成」降到 187ms
+```
+
+**这个坑值得记住**：凡是拿 Drv-ReadBatch 结果做批量字节处理的脚本，
+都必须先 `[byte[]]` 转换，否则性能会差几百倍。
+
+### 208.34 A 路线到目前的完整结论
+
+**已经走通的**
+
+```
+✅ 训练场：单字节写槽 2(+0x2A2) → 原生穿墙轮廓（单变量验证）
+✅ 真实玩家：槽 2 引擎不维护，写入稳定保持 53/55
+✅ 内存层完全通畅，读取槽位的函数零校验
+```
+
+**已经证明走不通的（8 条）**
+
+```
+✗ 字段层面 7 项：context 写入 / 0x1E4 / 0x1D4 / vis / postProcess / sonar / m_bZooming
+✗ 提交路径：RVA 0x276F140（资源查表）、6 个 submit 函数（死代码，无调用者）
+✗ 定位方法：暴力扫偏移、搜函数名、glowsearch 原判据
+```
+
+**外部手段的边界**
+
+```
+可以：读写任意内存、扫描代码、dump 汇编、找指针
+不能：可靠地找 E8 调用图（6 个函数 0 调用者，说明要么内联要么走了我们找不到的路径）
+```
+
+### 208.35 下次开工的真正建议
+
+**当前证据指向一个不太乐观的判断**
+
+submit 函数族无人调用，说明「渲染提交」这条链在外部很难顺着走。
+继续手搓扫描的边际收益已经很低。
+
+**两条务实的路**
+
+```
+路线 A（继续逆向，但换工具）
+  用真正的反汇编器（IDA / x64dbg）离线分析，而不是手搓 PowerShell 扫描
+  做法：把 .text 完整 dump 成文件（44.6MB，callscan 已有读取能力）
+       导入 IDA 后可以直接看到完整 xref 图和函数边界
+  代价：需要一次性 dump + 离线工具，但效率提升是数量级的
+
+路线 B（承认边界，回到已验证可行的方案）
+  队伍伪装 + 开镜绑定
+  原生穿墙描边、效果确定，代价是开镜期间 UI 有污染
+  驱动侧 SysRestoreAll 已写好，关镜能干净还原
+```
+
+**如果继续走路线 A，第一步应该是 dump .text 到磁盘**，
+后面的分析全部在 IDA/objdump 里做，不再用手搓脚本。
+
+### 208.36 突破性发现：完整的高亮原生接口清单（2026-12-05 01:05）
+
+从 `.rdata` 段提取全部 53060 条字符串后筛选，挖到了完整的原生函数名与枚举名。
+
+**按队伍控制的核心接口**
+
+```
+HighlightEnableForTeam            ← 按队伍启用高亮
+HighlightDisableForTeam           ← 按队伍禁用
+HighlightSetTeamBitField          ← 设置队伍位字段
+IsHighlightEnabledForTeam         ← 我们一直在找的那个校验函数
+```
+
+**队伍要求枚举（关键）**
+
+```
+HIGHLIGHT_FLAG_REQUIRE_SAME_TEAM
+HIGHLIGHT_FLAG_REQUIRE_DIFFERENT_TEAM
+HIGHLIGHT_FLAG_REQUIRE_FRIENDLY_TEAM
+HIGHLIGHT_FLAG_REQUIRE_ENEMY_TEAM
+HIGHLIGHT_FLAG_TEAM_AGNOSTIC        ← 「不做队伍检查」
+```
+
+这组标志位对应高亮行的 `flags`（行结构 +0x2C）。
+
+**完整的高亮状态接口**
+
+```
+Highlight_Enable / ResetFlags / SetFlag / GetFlag
+Highlight_SetGenericHighlightContext / GetGenericHighlightContext
+Highlight_SetCurrentContext / GetCurrentContext
+Highlight_SetInheritHighlight / GetInheritHighlight
+Highlight_ShowOutline / HideOutline / ShowInside / HideInside
+Highlight_SetVisibilityType
+Highlight_SetNearFadeDist / GetNearFadeDist
+Highlight_SetFarFadeDist  / GetFarFadeDist
+Highlight_SetFadeInTime / SetFadeOutTime / SetLifeTime
+Highlight_GetCurrentOutlineOpacity / GetCurrentInsideOpacity
+Highlight_PushPingedState / PopPingedState
+Highlight_OverrideParam / ClearOverrideParam
+CopyHighlightState
+```
+
+**highlight 相关的 netvar 字段（全部）**
+
+```
+m_highlightGenericContexts[0]    0x2A0   4 个 1 字节槽位
+m_highlightTeamBits[0]           0x1E4   队伍位字段
+m_highlightTeamIndex[0]          0x1D4   队伍索引
+m_highlightFocused
+m_highlightFadeDuration[0]
+m_highlightFadeParity
+```
+
+### 208.37 关键推论：m_highlightTeamBits 是队伍位字段
+
+之前我们通过 RVA 0x2017CE8 的反汇编判定 +0x1E4 是「实体句柄」，
+并据此认为偏移表命名错误。**现在需要修正这个结论**：
+
+```
+偏移表 L774-776 属于同一个 DT 类：
+  m_highlightGenericContexts = 0x2a0    ← 已实测正确（写入生效）
+  m_highlightTeamBits        = 0x1e4
+  m_highlightTeamIndex       = 0x1d4
+
+既然 0x2A0 在这个类里是对的，那么同一块的 0x1E4 / 0x1D4 大概率也是对的。
+RVA 0x2017CE8 那段代码操作的应该是**另一个类**的 +0x1E4（偏移复用），
+不能反过来否定偏移表。
+```
+
+而且 netvar 名字带 `[0]` 后缀（`m_highlightTeamBits[0]`），
+说明它是**数组/位字段**，正好对应 `HighlightSetTeamBitField` 这个接口。
+
+**`IsHighlightEnabledForTeam(contextId, team)` 很可能就是读这个位字段：**
+某位为 1 表示「该队伍可以看见这个 context 的高亮」。
+
+### 208.38 下次对局要做的验证（优先级最高）
+
+**测试设计**
+
+```
+① 进真实对局
+② 对敌人实体：
+   · 槽 2(+0x2A2) = 0x45       （context，已验证能稳定保持）
+   · +0x1E4 = 0xFFFFFFFF        （队伍位字段全开）
+③ 观察是否渲染
+
+如果渲染 → 找到根因，A 路线打通
+  后续收窄：只开自己队伍那一位（比如 1<<2 或 1<<(team-1)）
+如果仍不渲染 → 位字段不是开关，转 208.36 里的 flag 枚举方向
+```
+
+**为什么这次值得试**
+
+```
+之前写 +0x1E4 时：
+  · 只写过 4 这种小值（在假人上测试）
+  · 或者根本没和槽位一起配合写过
+  · 而且当时还没意识到它是位字段
+
+这次是「槽位 context + 队伍位字段全开」的组合，
+正好对应 HighlightEnableForTeam + Highlight_SetGenericHighlightContext 两个接口的作用。
+```
+
+**安全**
+
+```
+只写单个 dword（+0x1E4），有备份可回滚
+不影响 m_iTeamNum，没有 UI 污染风险
+```
+
+### 208.39 已提取的资产
+
+```
+C:\ProgramData\rdata_all.txt   53060 条 .rdata 字符串（可用于后续关键词检索）
+C:\ProgramData\rdata_str.txt   156 条渲染相关筛选结果
+callscan.ps1                   扫 E8 调用点（44.6MB / 6.2 秒）
+```
+
+**这个字符串库价值很大**：以后要找任何原生接口、枚举名、cvar，
+先在本地的 rdata_all.txt 里 grep，比 findstr 快几百倍，且不依赖游戏运行。
+
+---
+
+## 209. A 路线当前状态总览（截至 2026-12-05 01:10）
+
+> 说明：208.34 / 208.35 曾判断「A 路线外部手段已到边界，建议转 B」。
+> 但随后 208.36 ~ 208.39 挖到了完整原生接口清单与队伍位字段线索，
+> **该悲观判断已被推翻**。以本节为准。
+
+### 209.1 已确认可用的事实
+
+```
+① 训练场假人：写 +0x2A0 槽位任意一字节为有效 context 行号（如 0x45）
+   即可获得原生穿墙轮廓，无需 sonar 状态、无需开镜、无需改 vis、
+   无需 postProcess 位。已用「清空基线 + 单实体注入」严格验证。
+
+② 真实对局玩家：槽 2(+0x2A2) 引擎不维护，单字节写入稳定保持 8 秒以上
+   （实测 55 个实体采样 16 次，仅实体消失导致计数下降）
+
+③ 读取槽位的函数零校验，内存层完全通畅
+```
+
+### 209.2 代码坐标地图
+
+```
+RVA 0x20198A8   清空槽位
+                mov byte ptr [rdi+rbx+0x2A0], 0FFh
+
+RVA 0x20198D3   读取槽位（GetGenericHighlightContext）
+                movsxd rax,edx ; movzx eax,[rax+rcx+0x2A0] ; ret
+
+RVA 0x202DACC   高亮命令入队（6 个同构函数之一）
+~0x202DE3C      movzx r8d,[rax+rdx+0x2A0] ; or r8,0x1800000000000000
+                ; 压入 [rbx+0x60] 队列
+                注：该函数族扫完 44.6MB 无 E8 调用、无指针引用（疑内联/死代码）
+
+RVA 0x276F140   样式资源查表（submit 前置 call 的目标）
+                无 m_iTeamNum 读取，判断「样式是否可用」，非队伍校验
+
+RVA 0x1F7F3E6   读取 +0x1D4 的代码
+                mov eax,[rdx+0x1D4] ; test ; cmovle ; mov [r10+0x1D4],eax
+                是钳位复制，非队伍比较
+
+RVA 0x2017CE8   读取 +0x1E4 的代码（此处按实体句柄解引用）
+                注：应为另一个类的 +0x1E4，偏移复用
+```
+
+### 209.3 字段语义（含量化结论）
+
+```
++0x2A0  m_highlightGenericContexts[4]   4 个 1 字节槽位   ✅ 已实测有效
++0x2A2  slot 2                          ✅ 写入稳定保持
++0x1E4  m_highlightTeamBits[0]          队伍位字段（待验证）
++0x1D4  m_highlightTeamIndex[0]         待验证
++0x2C   行结构的 flags                  HIGHLIGHT_FLAG_* 所在
++0x30   行结构的 vis                    已实测与渲染无关
+
+净空值：引擎清空槽位写 0xFF
+训练场假人原生：0xFF45FFFF = [FF, FF, 45, FF]
+真实玩家原生：  0x08FF1C08
+```
+
+### 209.4 高亮系统原生接口（从 .rdata 提取）
+
+**按队伍控制（核心）**
+
+```
+HighlightEnableForTeam
+HighlightDisableForTeam
+HighlightSetTeamBitField
+IsHighlightEnabledForTeam
+```
+
+**队伍要求枚举**
+
+```
+HIGHLIGHT_FLAG_REQUIRE_SAME_TEAM
+HIGHLIGHT_FLAG_REQUIRE_DIFFERENT_TEAM
+HIGHLIGHT_FLAG_REQUIRE_FRIENDLY_TEAM
+HIGHLIGHT_FLAG_REQUIRE_ENEMY_TEAM
+HIGHLIGHT_FLAG_TEAM_AGNOSTIC
+```
+
+**状态控制（30+ 个）**
+
+```
+Highlight_Enable / ResetFlags / SetFlag / GetFlag
+Highlight_SetGenericHighlightContext / GetGenericHighlightContext
+Highlight_SetCurrentContext / GetCurrentContext
+Highlight_SetInheritHighlight / GetInheritHighlight
+Highlight_ShowOutline / HideOutline / ShowInside / HideInside
+Highlight_SetVisibilityType
+Highlight_SetNearFadeDist / GetNearFadeDist
+Highlight_SetFarFadeDist  / GetFarFadeDist
+Highlight_SetFadeInTime / SetFadeOutTime / SetLifeTime
+Highlight_GetCurrentOutlineOpacity / GetCurrentInsideOpacity
+Highlight_PushPingedState / PopPingedState
+Highlight_OverrideParam / ClearOverrideParam
+CopyHighlightState
+```
+
+### 209.5 已系统性排除
+
+```
+字段层（7）
+  context 单独写入真实玩家 / 0x1E4 单独写 / 0x1D4 / vis(+0x30)
+  functionBits postProcess 位 / sonar_detected 状态效果 / 强制 m_bZooming
+
+代码路径（2）
+  RVA 0x276F140（资源查表，非队伍校验）
+  RVA 0x202DACC 函数族（命令入队，且无人调用）
+
+定位方法（3）
+  暴力扫 m_iTeamNum 读取点（128 处，跨类偏移复用，误报率高）
+  搜原生函数名字符串（注册表只有名字+哈希，无实现指针）
+  glowsearch 原判据（模块 .data 模板误报，已加严格判据）
+```
+
+### 209.6 工具清单（inject-kit）
+
+```
+驱动侧（bin\mdump.sys 133632 字节，含全部修复）
+  rdm/wrm      批量读写
+  ang          高频视角推送（8ms）
+  aimset       驱动内平滑写视角
+  sigscan      带通配符字节模式扫描
+  findstr      字节搜索（支持 0xhex）
+  xref         8 字节指针搜索
+  scan32       32 位值扫描
+  glowsearch   高亮表结构扫描（连续 8 行强校验）
+  SysRestoreAll 还原队伍伪装
+
+用户态脚本（13 个）
+  hl-locate.ps1    定位高亮表
+  hl-rows.ps1      导出 128 行并分析
+  hl-row.ps1       改行的 functionBits/颜色/vis
+  ctx-slot.ps1     只写指定 context 槽位（核心工具）
+  ctx-hl.ps1       给敌人挂 context（历史工具）
+  ctx-probe.ps1    给不同敌人挂不同行号
+  status-diff.ps1  状态效果区差分
+  ads-flag.ps1     找随开镜翻转的标志位
+  callscan.ps1     扫 E8 调用点（44.6MB / 6.2 秒）
+  rui-catch.ps1    ReconScan 表捕获
+  ads-diff.ps1     ADS 前后差分
+  sonar-hl.ps1     sonar 状态维持
+  worker.ps1       自瞄/描边逻辑主进程
+```
+
+### 209.7 提取的可复用资产
+
+```
+docs/apex-script-dump.txt          58 KB   客户端 Squirrel 脚本源码
+C:\ProgramData\rdata_all.txt      53060 条 .rdata 字符串（本地 grep 用）
+C:\ProgramData\rdata_str.txt        156 条渲染相关筛选
+C:\ProgramData\hl_table_backup.bin  高亮表快照（128 行 x 0x34）
+C:\ProgramData\hl_rows.csv          行字段结构化导出
+```
+
+### 209.8 下次开工第一步（优先级最高）
+
+**对局内组合验证**
+
+```
+对敌人实体同时写：
+  槽 2 (+0x2A2) = 0x45           context
+  +0x1E4        = 0xFFFFFFFF     队伍位字段全开
+
+判定：
+  渲染 → A 路线打通，再收窄到只开自己队伍那一位
+  不渲染 → 转 HIGHLIGHT_FLAG_* 方向（改行 +0x2C 的 flags 位）
+```
+
+**为什么这次和之前不同**
+
+```
+之前写过 +0x1E4，但从没和槽位 context 同时写过，
+而且当时只写过 4 这类小值，也没意识到它是位字段。
+现在理解是「context + 队伍授权」两个条件都要满足，
+正好对应 Highlight_SetGenericHighlightContext + HighlightEnableForTeam 两个接口。
+```
+
+### 209.9 重要教训（避免重复踩坑）
+
+```
+① 偏移表字段名不可信
+   Apex 类继承会复用偏移，同一偏移在不同 DT 类含义完全不同
+   必须用反汇编验证该偏移在本类的真实语义再动手
+
+② Drv-ReadBatch 返回 Object[] 不是 byte[]
+   批量字节处理前必须 [byte[]] 转换，否则性能差几百倍
+   （实测单块 2MB 从「几分钟未完成」降到 187ms）
+
+③ 高亮表每局重新分配
+   hl-locate 不能只在游戏重启后跑，每换一局都要重跑
+   大厅里引擎不分配该表，scan32 命中 0 属正常
+
+④ 长命令会阻塞驱动请求队列
+   findstr / scan32 期间其它命令全部排队，结果会错位
+   脚本里判断结果文件必须校验 mtime
+
+⑤ PowerShell 大小写不敏感
+   参数 $Frames 和局部变量 $frames 是同一个变量
+   把 ArrayList 赋给 Int32 参数会抛 Cannot convert ArrayList to Int32
+```
+
+### 209.10 本轮投入产出
+
+```
+时间：约 9 小时（下午 ~ 01:10）
+实验轮次：11 轮
+文档：208 + 209 章，588 KB
+提交：79 个（未推送）
+走通：训练场原生穿墙高亮的完整复现
+未解：真实玩家的渲染准入
+最近一步突破：挖到完整原生接口清单，锁定「队伍位字段」方向
+```
+
+### 209.11 对局内测试未执行 + 高亮表在本局无法定位（2026-12-05 01:15）
+
+**情况**
+
+```
+① 落地后实体槽 7727，确认在对局
+② 高亮表 0xBDB2E284 的 row50 变成 0x00000000，失效
+③ hl-locate 触发驱动自动扫描：两次都失败
+   [auto] 扫描失败（耗时 116431 ms），稍后重试
+   [auto] 扫描失败（耗时 119605 ms），稍后重试
+④ 手动 scan32 0xC040670F：331 秒，命中 0 处
+⑤ 跑 ctx-team 时对局已结束，找不到敌人，测试未执行
+```
+
+**重要结论：scan32 按 0xC040670F 找表在正式对局里不可靠**
+
+训练场里 row50 稳定是 0xC040670F，但正式对局里这个值会变
+（不同地图/模式加载的 highlight 配置不同），所以按固定值扫描必然失败。
+
+**但这不影响 ctx-team 测试**
+
+```
+ctx-team 只写实体自身的两个字段：
+  实体 +0x2A2 = 0x45           context 行号
+  实体 +0x1E4 = 0xFFFFFFFF     队伍位字段
+完全不需要读高亮表。
+
+context 行号 69 只是索引，行里有什么配置不影响"能否触发渲染"这个观察。
+```
+
+**所以下次进对局可以直接跑 ctx-team，跳过表定位。**
+
+### 209.12 下次对局的最简流程
+
+```
+① 落地，确认实体槽 > 3000
+② 直接双击 ctx-team.cmd
+   （跳过 hl-locate，跳过 scan32）
+③ 观察：敌人轮廓 / UI 污染
+④ 看脚本输出的两个字段保持率
+⑤ 结束执行 ctx-team-restore.cmd
+```
+
+**唯一需要表定位的场景**
+
+```
+只有在需要「改行的 functionBits / 颜色 / flags」时才需要表基址。
+纯实体侧注入（context 槽位、队伍位字段）不需要。
+```
+
+### 209.13 A1 方案结果：row 50 不渲染，row 69 渲染（2026-12-05 01:45）
+
+**突破性结果（上一轮）**
+
+```
+写入 slots=[FF, FF, 45, FF] + 0x1E4=0xFFFFFFFF
+→ 真实敌人出现与训练场假人一致的橙色轮廓
+→ UI/小地图无队伍污染（敌方标识保留）
+```
+
+**A1 方案（本轮）**
+
+```
+槽1 = 0xFF
+槽2 = 0x32   (row 50, functionBits=0xC040670F, postProcess=1)
+槽3 = 0xFF
+槽0 不碰
++0x1E4 = 0xFFFFFFFF
+
+采样 20 次：槽位 55/55  队伍位 55/55（完全稳定）
+结果：轮廓消失
+```
+
+**关键对比**
+
+```
+context = 69 (row 69)  → 有轮廓，不穿墙
+context = 50 (row 50)  → 轮廓完全消失
+```
+
+**结论**
+
+```
+① row 50 在正式对局的配置与训练场不同，无法用于玩家实体
+   （之前 scan32 0xC040670F 在对局里命中 0 也印证了这一点）
+② row 69 是当前唯一能对真实玩家渲染的 context
+③ 要穿墙，必须改 row 69 的 functionBits（把 byte3 从 0x40 改成 0xC0 开启 postProcess）
+   → 这需要先定位本局的高亮表
+```
+
+### 209.14 观察到的槽位原值
+
+```
+55 个敌人中，54 个是 [08, 1C, FF, 08]
+有 1 个是 [32, 1C, FF, 08]   ← 槽0 是 0x32(50)
+```
+
+说明引擎自己也会把 row 50 写进槽 0（那个实体可能正在被某种高亮处理）。
+
+### 209.15 下一次：如何在正式对局里定位高亮表
+
+**问题**
+
+```
+scan32 按 0xC040670F 扫描 → 对局里命中 0
+原因：该值是训练场 row 50 的配置，正式对局里值不同
+```
+
+**改用 row 69 的值扫描**
+
+```
+训练场实测 row 69 的 functionBits = 0x4040A90C
+如果正式对局里 row 69 也是这个值，就可以用 scan32 0x4040A90C 定位表
+验证方法：扫描后读命中点 + 0x34 附近几行，看是否符合行结构（RGB 在 0~1）
+```
+
+**备选：结构扫描**
+
+```
+写一个堆版本的 glowsearch：
+  在 MEM_PRIVATE 区域扫 0x34 步长，要求连续 8 行满足
+    functionBits bit31 或 bit30 置位
+    RGB 三个 float 在 [0,1] 且非 NaN
+  （模块版 glowsearch 的严格判据已验证有效，移植到堆即可）
+```
+
+**如果拿到表后**
+
+```
+改 row 69 的 functionBits：
+  0x4040A90C → 0xC040A90C（byte3 从 0x40 改成 0xC0，开 postProcess）
+同时保持实体侧：
+  槽2 = 0x45, 槽1/3 = 0xFF, +0x1E4 = 0xFFFFFFFF
+预期：橙色轮廓 + 穿墙 + UI 干净
+```
+
+### 209.16 固定值扫描定位量表的尝试全部失败（2026-12-05 02:00）
+
+**实测**
+
+```
+训练场可用的两个特征值，在正式对局里都命中 0：
+
+scan32 0xC040670F   (训练场 row50)   → 命中 0，耗时 331 秒
+scan32 0x4040A90C   (训练场 row69)   → 命中 0，耗时 446 秒
+```
+
+**推论**
+
+```
+但 context=69 在正式对局里确实能渲染出轮廓
+-> 高亮行表一定存在，只是行配置值与训练场不同（按地图/模式重新生成）
+-> 固定值扫描这条路彻底不可用
+```
+
+**驱动能力现状**
+
+```
+可用命令：rdm / wrm / ang / aimset / sigscan / findstr / xref / scan32
+         glowsearch / glowon / glowoff / glowrow / glowsys / rowset
+         findteam / findlocal / modinfo
+没有区域枚举命令（scan32 内部枚举 MEM_PRIVATE，但不对外暴露）
+```
+
+### 209.17 绕过定位表的两个可行方案
+
+**方案一：在训练场枚举完所有行，把「哪些行带 postProcess」的清单带回对局**
+
+```
+训练场能定位表（0xC040670F 有效）
+→ 读全部 128 行的 functionBits
+→ 列出所有 byte3 >= 0xC0（bit31 置位）的行号
+→ 回到对局直接试这些行号（不需要定位对局的表）
+
+不确定性：对局的行配置可能和训练场不同，
+          但行号语义（哪一行是穿墙描边）大概率一致
+```
+
+**方案二：在对局里逐个试 context 值**
+
+```
+把所有敌人的槽2 设成同一个值 N，观察是否穿墙
+N 从候选集里逐个试（不是 128 个都试，先试训练场里 pp=1 的那批）
+
+限制：需要用户每次反馈"能不能穿墙"，一轮一个值
+```
+
+**方案三：给驱动加结构扫描命令**
+
+```
+新增 heaptable 命令：
+  枚举 MEM_PRIVATE 区域，扫 0x34 步长
+  要求连续 8 行满足：
+    functionBits 的 bit30 或 bit31 置位
+    +0x04/+0x08/+0x0C 三个 float 在 [0,1] 且非 NaN
+  命中则输出区域基址 + 行内偏移
+
+代价：需要改驱动 → 关游戏 → 重新映射 → 再进对局
+      （kdmapper 必须在 Apex 启动前运行）
+```
+
+### 209.18 推荐顺序
+
+```
+① 先做方案一（训练场枚举行清单）——成本最低，不需要改驱动
+② 用第一批候选行号在对局里试（方案二）
+③ 如果候选都不行，再考虑方案三（改驱动做结构扫描）
+```
+
+**方案一的具体做法**
+
+```
+进训练场 → hl-locate.cmd 定位表 → 读 128 行
+输出：每个行号的 functionBits / byte3 / 是否有 postProcess / 颜色
+重点：找出所有 byte3 >= 0xC0 的行号，作为候选穿墙行
+```
+
+### 209.19 本轮（12 ~ 13 轮）最终状态
+
+```
+已打通
+  ✅ 真实玩家可以获得橙色轮廓（context=69 + 队伍位字段全开）
+  ✅ UI / 小地图无污染（队伍授权独立于 m_iTeamNum）
+  ✅ 引擎不覆盖槽 1/2/3（55/55 稳定）
+  ✅ 不碰 m_iTeamNum 的 A 路线核心前提成立
+
+未打通
+  ❌ 穿墙（需要 row69 开启 postProcess，但定位不到对局的表）
+
+已知事故
+  ❌ 写槽 0 导致两次 215MB 崩溃 —— 已加硬保护，禁止写槽 0
+```
+
+### 209.20 【关键成果】完整穿墙行清单出炉（2026-12-05 02:30）
+
+**定位过程**
+
+```
+① scan32 0xC040670F 失败（443 秒，命中 0）
+② findstr 0x0F6740C0 成功（68.8 秒，命中 3 处）
+   -> findstr 的保护类型覆盖比 scan32 宽，训练场里必须用 findstr
+③ 取命中 0x11605DD0C，假设是 row50
+   基址 = 0x11605DD0C - 50*0x34 = 0x11605D2E4
+④ 验证：base + 50*0x34 读出的值 = 0xC040670F  ✅ 完全正确
+```
+
+**表基址：0x11605D2E4（本次训练场会话）**
+
+**全部 128 行导出结果**
+
+```
+带 postProcess（byte3 bit31 = 1，可穿墙）的行：8 个
+
+  行号  functionBits  in/out/rad/b3   颜色
+   26   0xC09F6500   00/65/9F/C0      (1.00, 0.36, 0.12)  橙
+   50   0xC040670F   0F/67/40/C0      (1.00, 0.10, 0.00)  红
+   51   0xC020810C   0C/81/20/C0      (1.00, 0.25, 0.00)  橙
+   53   0xC020A992   92/A9/20/C0      (1.00, 0.25, 0.00)  橙
+   59   0xC0200014   14/00/20/C0      (0.51, 0.93, 0.16)  绿
+   61   0xC040670F   0F/67/40/C0      (1.00, 0.10, 0.00)  红
+   72   0xC0200070   70/00/20/C0      (0.10, 0.25, 0.90)  蓝
+   87   0x8020AB0D   0D/AB/20/80      (1.00, 0.25, 0.00)  橙
+
+  注：row87 的 byte3 = 0x80，只有 postProcess 没有 shouldDraw，
+      行为可能和其他行不同，优先试 byte3=0xC0 的那 7 个。
+
+只有 shouldDraw（byte3 = 0x40，不穿墙）的行：81 个
+  含 row69 = 0x4040A90C  ← 这就是我们之前实测「有轮廓但不穿墙」的那一行
+```
+
+**意义**
+
+```
+UC 社区至今只有「靶场 row50 带 postProcess」这种零散描述，
+没有任何人公开过完整的候选行清单。
+这份清单是第一个可复现的完整结果，可以用来在对局里批量试。
+```
+
+**重要工具经验**
+
+```
+训练场里 scan32 会失败（只扫 MEM_PRIVATE + size>=64KB）
+必须用 findstr（保护类型覆盖 0x02/04/08/20/40/80），速度快 6 倍且命中率高
+命中后用「假设它是 row50，回推 50*0x34」的方式算基址，
+再读 base+50*0x34 验证是否等于命中值即可确认
+```
+
+### 209.21 下一步：对局内逐行测试
+
+```
+候选顺序（byte3=0xC0 优先，颜色对比度高的优先）：
+  61 (红, 0xC040670F)   ← 和 row50 同配置，红色对比明显
+  50 (红, 0xC040670F)   ← 已知在对局里失效，放最后
+  51 (橙)
+  53 (橙)
+  26 (橙)
+  59 (绿)
+  72 (蓝)
+  87 (橙, b3=0x80)
+
+每个行号执行：
+  ctx-team.cmd -Slot 2 -Context <行号> -Ctx1 FF -Ctx3 FF
+观察：轮廓出现 + 能穿墙 + UI 干净
+```
+
+**注意**：对局的行配置可能和训练场不同（row50 就是先例），
+所以要从候选里逐个试，不能假定行号语义一致。
+
+---
+
+## 210. NVIDIA Overlay 劫持路线：实测否证（2026-12-05 22:35）
+
+### 210.1 起因
+
+A 路线（原生穿墙高亮）在「穿墙」这一步卡死后，转向 overlay 方案。
+最初设想：劫持 NVIDIA 的游戏内覆盖，复用它的注入链路与渲染通路，避免自己往游戏进程注入。
+
+### 210.2 环境准备（已完成，有长期价值）
+
+```
+驱动升级   546.33  →  621.47（笔记本 DCH 版，从 cn.download.nvidia.com 下载）
+App 安装   NVIDIA App 11.0.5.420
+结果       NVIDIA Overlay 进程 5 个常驻，Apex 被 App 正确识别
+```
+
+**这是本项目第一次让 NVIDIA overlay 在 Apex 里真正激活**（之前 GFE 3.20 太老，从未工作过）。
+
+### 210.3 关键实测数据
+
+**游戏进程里确实有 NVIDIA 注入模块**
+
+```
+NvMessageBus.dll    C:\WINDOWS\...\Display.NvContainer\NvMessageBus.dll
+nvspcap64.dll       C:\WINDOWS\system32\nvspcap64.dll
+nvapi64.dll         C:\WINDOWS\SYSTEM32\nvapi64.dll
+nvapi64_impl.dll    C:\WINDOWS\...\DriverStore\...
+nvldumdx.dll / nvgpucomp64.dll / nvppex.dll / nvwgf2umx.dll   （驱动 UMD 全套）
+```
+
+**没有任何模块从可写路径加载** → 不存在 DLL 种植机会。
+
+**nvspcap64.dll 只有 3 个导出**
+
+```
+CreateShadowPlayProxyShimInterface
+QueryShadowPlayDdiShimInterface
+QueryShadowPlayDdiShimStatus
+```
+
+没有绘制函数、没有帧回调、没有 Present 导出。
+
+**导入表只含系统 DLL**
+
+```
+SHELL32 ole32 ADVAPI32 USER32 SHLWAPI VERSION bcrypt WINTRUST CRYPT32 KERNEL32
+延迟加载：无
+```
+
+（注意：导入了 WINTRUST/CRYPT32，说明它自己会做签名校验）
+
+**决定性实验：扫描镜像找 DXGI 函数指针**
+
+原理：若 NVIDIA 在用户态劫持 D3D，必须在自己的内存里保存一份 vtable 副本
+（把 Present 换成自己的，再让对象 vptr 指过来）。副本里的指针会指向 dxgi.dll 范围。
+
+```
+扫描范围：整个模块镜像，8 字节对齐
+dxgi.dll 范围：0x7FFD39E00000 ~ 0x7FFD39F43000
+
+nvspcap64.dll    指向 dxgi 的指针  0 处
+nvppex.dll       0 处
+nvldumdx.dll     0 处
+nvapi64.dll      0 处
+```
+
+### 210.4 结论
+
+```
+NVIDIA overlay 的合成完全在驱动层完成
+用户态没有任何 vtable 被替换，没有可补丁的 Present 指针
+「劫持 nvspcap64 的 DDI shim」在用户态无技术落脚点
+```
+
+要在 DDI 层拦截需要写显示驱动或钩内核态 D3D 驱动（nvldumdx 是 UMD，
+真正的合成在其下），工程量和风险都远超收益。
+
+**这条路关闭。**
+
+### 210.5 顺带确认：EAC 对注入的拦截
+
+```
+ZwAllocateVirtualMemory(PAGE_EXECUTE_READWRITE)  → 0xC000000D   ACG 禁止可执行内存
+RtlCreateUserThread(NULL 栈)                     → 创建成功但线程不执行
+RtlCreateUserThread(显式栈)                      → 0xC000000D
+线程退出码查询                                    → exit=0xE1（线程未完成 LoadLibraryA）
+把微软签名的 msftedit.dll 作探针注入              → 同样不加载
+```
+
+**目标进程注入这条路被 EAC 阻断**，且探针实验排除了「签名策略」这一解释。
+
+### 210.6 三条路线的最终评估
+
+| 方案 | 需要注入 | EAC 影响 | 实测结论 |
+|---|---|---|---|
+| 外部窗口 overlay + 驱动读内存 | 否 | 无 | **唯一可行** |
+| 游戏进程内 Present hook | 是 | ACG + 线程拦截 | 被阻断 |
+| 劫持 NVIDIA overlay | 是 | 且用户态无落脚点 | 不可行 |
+
+### 210.7 下一步：外部 overlay 性能优化
+
+现有 PowerShell 版 overlay 约 40Hz，瓶颈是：
+
+```
+每帧 N 次驱动 IPC（每次 1~3ms）
+PowerShell 对象开销
+GDI+ 绘制
+```
+
+优化方向：
+
+```
+① overlay 改 C++ 编译版（去掉 PowerShell 开销）
+② 驱动以 8ms 周期把实体数据推到一个共享缓冲（复用现有 feed 机制）
+③ overlay 直接读缓冲，不再逐实体走 IPC
+预期：100Hz 以上
+```
+
+**这条路完全不触碰游戏进程，是唯一没有 AC 风险的方案。**
+
+---
+
+## 211. 骨骼矩阵：本轮系统否证（2026-12-05 23:45）
+
+### 211.1 依据的社区路径
+
+```
+m_nForceBone          = entity + 0xDB8   （int 索引，不是指针）
+骨骼数组指针           = entity + 0xDB8 + 0x48 = entity + 0xE00
+每根骨骼               3x4 矩阵 48 字节，平移在 +0x0C / +0x1C / +0x2C
+备用锚点               m_bSequenceFinished - 0x1C = entity + 0x1058
+骨骼表                 0=头 1=颈 2=上胸 3=下胸 4=腹 5=胯 6~8=左臂 9~11=右臂 12~14=左腿 15~17=右腿
+```
+
+### 211.2 实测结果：全部落空
+
+**训练场假人（DT_BaseProp）**
+
+```
+entity + 0xE00  = 0
+entity + 0x1058 = 0
+0x0 ~ 0x4000 严格扫描（≥6 根坐标在 ±20000 内且 ≥3 根距原点 <300）→ 0 命中
+```
+
+**本地玩家（CPlayer）—— 更关键，因为这才是骨骼路径的目标实体**
+
+```
+entity + 0xE00  = 0x14149F796   ← 末位 0x796，不是 8 字节对齐，是哈希/时间戳之类的值
+   读该地址 → 全是 0 和 NaN，不是矩阵
+entity + 0xDB8  = 0
+entity + 0x1058 = 0
+0x0 ~ 0x4000 严格扫描（额外要求指针 8 字节对齐）→ 0 命中
+```
+
+### 211.3 结论
+
+```
+UC 的 m_nForceBone = 0xDB8 在本版本已漂移
+骨骼数组既不在实体 0x0~0x4000 内联，也不通过该范围内的任何指针可达
+与本项目 11 月（第 56、64 节）的结论一致：本版本骨骼需重新定位
+```
+
+**训练场假人确实没有骨骼**（DT_BaseProp 是静态靶子），这条印证了社区说法。
+
+### 211.4 已就位的实现
+
+骨骼功能已经实现，只等正确偏移：
+
+```
+驱动 SHM
+  +0x850 BoneOk[64]        每实体读到几根有效骨骼
+  +0x950 Bones[64][18][3]  骨骼世界坐标
+  FeedPublish 里：先试 entity+0xE00，失败再试 (*(entity+0xDB8))+0x48
+  指针无效就跳过（死亡/倒地实体为空）
+
+overlay
+  W2S 单点投影
+  kBoneLinks 连线表（头-颈-胸-腰-胯 / 双臂 / 双腿 / 胯-膝-脚）
+  青色骨架线，-nobones 可关
+```
+
+**下一步如果还要碰骨骼**：需要按第 211.3 节结论，用 DT_BaseAnimating 的 RecvTable 重新导出 m_nForceBone 的新偏移，或定位 Studio_LookupBone / Animating_GetBoneOrigin 的符号。
+
+### 211.5 补充：studioHdr 路径与全实体扫描（2026-12-05 23:55）
+
+按第 203 节记录的 SDK 参考实现再验证一次：
+
+```c
+const void* hdr    = *(void**)((char*)entity + 0x1000);   // studio header
+const char* studio = *(char**)((char*)hdr + 8);
+int count          = *(int16_t*)(studio + 0x74);          // 骨骼数量
+```
+
+**实测**
+
+```
+本地玩家 (CPlayer)     *(entity+0x1000) = 0
+训练场假人 (DT_BaseProp) *(entity+0x1000) = 0
+```
+
+studioHdr 链在实体上是空的，这条路也不成立。
+
+**全实体扫描（本地玩家）**
+
+扫描 `entity+0x1000 ~ +0x4000` 所有 4 字节对齐位置，找「三元组浮点且离玩家坐标 <300」：
+
+```
+命中 4 处，全部是已知字段的副本：
+  entity+0x1F78  相机        (-7104.3, 486.3, 36.0)
+  entity+0x25AC  相机副本    同上
+  entity+0x376C  原点        (-7106.2, 486.2, -20.0)
+  entity+0x3780  原点副本    同上
+→ 没有任何骨骼点
+```
+
+**结论**
+
+```
+本版本实体对象里没有内联骨骼数据
+studioHdr / m_nForceBone / m_bSequenceFinished 三条路径全部落空
+第 203 节提到的 +0x2300 矩阵区在当前版本无法复现
+  （那批 4x4 矩阵更可能是动画/姿态状态，不是骨骼变换）
+```
+
+**如果还要继续查骨骼，只剩两条路**：
+
+```
+① 定位 Studio_LookupBone / Animating_GetBoneOrigin 的函数地址，反汇编看它从哪取骨骼
+   （脚本 dump 里有函数名，可用 findstr 定位注册表，再反查实现）
+② 全堆扫描 matrix3x4 结构：
+   要求 3x3 部分接近正交归一 + 平移分量落在实体附近
+   工作量大，命中后还要和实体做关联
+```
+
+---
+
+## 212. 纯只读架构（2026-12-06 02:45）
+
+### 212.1 查证：驱动此前一直在写游戏内存
+
+`EspLoop` 里有两个无条件调用，查证默认值后发现：
+
+```
+L6405  GlowTick(proc)        内部 g_glowOn = 0 默认关 → 不写
+L6454  AutoGlowAll(proc)     内部 g_autoGlow = 1 默认开 → 【在写】
+```
+
+`AutoGlowAll` 每 15 tick（约 240ms）写的内容：
+
+```
+全局高亮样式表第 50 行（0x34 字节：颜色 / 标志 / 可见性）
+每个敌人实体 +g_selOff / +g_ctxOff / +g_focusOff / +g_fadeOff / +0x2B4
+```
+
+而新架构（驱动只读 + 共享内存 + 外部 overlay）根本不需要写内存。
+
+### 212.2 改法：入口级硬拦截
+
+不做「逐个关开关」，而是在唯一写入原语 `MemWrite` 入口拦截：
+
+```c
+static ULONG g_readOnly  = 1;
+static ULONG g_wrBlocked = 0;   /* 被拦截次数 */
+static ULONG g_wrDone    = 0;   /* 成功写入次数 */
+
+static NTSTATUS MemWrite(PEPROCESS proc, U64 va, PVOID src, SIZE_T len)
+{
+    if (g_readOnly) { g_wrBlocked++; return STATUS_ACCESS_DENIED; }
+    ...
+}
+```
+
+同时 `g_autoGlow` 默认值 1 → 0。
+
+### 212.3 静态核查
+
+```
+MmCopyVirtualMemory 共 30 处调用
+  29 处读方向（proc → 当前进程）
+   1 处写方向（L2448），位于 MemWrite 内部，受 g_readOnly 保护
+
+MemWrite 共 49 处调用点，全部经过入口拦截
+```
+
+### 212.4 运行时核查（游戏在大厅）
+
+```
+readonly 命令输出 sc_readonly.txt
+  readonly  = 1    只读模式生效
+  wrBlocked = 0    连写入尝试都没有
+  wrDone    = 0    零次成功写入
+  autoGlow  = 0    glowOn = 0    sysOn = 0    weaponOn = 0
+
+共享内存 +0x4C = 0x80000000
+  最高位 = 只读标志已置位      低 31 位 = 写入计数 0
+
+驱动日志
+  feed scan ... ent=66 ... ro=1 wrblk=0 wrok=0
+```
+
+**三路独立证据一致：游戏内存零写入。**
+
+### 212.5 附带确认
+
+距离筛选生效：`ent=66`（上限 256，不再满额）。
+
+```
+Kind=0 玩家  保留 400m 内
+Kind!=0 其它 保留 150m 内
+```
+
+---
+
+## 213. ESP 投影对齐：最终标定结果（2026-12-06 14:20）
+
+### 213.1 最终参数
+
+```
+fov  = 106.5     水平视野（度）
+offX = 0         横向像素偏移
+offY = -32       纵向像素偏移
+entH = 72        角色高度（世界单位）
+halfW= 16        合成 AABB 横向半宽（世界单位）
+```
+
+三处目标同时贴合：中央 6.1m / 左侧 14.5m / 远处 23.8m。
+
+### 213.2 走错的路（记录以避免重犯）
+
+| 尝试 | 结论 |
+|---|---|
+| 按游戏滑条 FOV=90 换算水平 121.28 | 错。换算假设不成立，边缘严重外扩 |
+| 用 F2 瞄准点反解 | 只能约束 yaw/pitch，无法反解 FOV（瞄准时 dYaw=0，FOV 项消失） |
+| 用截图目测偏移 | 错。截图有裁切/缩放，比例未知，量出的像素不可信 |
+| 同时调 offX 与 FOV | 错。两个自由度互相打架，必然顾此失彼 |
+| 怀疑 pitch 有 6.45° 偏差 | 错。后经相机矩阵验证，欧拉角是准的；那是瞄准点没落在脚底造成的 |
+
+### 213.3 关键突破：锁死 offX 只调 FOV
+
+```
+由几何关系：
+  sx = 960 + fx * tan(dYaw) + offX
+  准星对准目标时 dYaw = 0
+  => sx = 960 + offX
+  目标必须落在屏幕正中
+  => offX 必须为 0
+
+offX 锁定为 0 后，屏幕上只剩 FOV 一个自由度。
+FOV 是全局统一量，调整时左右两侧对称展开/收缩，
+所以不会出现「左边好了右边坏」的情况。
+```
+
+### 213.4 相机矩阵扫描（vmfind）
+
+驱动新增 `vmfind` 命令，按「3x3 正交归一 + 第 4 行 (0,0,0,1)」扫描整个模块镜像。
+
+扫到 4 个稳定地址，平移分量恒等于相机位置：
+
+```
+0x7FF7A32E6390   rva 0x6376390
+0x7FF7A32F5840   rva 0x6385840
+0x7FF7A33159A0   rva 0x63A59A0
+0x7FF7A3325A50   rva 0x63B5A50
+```
+
+用矩阵反算朝向：`forward = -row1 = (1.0, -0.0008, -0.0014)`
+→ yaw = -0.046°，pitch = -0.080°，与驱动读到的 `ang=(-0.08, -0.03)` 吻合到 0.03°。
+
+**结论：欧拉角本身是准确的，矩阵不提供额外精度，暂不接入。**
+
+### 213.5 合成 AABB（8 角投影）
+
+`m_vecMins/m_vecMaxs` 在本版本不可用（`m_Collision=0x3C8` 读出来所有实体都是同一个
+模块内地址，mins/maxs 全 0；扫实体 0x0~0x4000 找 CCollisionProperty 也是 0 命中）。
+
+改用社区标准兜底：`origin ± halfW` 横向、`origin.z ~ origin.z+entH` 纵向，
+投影 8 个世界顶点取屏幕极值。
+
+相比原来的 `boxW = boxH * 0.45`，横向也投影真实世界宽度，
+透视自动适配，远近都贴合。
+
+---
+
+## 214. 放弃投影，改用 YOLO 屏幕检测（2026-12-06 21:00）
+
+### 214.1 动机
+
+第 213 节把投影参数标定到「三处目标同时贴合」，但换来的是：
+
+```
+fov  = 106.5     与游戏滑条 90 不一致，属于反解出来的等效值
+offX = 0         靠「瞄准时目标必在屏幕正中」锁死
+offY = -32       纯手调，无几何依据
+```
+
+这套参数**只在标定当时的条件下成立**。换分辨率、换倍镜、换角色高度都会失准，
+而且三个参数互相耦合，任何一处变动都要重标一遍。
+
+### 214.2 为什么转向屏幕检测
+
+YOLO 直接输出屏幕像素坐标，天然没有标定问题：
+
+| | 内存投影 | YOLO 屏幕检测 |
+|---|---|---|
+| 画框依据 | 实体世界坐标 + 相机矩阵 + FOV | 屏幕像素 |
+| 需要标定 | 是（FOV/offX/offY/entH/halfW） | 否 |
+| 穿墙 | 是 | 否 |
+| 换分辨率 | 全部重标 | 无需改动 |
+| 换倍镜 | 需重新计算 | 无需改动 |
+
+代价是看不到墙后目标，换来的是「任何情况下都对齐」。
+
+### 214.3 模型选型实测（关键结论：不能换小模型）
+
+同一帧训练场截图（4 个假人），conf ≥ 0.40，NMS 后：
+
+| 模型 | 体积 | 检出 | 置信度 | 空载推理 |
+|---|---|---|---|---|
+| **comeoutside-nophotos apex.onnx** | 36 MB | **4/4** | 0.73~0.88 | 9.3 ms |
+| person_640.onnx | 9 MB | 1/4 | 0.66 | 5.5 ms |
+| person_416.onnx | 9 MB | 1/4 | 0.34 | 3.6 ms |
+| person_320.onnx | 9 MB | 0/4 | — | 2.8 ms |
+
+从 `person_context_crops_v1.pt`（YOLO26n，1 类 person）重新导出了 320/416，
+**小模型快 2~4 倍但漏检严重，不可用**。最终确定用 36 MB 的 2 分类模型。
+
+模型本身是静态输入 `[1,3,640,640]`，无法降低分辨率换速度。
+
+### 214.4 透明窗口的坑：分层窗口必须走 WM_PAINT
+
+第一版用 `GetDC(hwnd) + BitBlt` 直接往窗口 DC 上画，结果**整个屏幕变成全黑**：
+
+```
+截屏亮度 0.75（全黑）
+杀掉进程后恢复 122.8
+```
+
+原因：`WS_EX_LAYERED` + `LWA_COLORKEY` 的窗口，DWM 合成的是**窗口自身的表面**，
+外部 Blt 进去的内容会被忽略，露出的就是窗口类的默认黑色背景。
+
+正确做法：
+
+```c
+// WndProc 里处理
+case WM_PAINT:
+    hdc = BeginPaint(h, &ps);
+    BitBlt(hdc, 0,0, w,h, G_MEM, ...);   // 从离屏 DC 拷
+    EndPaint(h, &ps);
+    return 0;
+case WM_ERASEBKGND:
+    return 1;                             // 别让系统擦成黑色
+```
+
+主循环里 `InvalidateRect + UpdateWindow` 触发重绘。
+修复后截屏亮度 123.7，游戏正常可见，只有方框叠加。
+
+### 214.5 颜色 bug
+
+```python
+def rgb(r, g, b):
+    return (b << 16) | (g << 8) | r     # GDI COLORREF 是 0x00BBGGRR
+
+br_enemy = rgb(60, 60, 255)    # 期望红，实际是蓝
+br_team  = rgb(255, 170, 90)   # 期望蓝，实际是橙
+```
+
+RGB 顺序传反，「敌人红框」画成了蓝框。正确写法 `rgb(255,60,60)`。
+
+### 214.6 训练场假人被判定成队友
+
+模型是 `diren`/`duiyou` 两分类，但训练场假人没有真实队伍信息，实测被判成 `duiyou`。
+新增 `--all-enemy` 强制所有检测都按敌人红框绘制。
+
+### 214.7 启动方式
+
+```bash
+python bin\yolo_esp.py --model ...\apex_2cls_640.onnx --capfps 20 --conf 0.30 --all-enemy
+```
+
+注意：dxcam 走桌面复制，**游戏必须在前台**，否则抓到的是当前最上层窗口
+（实测游戏在后台时抓到了 DeepSeek 窗口，检测数为 0）。
+
+---
+
+## 215. 压枪：punch 角度偏移的实测定位（2026-12-06 22:30）
+
+### 215.1 网传偏移全部失效
+
+社区资料给的是 `0x2518`（S30 及更早）。本版本实测：
+
+| 偏移 | 静止 | 走路不开枪 | 扫射 | 结论 |
+|---|---|---|---|---|
+| +0x2518 | 0 | 0 | **0** | 不是 punch |
+| +0x25C8 | 跟随视角 | — | — | 视角副本 |
+| +0x2600 | (0,128,128) | — | — | 常量 |
+| +0x25C0 | 0 | 0 | 有变化 | **误判，见 215.3** |
+
+### 215.2 基线差分扫描法
+
+不用猜偏移，用「静止基线」和「开火采样」做差：
+
+1. 静止时扫 0x2300~0x2900 整段，记录每个 4 字节槽的变化范围（基线）
+2. 开火时扫同一段
+3. 筛出「开火变化 > 0.15 且基线变化 < 0.03」的偏移
+
+结果 11 个命中，其中：
+
+```
++0x24EC   -46.07 ~ 32.07   Δ78.1
++0x24E4   -16.54 ~  4.64   Δ21.2
++0x25C8   -14.26 ~  1.12   Δ15.4   max=1.12 正好等于静止 pitch
++0x24E8    -4.80 ~  4.60   Δ 9.4
++0x25C0    -0.60 ~  1.77   Δ 2.4
+```
+
+### 215.3 用「停火后是否指数衰减」识别真伪
+
+真正的 `m_vecPunchWeapon_Angle` 在停火后会平滑衰减。看时序：
+
+```
+t(ms)    0x24E4   0x24E8   0x24EC    ViewYaw
+3596      2.184    0.102    0.046     -5.457
+3799      1.390    0.068   -0.018     -8.003
+4003      0.873    0.036    0.001     -1.473
+4184      0.575    0.025    0.000     -1.639
+4402      0.355    0.013    0.000     -4.173
+4827      0.141    0.004    0.000    -15.248
+5501      0.034    0.001    0.000     -8.552
+```
+
+`0x24E4` 和 `0x24E8` 是标准指数衰减 —— 这才是 punch。
+`0x24EC` 在 ±40 之间乱跳，是噪声。
+
+而之前误用的 `0x25C0`：
+
+```
+ViewYaw = 176.73   →  0x25C0 = 179.84
+ViewYaw = -179.80  →  0x25C0 = 4.40    （-179.8 绕圈 ≈ 0.2）
+```
+
+**它是 ViewYaw 的环绕副本**，不衰减、不累积。
+
+### 215.4 最终结构
+
+```
++0x24E4  = pitch（垂直后坐）
++0x24E8  = yaw  （水平后坐）
+```
+
+交叉验证：同一时段真实视角 ViewPitch 变化 14.8 度、ViewYaw 变化 1.9 度；
+对应 punch 跨度 33.4 与 9.8。量级比例一致，轴序确认。
+
+### 215.5 单位不是度
+
+punch 的数值不能直接套 `0.022 度/计数`。实测标定：
+
+```
+1 单位 punch 约等于 4.7 度视角变化
+=> 抵消 1 单位需要 4.7 / 0.055 = 85.5 个鼠标计数
+```
+
+这就是为什么网上开源实现直接把 punch 当角度算会**过量补偿十几倍、画面翻转**。
+必须本地标定，不能照搬公开常量。
+
+---
+
+## 216. 压枪：三个致命 bug 与修正（2026-12-06 23:10）
+
+### 216.1 abs 模式导致准星来回甩
+
+第一版追踪 punch 的**绝对值**：
+
+```
+t0 开枪 punch=5.0 → 目标补偿 -136 计数 → 鼠标下拉
+t1 衰减 punch=3.0 → 目标补偿  -82 计数 → 算差值 +54，鼠标上回
+t2 衰减 punch=1.5 → 目标补偿  -41 计数 → 又上回 +41
+t3 开枪 punch=5.0 → 又下拉 -136
+```
+
+punch 是每发一次的脉冲，**衰减时把已压下去的量又还回去了**。
+
+改为增量模式（`--mode inc`）：只累加正向增量，衰减交给游戏自己恢复，不回拉。
+
+### 216.2 符号反了
+
+Windows `SendInput` 的 `dy` 正值向下、负值向上。
+`pitch-sign = -1` 时，punch 为正算出的 dy 为负 → 鼠标上移 → **准星越飞越高**。
+必须 `pitch-sign = +1`。
+
+### 216.3 maxstep 截断导致后期漂移
+
+现象：前 1/3 完美，后 1/3 累积 +5 度。
+
+```
+弹匣 1：垂直 前段 +0.49°  后段 +5.23°
+弹匣 2：垂直 前段 +0.89°  后段 +4.55°
+```
+
+关键证据：把 pitch 从 0.040 提到 0.062（+55%），
+残余只从 6.31 降到 6.19 —— **加系数没用，说明不是补偿量不足**。
+
+真因是单步限幅：后期每发 kick 变大，`maxstep=12` 把单次移动截断了，
+每发少补一点，累积成漂移。放开到 40 后后段降到 +1.0。
+
+### 216.4 屏幕抖动
+
+punch 原始信号有噪声（静止时在 0.44 / -0.31 / 0.28 / -0.06 之间跳）。
+处理：EMA 低通（`--smooth`）+ 死区（`--dead`）+ 单步限幅（`--maxstep`）。
+
+注意死区会吃掉小增量并累积成漂移，最后定稿用 `dead=0.01`（很小）。
+
+---
+
+## 217. 压枪：倍镜预设与离线仿真（2026-12-06 23:20）
+
+### 217.1 为什么必须按倍镜自适应
+
+Apex 的开镜灵敏度按视角缩放：
+
+```
+deg_per_count(倍镜) = 0.022 × sens × tan(FOV_镜/2) / tan(FOV_腰射/2)
+```
+
+以实测的 3x（pitch 0.053 / yaw 0.055）为基准反推：
+
+| 倍镜 | tan 比值 | pitch | yaw |
+|---|---|---|---|
+| 3x | 0.268 | 0.053（实测） | 0.055 |
+| 2x | 0.466 | 0.030 | 0.032 |
+| 1x | 1.000 | 0.014 | 0.015 |
+| 4x | 0.200 | 0.071 | 0.074 |
+
+**取居中值两头都不对**：1x 会压过头 3.7 倍，3x 只压住 62%。
+
+### 217.2 自动读 FOV 的尝试失败
+
+扫描本地玩家 0x1F00~0x2100 与 0x1E00~0x2600，开镜/腰射切换时：
+
+```
+只有 0x1F78（相机位置）和 0x1F84/0x1F88/0x1F8C（视角）在变
+没有 FOV 字段
+```
+
+渲染 FOV 在渲染状态或武器缩放结构里，逆向成本高，改为预设表 + 热键切换（`1/2/3/4`）。
+
+### 217.3 离线仿真器（sim_recoil.py）
+
+网上流传的仿真写法有数学退化 bug：
+
+```python
+comp = target
+residual = target - comp     # 恒为 0
+```
+
+无论扫多少系数都返回 0，无法区分优劣。
+
+可用模型必须引入日志里已有的「真实视角漂移」作基准：
+
+```
+true_drift    = observed_drift + applied_effect(旧系数)
+residual(新)  = true_drift - applied_effect(新系数)
+```
+
+且 `applied_effect` 要**重放增量累加器和单步限幅**，否则又漏掉 maxstep 截断。
+
+实测结果（3 个弹匣，old_mul 0.045，clamp 40）：
+
+```
+全部弹匣            best pitch 0.0550  残余 2.256°
+排除异常弹匣后      best pitch 0.0525  残余 0.176°
+                    best yaw   0.0550  残余 0.067°
+```
+
+不需要进游戏就能定位最优系数。
+
+### 217.4 定稿参数
+
+```
+sens 2.5   pitch 0.053   yaw 0.055   （3x 预设）
+mode inc   pitch-sign +1   yaw-sign -1
+smooth 1.0   dead 0.01   maxstep 40
+```
+
+用户实测：3x 配合手动微调，扫射非常稳定。
+
+### 217.5 无法消除的残余
+
+```
+垂直 +2.4 度/弹匣
+水平 ±0.9 度/弹匣，方向随机（三个弹匣 +0.85 / +0.98 / +0.89 都偏右但幅度不一）
+```
+
+横向随机来自 Apex 后坐力本身的左右摆动，单靠 punch 只能补平均量，
+这是同类方案的共同上限。
+
+---
+
+## 218. 抖枪：罗技宏移植到 Python（2026-12-06 23:35）
+
+### 218.1 原宏（B站 cv15694344）
+
+```lua
+Sleep(1)  MoveMouseRelative(-R,  R)
+Sleep(2)  MoveMouseRelative( R,  R)
+Sleep(1)  MoveMouseRelative( R, -R)
+Sleep(2)  MoveMouseRelative(-R, -R)
+```
+
+一个周期 6ms，四步净位移为 0（`-R+R+R-R=0`，`R+R-R-R=0`），
+只让准星在小方块内抖动，不产生方向偏移。
+
+### 218.2 timeBeginPeriod(1) 是关键
+
+```
+Windows 默认 Sleep 精度 = 15.6ms
+不加 timeBeginPeriod(1)：Sleep(1) 实际 15ms，Sleep(2) 也 15ms
+=> 整个周期从 6ms 变成 60ms，慢 10 倍，图案完全变形
+```
+
+这是用 Python 复刻 Lua 宏时最容易踩的坑。Lua 在 G HUB 里跑实时线程，
+Python 必须手动提精度，退出时 `timeEndPeriod(1)` 还原。
+
+### 218.3 抖枪与压枪不能叠加
+
+实测组合后反而不稳定，最终只保留抖枪（`shake.cmd`）。
+
+```
+抖枪  每 6ms 一方形，净位移 0
+压枪  每 8ms 补一次 punch 增量
+```
+
+两个线程发 SendInput 的时间错开，理论上互不影响，但实测叠加后准星稳定性下降。
+选择只保留抖枪，R=2 时「非常稳定，几乎一个位置」。
+
+### 218.4 分发方案
+
+`shake.cmd` 依赖 `bin\recoil.py`（其中 90% 是驱动/压枪代码），不能单独分享。
+
+抽出独立版 `apex_shake.py`（4 KB，纯标准库 ctypes），
+再用 PyInstaller 打包成 `ApexShake.exe`（7 MB），对方不需要装 Python。
+
+---
+
+## 219. 性能排查：识别速率优化（2026-12-06 23:55）
+
+### 219.1 逐层定位
+
+用户反馈识别速率跟不上（12~17 fps）。加细分计时后发现：
+
+```
+pre  = 23~112ms   ← cv2.resize + blobFromImage
+run  = 16~40ms    ← 真正的推理
+grab =  5~12ms    ← dxcam 抓屏
+```
+
+**瓶颈不在推理，在预处理。**
+
+### 219.2 四个优化
+
+| 优化 | 原因 | 效果 |
+|---|---|---|
+| `cv2.setNumThreads(1)` | OpenCV 默认按核心数开线程池，与游戏渲染、DirectML 互抢，2ms 的 resize 被拖到 112ms | pre 回落到 9~17ms |
+| `SetPriorityClass(HIGH)` | 游戏占满所有核心时本进程被饿着 | pre 28.6 → 19.4ms |
+| 只重绘脏区域 + 窗口缩到红框外接矩形 | 原来每次变化都 `InvalidateRect(None)` + 全屏 BitBlt，8MB 位图每秒过 DWM 十几次 | 显著降负载 |
+| ORT `intra/inter_op_num_threads = 1` | CPU fallback 算子也开线程池 | 减少争用 |
+
+### 219.3 曾怀疑但不成立的
+
+```
+① dxcam 抢 GPU
+   A/B 测试：开 dxcam 时推理 16.6ms，关掉后 33.7ms
+   => dxcam 不是瓶颈
+
+② 换 GDI BitBlt 抓屏
+   实测 41ms（全屏 BitBlt 是 CPU 密集），比 dxcam 更慢，放弃
+
+③ 换小模型
+   person_640 快 4 倍但检出率 1/4，不可用
+```
+
+### 219.4 当前实测
+
+```
+pre   中位 19.4ms
+run   中位 20ms
+fps   中位 15，峰值 25
+CPU   53~97%
+```
+
+### 219.5 剩余瓶颈
+
+机器本身被游戏占满（i5-10200H，4 核 8 线程笔记本 U）。
+`pre` 的 19.4ms 里纯算法只需 2~3ms，剩下都是被系统调度拖慢的。
+
+要进一步提升只能：降低游戏帧率上限/画质释放 CPU，或换轻量模型牺牲检出率。
+
+---
+
+## 220. 仓库整理与分发（2026-12-07 02:00）
+
+### 220.1 推送被拒：大文件
+
+```
+remote: File tools/NVIDIA_app_v11.0.5.420.exe is 169.18 MB; exceeds 100 MB limit
+remote: File tools/621.47-notebook-win10-win11-64bit-dch.exe is 987.63 MB
+```
+
+这两个文件在未推送的提交 `89b7440` 里引入，远程还没有，因此可以安全地只重写未推送历史。
+
+用 `git filter-branch --index-filter 'git rm --cached ...' origin/main..HEAD`
+剥离后，待推送对象从 1160 MB 降到 38 MB（最大单文件 0.6 MB）。
+
+### 220.2 可执行文件全部退出仓库
+
+按需求，`*.exe / *.app / *.msi / *.obj / *.pkg / *.pdb` 以及
+`dist/`、`obj/build/`、`inject-kit/share_shake/` 全部加入 `.gitignore`，
+并从历史中剥离（磁盘文件保留）。
+
+### 220.3 分支保护
+
+```
+remote: Changes must be made through a pull request.
+```
+
+`main` 受仓库规则保护，不能直接推送。改为推分支：
+
+```
+feature/esp-recoil-shake-yolo
+https://github.com/MYX0915/r5-external-esp-lab/pull/new/feature/esp-recoil-shake-yolo
+```
+
+### 220.4 新旧 overlay 位置对照
+
+| | 旧 | 新 |
+|---|---|---|
+| 源码 | `inject-kit/esp-dll/ovl.cpp`（38 KB） | `inject-kit/esp-dll/yolo_esp.py`（22 KB） |
+| 产物 | `inject-kit/bin/ovl.exe`（720 KB） | `inject-kit/bin/yolo_esp.py` |
+| 启动 | `ovl.cmd` / `esp-overlay.cmd` | `python bin\yolo_esp.py --model ... --all-enemy` |
+| 编译 | `build-ovl.cmd` | 无需编译 |
+| 原理 | 驱动读内存 → 共享内存 → W2S 投影 → D3D11 | dxcam 抓屏 → YOLO → GDI 色键窗口 |
+| 状态 | 已停用，源码保留 | 当前方案 |
+
+### 220.5 三个功能模块现状
+
+| 模块 | 文件 | 状态 |
+|---|---|---|
+| YOLO ESP | `bin\yolo_esp.py` | 可用，15~25 fps |
+| 抖枪 | `shake.cmd` + `bin\apex_shake.py` | 可用，R=2 稳定 |
+| 压枪 | `recoil.cmd` + `bin\recoil.py` | 3x 定稿 0.053/0.055（叠加抖枪后不稳定，实际只保留抖枪） |

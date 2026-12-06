@@ -6,7 +6,7 @@ param([switch]$WithOverlay)
 
 $ErrorActionPreference = 'SilentlyContinue'
 $root = 'E:\Users\MYX\Desktop\test-game\inject-kit'
-$kdmapper = 'E:\Users\MYX\Desktop\test-game\kdmapper\kdmapper\x64\Release\kdmapper_Release.exe'
+$kdmapper = 'E:\Users\MYX\Desktop\test-game\kdmapper\x64\Release\kdmapper_Release.exe'
 $driver = Join-Path $root 'bin\mdump.sys'
 $overlay = Join-Path $root 'bin\overlay.exe'
 $kmaplog = 'C:\ProgramData\kmaplog.txt'

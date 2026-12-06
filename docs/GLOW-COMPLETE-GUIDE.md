@@ -365,8 +365,15 @@ glowspoof 0             不碰队伍字段（敌人进不了高亮列表，看�
 glowspoof 1             改实体 m_iTeamNum（能穿墙，但污染小队面板 / 小地图 / 大地图）
 glowspoof 2             改高亮条目的 m_highlightTeamIndex(+0x1D4)
                         / m_highlightTeamBits(+0x1E4)，复制本地玩家的值
-                        → 不污染 UI（待实测验证）
+                        ❌ 已实测无效（2026-12-02）：
+                           本地玩家与敌人的这两个字段本来就都是 -1 / 0，
+                           写入等于空操作。它们是后置过滤器，
+                           不参与「友方 / 敌方」渲染分支的选择。
 ```
+
+**结论：必须改 `m_iTeamNum`，没有干净替代方案。**
+`m_iTeamNum` 被高亮管线 / 小队面板 / 小地图 / 大地图四者共用，
+所以 UI 污染是这个方案的必然代价。
 
 **字段归属是关键**：`m_iTeamNum` 属于 `DT_BaseEntity`，被小队面板 / 地图共用；
 `m_highlightTeamIndex/Bits` 属于 `DT_HighlightSettings`，只有高亮 selector 读。

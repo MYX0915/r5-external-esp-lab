@@ -1,0 +1,974 @@
+// ovl.cpp -- external ESP overlay
+//   D3D11 分层窗口 + ImGui，数据来自驱动共享内存
+//
+// 性能设计（对应 UC 社区主流方案第 1/2/3 名）
+//   ① 双线程分离
+//        数据线程：读共享内存 -> W2S 投影 -> 写入 DrawCmd 列表，锁 60Hz
+//        渲染线程：只按 DrawCmd 列表绘制 + Present，不做任何内存读取和矩阵运算
+//   ② 渲染锁帧（默认 60），不再无限 while 全速跑
+//   ③ SetWindowPos 只在游戏窗口位置/尺寸变化时调用
+//        （每帧调用会强制 DWM 反复重整合屏，是隐形掉帧主因）
+//   ④ 分层窗口属性只在初始化设置一次
+//   ⑤ 调试文字默认关闭，F1 可开关
+//
+// 快捷键：INSERT 菜单   F1 调试信息   END 退出
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <dwmapi.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <stdio.h>
+#include <math.h>
+#include <string.h>
+
+#include "../../refs/echo_apex/imgui/imgui.h"
+#include "../../refs/echo_apex/imgui/imgui_impl_win32.h"
+#include "../../refs/echo_apex/imgui/imgui_impl_dx11.h"
+
+#pragma comment(lib, "Dwmapi.lib")
+#pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dxgi.lib")
+
+// ---------------- 共享内存布局（必须与 test/mdump.c 一致）----------------
+#define SHM_MAGIC_ 0x4853444DUL
+#define SHM_MAXENT  256
+#define SHM_VERSION 2
+
+#pragma pack(push, 8)
+struct SHM_ENT {
+    unsigned long long Inst;   // +0x00
+    float X, Y, Z;             // +0x08
+    int   Hp;                  // +0x14
+    int   Team;                // +0x18
+    unsigned long Kind;        // +0x1C 0=玩家 1=物资 2=交互 3=其它
+    char  Name[24];            // +0x20
+    unsigned long Pad[2];      // +0x38
+};
+struct SHM_HDR {
+    volatile LONG Seq;         // +0x00
+    unsigned long Magic;       // +0x04
+    unsigned long Version;     // +0x08
+    unsigned long Count;       // +0x0C
+    float Cam[3];              // +0x10
+    float Ang[3];              // +0x1C
+    float Pos[3];              // +0x28
+    unsigned long Pad0;        // +0x34
+    unsigned long long LocalInst; // +0x38
+    unsigned long long Tick;      // +0x40
+    unsigned long Ok;          // +0x48
+    unsigned long Pad1;        // +0x4C
+    SHM_ENT Ent[SHM_MAXENT];   // +0x50
+};
+#pragma pack(pop)
+
+// ---------------- 视觉规范 ----------------
+#define COL_ENEMY   IM_COL32(255, 59, 59, 255)
+#define COL_TEAM    IM_COL32(74, 157, 255, 255)
+#define COL_LOOT    IM_COL32(255, 209, 102, 255)
+#define COL_SUPPLY  IM_COL32(63, 255, 181, 255)
+#define COL_TRAP    IM_COL32(183, 148, 246, 255)
+#define COL_TEXT    IM_COL32(255, 255, 255, 255)
+#define COL_DEBUG   IM_COL32(0, 255, 180, 200)
+
+#define ENT_HEIGHT  72.0f          // Apex 站立高度（世界单位）
+
+// ---------------- 线程间数据（数据线程写，渲染线程读）----------------
+struct DrawCmd {
+    float x0, y0, x1, y1;   // screen AABB rect (8-corner projection extents)
+    float cx, cyHead;       // horizontal center / head point
+    float feetX, feetY;     // projected origin (feet) - used by debug crosses
+    float headX, headY;     // projected head point
+    float distM;
+    int   hp;
+    int   team;
+    unsigned long kind;
+    bool  enemy;
+    char  name[24];
+    float wX, wY, wZ;      // world position (for calibration)
+};
+
+static DrawCmd      g_cmd[SHM_MAXENT];
+static int          g_cmdCount = 0;
+static SRWLOCK      g_cmdLock  = SRWLOCK_INIT;
+static volatile LONG g_dataFrames = 0;
+static float        g_lastCam[3] = { 0, 0, 0 };
+static float        g_lastAng[3] = { 0, 0, 0 };
+static volatile LONG g_running = 1;
+
+// ---------------- 全局 ----------------
+static ID3D11Device*           g_dev = nullptr;
+static ID3D11DeviceContext*    g_ctx = nullptr;
+static IDXGISwapChain*         g_sc = nullptr;
+static ID3D11RenderTargetView* g_rtv = nullptr;
+static HWND                    g_win = nullptr;
+static HWND                    g_game = nullptr;
+static bool                    g_shmBad = false;
+static unsigned long           g_shmGen = 0;
+
+static HANDLE   g_map = nullptr;
+static SHM_HDR* g_shm = nullptr;
+
+static int g_w = 0, g_h = 0;
+
+// 可调参数
+// Measured from a full-resolution (1920x1080) screenshot by comparing the
+// projected feet marker against the actual dummy feet:
+//   left  dummy (17m): real x=517, projected x=568  -> ratio 1.130
+//   right dummy (18m): real x=1258, projected x=1232 -> ratio 1.096
+// fx_true / fx_current = 1.11  ->  fx_true = 600  ->  fovH = 114.5
+// (The in-game slider value 90 does NOT equal the rendered horizontal FOV.)
+static float g_fovH     = 106.5f;
+static float g_maxEnt   = 300.0f;
+static float g_maxLoot  = 120.0f;
+static float g_thick    = 1.5f;
+static float g_entH     = 72.0f;   // 角色高度（世界单位）热键 Home/End
+static float g_offX     = 0.0f;    // 解算结果：FOV 修正后残余偏移为 0
+static float g_halfW    = 16.0f;   // synthetic AABB half width (world units)
+static float g_offY     = -32.0f;    // 解算结果    // 屏幕纵向偏移像素 热键 PgUp/PgDn
+static float g_boxWR    = 0.45f;   // 方框宽高比 热键 [ ]
+static int   g_fpsCap   = 60;
+static bool  g_enemyBox = true;
+static bool  g_teamBox  = true;
+static bool  g_snap     = true;
+static int   g_snapMax  = 3;
+static bool  g_loot     = true;
+static bool  g_headDot  = true;
+static bool  g_showMenu = false;
+static bool  g_debug    = false;
+
+static void Log(const char* fmt, ...)
+{
+    FILE* f = nullptr;
+    fopen_s(&f, "C:\\ProgramData\\ovl_log.txt", "a");
+    if (!f) return;
+    va_list ap; va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
+
+// ---------------- 共享内存 ----------------
+static bool ShmOpen()
+{
+    wchar_t name[64] = { 0 };
+    HANDLE cur = nullptr;
+    if (g_shm) return true;
+
+    cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\mdump_shm_current");
+    if (!cur) cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shm_current");
+    if (cur) {
+        unsigned long* cv = (unsigned long*)MapViewOfFile(cur, FILE_MAP_READ, 0, 0, 8);
+        if (cv) {
+            unsigned long magic = cv[0], gen = cv[1];
+            if (magic == SHM_MAGIC_ && gen > 0 && gen < 100000) {
+                swprintf_s(name, L"Global\\mdump_shm_v%lu", gen);
+                g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+                if (g_map) g_shmGen = gen;
+            }
+            UnmapViewOfFile(cv);
+        }
+        CloseHandle(cur);
+    }
+    if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\mdump_shmV1");
+    if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shmV1");
+    if (!g_map) return false;
+
+    g_shm = (SHM_HDR*)MapViewOfFile(g_map, FILE_MAP_READ, 0, 0, sizeof(SHM_HDR));
+    if (!g_shm) { CloseHandle(g_map); g_map = nullptr; return false; }
+    g_shmBad = (g_shm->Magic != SHM_MAGIC_ || g_shm->Version != SHM_VERSION);
+    Log("shm ok magic=0x%X ver=%lu%s", g_shm->Magic, g_shm->Version, g_shmBad ? " MISMATCH" : "");
+    return true;
+}
+
+static void ShmClose()
+{
+    if (g_shm) { UnmapViewOfFile(g_shm); g_shm = nullptr; }
+    if (g_map) { CloseHandle(g_map); g_map = nullptr; }
+    g_shmGen = 0;
+}
+
+// 驱动换了代号（重新映射）后，旧的段就没有写入者了。
+// 这里定期检查 mdump_shm_current，发现代号变化就重新打开。
+static void ShmRecheck()
+{
+    HANDLE cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\mdump_shm_current");
+    if (!cur) cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shm_current");
+    if (!cur) return;
+    unsigned long* cv = (unsigned long*)MapViewOfFile(cur, FILE_MAP_READ, 0, 0, 8);
+    if (cv) {
+        unsigned long magic = cv[0], gen = cv[1];
+        UnmapViewOfFile(cv);
+        if (magic == SHM_MAGIC_ && gen > 0 && gen != g_shmGen) {
+            Log("driver gen %lu -> %lu, reopening shm", g_shmGen, gen);
+            ShmClose();
+            ShmOpen();
+        }
+    }
+    CloseHandle(cur);
+}
+
+// ---------------- 游戏窗口 ----------------
+static BOOL CALLBACK EnumProc(HWND h, LPARAM lp)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (!pid) return TRUE;
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return TRUE;
+    char name[MAX_PATH] = { 0 };
+    DWORD n = MAX_PATH;
+    BOOL ok = QueryFullProcessImageNameA(p, 0, name, &n);
+    CloseHandle(p);
+    if (ok && strstr(name, "r5apex") && IsWindowVisible(h) && GetWindow(h, GW_OWNER) == nullptr) {
+        *(HWND*)lp = h;
+        return FALSE;
+    }
+    return TRUE;
+}
+static HWND FindGame()
+{
+    HWND h = nullptr;
+    EnumWindows(EnumProc, (LPARAM)&h);
+    return h;
+}
+
+// ---------------- 投影 ----------------
+struct Proj { float fx, fy; };
+
+static bool W2S(const float cam[3], const float ang[3], float wx, float wy, float wz,
+                const Proj& pr, int sw, int sh, float& ox, float& oy)
+{
+    float dx = wx - cam[0], dy = wy - cam[1], dz = wz - cam[2];
+    float horiz = sqrtf(dx * dx + dy * dy);
+    if (horiz < 1.0f) return false;
+    float tYaw = atan2f(dy, dx) * 180.0f / 3.14159265f;
+    /* 注意符号：这里必须是 +atan2(dz, horiz)。
+     * 之前写成 -atan2 会把「低于相机的目标」算成屏幕上方，
+     * 导致脚底的屏幕 y 比头顶还小，boxH 变负数被整条丢弃（实测 n=0）。 */
+    float tPitch = atan2f(dz, horiz) * 180.0f / 3.14159265f;
+    float dYaw = tYaw - ang[1];
+    while (dYaw > 180.0f) dYaw -= 360.0f;
+    while (dYaw < -180.0f) dYaw += 360.0f;
+    float dPitch = tPitch - ang[0];
+    if (fabsf(dYaw) > 85.0f) return false;
+    ox = (sw / 2.0f) + tanf(dYaw * 3.14159265f / 180.0f) * pr.fx;
+    oy = (sh / 2.0f) - tanf(dPitch * 3.14159265f / 180.0f) * pr.fy;
+    return true;
+}
+
+static ImU32 HpColor(float frac)
+{
+    if (frac < 0.0f) frac = 0.0f;
+    if (frac > 1.0f) frac = 1.0f;
+    int r, g;
+    if (frac < 0.5f) { r = 255; g = (int)(frac * 2.0f * 214.0f); }
+    else { r = (int)(255.0f - (frac - 0.5f) * 2.0f * 196.0f); g = 255; }
+    return IM_COL32(r, g, 59, 255);
+}
+
+// ================= 数据线程：读共享内存 + 投影 =================
+static DWORD WINAPI DataThread(LPVOID)
+{
+    Log("data thread start");
+    while (g_running) {
+        DWORD t0 = GetTickCount();
+        static DWORD lastRecheck = 0;
+        static DWORD lastLog = 0;
+
+        if (t0 - lastRecheck > 2000) { lastRecheck = t0; ShmRecheck(); }
+        if (!g_shm && !ShmOpen()) { Sleep(200); continue; }
+
+        int sw = g_w, sh = g_h;
+        if (sw <= 0 || sh <= 0) { Sleep(50); continue; }
+
+        static SHM_HDR snap;
+        bool got = false;
+        for (int t = 0; t < 3; t++) {
+            LONG a = g_shm->Seq;
+            if (a & 1) { YieldProcessor(); continue; }
+            memcpy(&snap, (const void*)g_shm, sizeof(SHM_HDR));
+            if (g_shm->Seq == a) { got = true; break; }
+        }
+        if (!got) { Sleep(1); continue; }
+
+        int n = 0;
+        if (snap.Ok && snap.Count) {
+            const float fovRad = g_fovH * 3.14159265f / 180.0f;
+            Proj pr;
+            pr.fx = (sw / 2.0f) / tanf(fovRad / 2.0f);
+            float fovV = 2.0f * atanf(tanf(fovRad / 2.0f) * ((float)sh / (float)sw));
+            pr.fy = (sh / 2.0f) / tanf(fovV / 2.0f);
+
+            unsigned cnt = snap.Count;
+            if (cnt > SHM_MAXENT) cnt = SHM_MAXENT;
+
+            for (unsigned i = 0; i < cnt; i++) {
+                const SHM_ENT& e = snap.Ent[i];
+                float dx = e.X - snap.Cam[0], dy = e.Y - snap.Cam[1], dz = e.Z - snap.Cam[2];
+                float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+                float distM = dist / 39.37f;
+
+                bool player = (e.Kind == 0);
+                if (player) { if (e.Hp <= 0 || distM > g_maxEnt) continue; }
+                else        { if (distM > g_maxLoot) continue; }
+
+                // Synthetic AABB: project 8 world corners, take screen extents.
+                // Real m_vecMins/m_vecMaxs are unavailable (offsets stale in this
+                // build), so the box is built from origin plus a tunable half width.
+                // Projecting the real world width makes the box adapt to perspective
+                // instead of using a fixed height/width ratio.
+                float hw = g_halfW;
+                float px[8], py[8];
+                int g2 = 0;
+                for (int ci = 0; ci < 8; ci++) {
+                    float wx = e.X + ((ci & 1) ? hw : -hw);
+                    float wy = e.Y + ((ci & 2) ? hw : -hw);
+                    float wz = e.Z + ((ci & 4) ? g_entH : 0.0f);
+                    if (W2S(snap.Cam, snap.Ang, wx, wy, wz, pr, sw, sh, px[g2], py[g2])) {
+                        px[g2] += g_offX; py[g2] += g_offY;
+                        g2++;
+                    }
+                }
+                if (g2 < 2) continue;
+
+                float mnx = px[0], mxx = px[0], mny = py[0], mxy = py[0];
+                for (int ci = 1; ci < g2; ci++) {
+                    if (px[ci] < mnx) mnx = px[ci];
+                    if (px[ci] > mxx) mxx = px[ci];
+                    if (py[ci] < mny) mny = py[ci];
+                    if (py[ci] > mxy) mxy = py[ci];
+                }
+                float bh = mxy - mny;
+                if (bh < 3.0f || bh > sh * 2.5f) continue;
+                if (mxx < 0 || mnx > sw) continue;
+                if (mxy < 0 || mny > sh) continue;
+
+                DrawCmd& c = g_cmd[n];
+                c.x0 = mnx; c.y0 = mny; c.x1 = mxx; c.y1 = mxy;
+                {
+                    float fx2, fy2, hx2, hy2;
+                    if (W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z, pr, sw, sh, fx2, fy2)) {
+                        c.feetX = fx2 + g_offX; c.feetY = fy2 + g_offY;
+                    } else { c.feetX = -1; c.feetY = -1; }
+                    if (W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z + g_entH, pr, sw, sh, hx2, hy2)) {
+                        c.headX = hx2 + g_offX; c.headY = hy2 + g_offY;
+                    } else { c.headX = -1; c.headY = -1; }
+                }
+                c.cx = (mnx + mxx) * 0.5f;
+                c.cyHead = mny + bh * 0.10f;
+                c.distM = distM;
+                c.hp = e.Hp; c.team = e.Team; c.kind = e.Kind;
+                c.enemy = player;
+                c.wX = e.X; c.wY = e.Y; c.wZ = e.Z;
+                memcpy(c.name, e.Name, 24);
+                c.name[23] = 0;
+                n++;
+                if (n >= SHM_MAXENT) break;
+            }
+        }
+
+        g_lastCam[0] = snap.Cam[0]; g_lastCam[1] = snap.Cam[1]; g_lastCam[2] = snap.Cam[2];
+        g_lastAng[0] = snap.Ang[0]; g_lastAng[1] = snap.Ang[1];
+
+        AcquireSRWLockExclusive(&g_cmdLock);
+        g_cmdCount = n;
+        ReleaseSRWLockExclusive(&g_cmdLock);
+        InterlockedIncrement(&g_dataFrames);
+
+        if (t0 - lastLog > 1000) {
+            lastLog = t0;
+            Log("diag ok=%lu cnt=%lu n=%d cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) sw=%d sh=%d",
+                snap.Ok, snap.Count, n, snap.Cam[0], snap.Cam[1], snap.Cam[2],
+                snap.Ang[0], snap.Ang[1], sw, sh);
+            for (int q = 0; q < n && q < 3; q++) {
+                Log("  cmd[%d] box=(%.0f,%.0f)-(%.0f,%.0f) d=%.1f kind=%lu",
+                    q, g_cmd[q].x0, g_cmd[q].y0, g_cmd[q].x1, g_cmd[q].y1,
+                    g_cmd[q].distM, g_cmd[q].kind);
+            }
+        }
+
+        DWORD el = GetTickCount() - t0;
+        DWORD period = (g_fpsCap > 0) ? (1000 / g_fpsCap) : 16;
+        if (el < period) Sleep(period - el); else Sleep(1);
+    }
+    Log("data thread exit");
+    return 0;
+}
+
+// ---------------- D3D / 窗口 ----------------
+static bool InitWindow()
+{
+    WNDCLASSEXA wc = { sizeof(wc) };
+    wc.lpfnWndProc = DefWindowProcA;
+    wc.hInstance = GetModuleHandleA(nullptr);
+    wc.lpszClassName = "mdump_ovl";
+    RegisterClassExA(&wc);
+
+    g_w = GetSystemMetrics(SM_CXSCREEN);
+    g_h = GetSystemMetrics(SM_CYSCREEN);
+
+    g_win = CreateWindowExA(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+        "mdump_ovl", "mdump overlay", WS_POPUP,
+        0, 0, g_w, g_h, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!g_win) { Log("CreateWindowEx 0x%X", GetLastError()); return false; }
+
+    g_game = FindGame();
+    if (g_game) SetWindowLongPtrA(g_win, GWLP_HWNDPARENT, (LONG_PTR)g_game);
+
+    // 分层窗口属性只在这里设置一次，不每帧重复
+    SetLayeredWindowAttributes(g_win, 0, 255, LWA_ALPHA);
+    MARGINS m = { -1, -1, -1, -1 };
+    DwmExtendFrameIntoClientArea(g_win, &m);
+
+    ShowWindow(g_win, SW_SHOW);
+    UpdateWindow(g_win);
+    Log("window ok game=%p", g_game);
+    return true;
+}
+
+static bool InitD3D()
+{
+    DXGI_SWAP_CHAIN_DESC sd;
+    ZeroMemory(&sd, sizeof(sd));
+    sd.BufferCount = 2;
+    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.BufferDesc.RefreshRate.Numerator = 60;
+    sd.BufferDesc.RefreshRate.Denominator = 1;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.OutputWindow = g_win;
+    sd.SampleDesc.Count = 1;
+    sd.Windowed = TRUE;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+
+    D3D_FEATURE_LEVEL fl;
+    HRESULT hr = D3D11CreateDeviceAndSwapChain(
+        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
+        D3D11_SDK_VERSION, &sd, &g_sc, &g_dev, &fl, &g_ctx);
+    if (FAILED(hr)) { Log("D3D11CreateDeviceAndSwapChain 0x%X", hr); return false; }
+
+    ID3D11Texture2D* back = nullptr;
+    g_sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&back);
+    if (back) { g_dev->CreateRenderTargetView(back, nullptr, &g_rtv); back->Release(); }
+
+    Log("d3d ok %dx%d", g_w, g_h);
+    return true;
+}
+
+// 只在游戏窗口位置/尺寸真的变化时才调 SetWindowPos。
+// 每帧调用会强制 DWM 反复重整合屏，是隐形掉帧主因。
+static void SyncWindow()
+{
+    static int  lastX = -99999, lastY = -99999, lastW = -1, lastH = -1;
+    static DWORD lastChk = 0;
+    static HWND  lastGame = nullptr;
+
+    DWORD now = GetTickCount();
+    if (now - lastChk < 500) return;      // 每 500ms 检查一次就够
+    lastChk = now;
+
+    if (!g_game || !IsWindow(g_game) || !IsWindowVisible(g_game)) {
+        g_game = FindGame();
+        if (!g_game) return;
+        SetWindowLongPtrA(g_win, GWLP_HWNDPARENT, (LONG_PTR)g_game);
+    }
+
+    RECT r;
+    if (!GetClientRect(g_game, &r)) return;
+    POINT tl = { 0, 0 };
+    ClientToScreen(g_game, &tl);
+    int w = r.right - r.left, h = r.bottom - r.top;
+    if (w <= 0 || h <= 0) return;
+
+    if (tl.x == lastX && tl.y == lastY && w == lastW && h == lastH && g_game == lastGame) return;
+
+    BOOLEAN sizeChanged = (w != lastW || h != lastH);
+    lastX = tl.x; lastY = tl.y; lastW = w; lastH = h; lastGame = g_game;
+    g_w = w; g_h = h;
+    SetWindowPos(g_win, HWND_TOPMOST, tl.x, tl.y, w, h, SWP_NOACTIVATE);
+
+    /* 关键：D3D 缓冲必须和窗口客户区同尺寸，
+     * 否则 D3D 会把缓冲缩放/裁切到窗口，屏幕坐标就多了一层未知变换，
+     * 表现就是方框整体偏移。 */
+    if (sizeChanged && g_sc && w > 0 && h > 0) {
+        if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
+        g_ctx->ClearState();
+        g_ctx->Flush();
+        HRESULT hr = g_sc->ResizeBuffers(0, (UINT)w, (UINT)h, DXGI_FORMAT_UNKNOWN, 0);
+        if (SUCCEEDED(hr)) {
+            ID3D11Texture2D* bb = nullptr;
+            g_sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb);
+            if (bb) { g_dev->CreateRenderTargetView(bb, nullptr, &g_rtv); bb->Release(); }
+            Log("swapchain resized to %dx%d", w, h);
+        } else {
+            Log("ResizeBuffers 0x%X", hr);
+        }
+    }
+    Log("window synced %d,%d %dx%d", tl.x, tl.y, w, h);
+}
+
+static void SetClickThrough(bool on)
+{
+    LONG_PTR st = GetWindowLongPtrA(g_win, GWL_EXSTYLE);
+    if (on) SetWindowLongPtrA(g_win, GWL_EXSTYLE, st | WS_EX_TRANSPARENT);
+    else     SetWindowLongPtrA(g_win, GWL_EXSTYLE, st & ~WS_EX_TRANSPARENT);
+}
+
+// ================= 渲染线程：只画，不读内存 =================
+
+// ================= YOLO screen-space detections =================
+// Layout must match esp_detector.py.
+#define YOLO_SHM_NAME L"Global\\yolo_esp_v1"
+#define YOLO_MAGIC    0x444C4F59UL
+#define YOLO_MAXDET   64
+
+struct YOLO_DET {
+    float x0, y0, x1, y1;   // screen pixels inside the captured region
+    int   cls;              // 0 = diren (enemy), 1 = duiyou (teammate)
+    float conf;
+    int   pad[2];
+};
+struct YOLO_HDR {
+    volatile LONG  Seq;
+    unsigned long  Magic;
+    unsigned long  Count;
+    unsigned long  W, H;
+    float          InferMs;
+    unsigned long  Pad[2];
+    YOLO_DET       Det[YOLO_MAXDET];
+};
+
+static HANDLE    g_yoloMap = nullptr;
+static YOLO_HDR* g_yolo = nullptr;
+static bool      g_yoloMode = false;
+
+static bool YoloOpen()
+{
+    if (g_yolo) return true;
+    g_yoloMap = OpenFileMappingW(FILE_MAP_READ, FALSE, YOLO_SHM_NAME);
+    if (!g_yoloMap) return false;
+    g_yolo = (YOLO_HDR*)MapViewOfFile(g_yoloMap, FILE_MAP_READ, 0, 0, sizeof(YOLO_HDR));
+    if (!g_yolo) { CloseHandle(g_yoloMap); g_yoloMap = nullptr; return false; }
+    Log("yolo shm ok magic=0x%X", g_yolo->Magic);
+    return true;
+}
+
+static bool YoloRead(YOLO_HDR* out)
+{
+    if (!g_yolo) return false;
+    for (int t = 0; t < 4; t++) {
+        LONG a = g_yolo->Seq;
+        if (a & 1) { YieldProcessor(); continue; }
+        memcpy(out, (const void*)g_yolo, sizeof(YOLO_HDR));
+        if (g_yolo->Seq == a) return true;
+    }
+    return false;
+}
+
+// Draw YOLO boxes. These are already screen pixels, so no projection at all.
+static void DrawYolo(ImDrawList* dl)
+{
+    static YOLO_HDR y;
+    if (!YoloRead(&y)) return;
+    if (y.Magic != YOLO_MAGIC) return;
+
+    unsigned n = y.Count;
+    if (n > YOLO_MAXDET) n = YOLO_MAXDET;
+
+    // scale from capture resolution to the overlay client size
+    float sx = (y.W > 0) ? (float)g_w / (float)y.W : 1.0f;
+    float sy = (y.H > 0) ? (float)g_h / (float)y.H : 1.0f;
+
+    for (unsigned i = 0; i < n; i++) {
+        const YOLO_DET& d = y.Det[i];
+        float x0 = d.x0 * sx, y0 = d.y0 * sy;
+        float x1 = d.x1 * sx, y1 = d.y1 * sy;
+        if (x1 - x0 < 2.0f || y1 - y0 < 2.0f) continue;
+
+        ImU32 col = (d.cls == 0) ? COL_ENEMY : COL_TEAM;
+        dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), col, 0.f, 0, g_thick);
+
+        if (g_enemyBox || g_teamBox) {
+            char t[48];
+            const char* nm = (d.cls == 0) ? "enemy" : "ally";
+            sprintf_s(t, "%s %.2f", nm, d.conf);
+            dl->AddText(ImVec2(x0, y0 - 15.0f), col, t);
+        }
+        if (g_headDot) {
+            float cx = (x0 + x1) * 0.5f;
+            float r = (y1 - y0) * 0.06f + 6.0f;
+            dl->AddCircle(ImVec2(cx, y0 + (y1 - y0) * 0.08f), r, col, 16, 1.2f);
+        }
+    }
+
+    if (g_debug) {
+        char st[160];
+        sprintf_s(st, "YOLO n=%u  %.1f ms  %lux%lu -> %dx%d",
+                  n, y.InferMs, y.W, y.H, g_w, g_h);
+        dl->AddText(ImVec2(8, 44), COL_DEBUG, st);
+    }
+}
+
+static void DrawFrame()
+{
+    float clear[4] = { 0.f, 0.f, 0.f, 0.f };
+    g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
+    g_ctx->ClearRenderTargetView(g_rtv, clear);
+
+    ImGui_ImplDX11_NewFrame();
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+
+    ImDrawList* dly = ImGui::GetBackgroundDrawList();
+
+    if (g_yoloMode) {
+        // YOLO mode: detections are already screen pixels, nothing to project.
+        if (!g_yolo) YoloOpen();
+        DrawYolo(dly);
+        if (g_debug) {
+            char sy[160];
+            sprintf_s(sy, "YOLO mode  buf=%dx%d  fps=%.0f", g_w, g_h,
+                      ImGui::GetIO().Framerate);
+            dly->AddText(ImVec2(8, 8), COL_DEBUG, sy);
+        }
+        ImGui::Render();
+        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        g_sc->Present(0, 0);
+        return;
+    }
+
+    static DrawCmd local[SHM_MAXENT];
+    int n = 0;
+    AcquireSRWLockShared(&g_cmdLock);
+    n = g_cmdCount;
+    if (n > SHM_MAXENT) n = SHM_MAXENT;
+    if (n > 0) memcpy(local, g_cmd, sizeof(DrawCmd) * n);
+    ReleaseSRWLockShared(&g_cmdLock);
+
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+
+    if (n > 0) {
+        // 1) 连线（最底层）
+        if (g_snap) {
+            int c = 0;
+            for (int i = 0; i < n && c < g_snapMax; i++) {
+                const DrawCmd& d = local[i];
+                if (!d.enemy) continue;
+                int alpha = (int)(160.0f * (1.0f - d.distM / g_maxEnt));
+                if (alpha < 30) alpha = 30;
+                dl->AddLine(ImVec2(g_w / 2.0f, (float)g_h), ImVec2(d.cx, d.y1),
+                            IM_COL32(255, 59, 59, alpha), 0.8f);
+                c++;
+            }
+        }
+        // 2) 方框 + 血条 + 头标
+        for (int i = 0; i < n; i++) {
+            const DrawCmd& d = local[i];
+            float x0 = d.x0, y0 = d.y0, x1 = d.x1, y1 = d.y1;
+
+            if (d.enemy) {
+                if (!g_enemyBox) continue;
+                dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), COL_ENEMY, 0.f, 0, g_thick);
+            } else {
+                if (!g_loot) continue;
+                ImU32 col = (d.kind == 1) ? COL_LOOT : COL_SUPPLY;
+                if (strstr(d.name, "death_box")) col = COL_TRAP;
+                dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), col, 0.f, 0, 1.0f);
+            }
+
+            if (d.enemy && d.hp > 0) {
+                float frac = d.hp > 100 ? 1.0f : d.hp / 100.0f;
+                float barH = y1 - y0;
+                dl->AddRectFilled(ImVec2(x0 - 5.0f, y1 - barH * frac), ImVec2(x0 - 2.0f, y1), HpColor(frac));
+            }
+            if (g_headDot && d.enemy && d.distM < 150.0f) {
+                float r = 10.0f + 6.0f * (1.0f - d.distM / 150.0f);
+                dl->AddCircle(ImVec2(d.cx, d.cyHead), r, COL_ENEMY, 16, 1.2f);
+            }
+        }
+        // 3) 文字（按距离分级）
+        for (int i = 0; i < n; i++) {
+            const DrawCmd& d = local[i];
+            float x0 = d.x0;
+            float y0 = d.y0;
+            if (d.enemy) {
+                char t[64];
+                if (d.distM <= 50.0f)      sprintf_s(t, "%s %dm", d.name[0] ? d.name : "", (int)d.distM);
+                else if (d.distM <= 300.0f) sprintf_s(t, "%dm", (int)d.distM);
+                else continue;
+                dl->AddText(ImVec2(x0, y0 - 16.0f), COL_TEXT, t);
+            } else {
+                char t[48];
+                sprintf_s(t, "%s %dm", d.name[0] ? d.name : "?", (int)d.distM);
+                dl->AddText(ImVec2(x0, y0 - 14.0f), COL_TEXT, t);
+            }
+        }
+    } else if (g_debug) {
+        const char* msg = g_shmBad ? "shm version mismatch - remap driver"
+                        : (g_shm ? "waiting for entities" : "shm not found");
+        dl->AddText(ImVec2(8, 8), IM_COL32(255, 180, 0, 220), msg);
+    }
+
+    if (g_debug) {
+        // 中心十字 + 标尺：用来精确测量投影偏移
+        ImU32 gc = IM_COL32(0, 200, 255, 140);
+        float cx = g_w / 2.0f, cy = g_h / 2.0f;
+        dl->AddLine(ImVec2(cx, cy - 40), ImVec2(cx, cy + 40), gc, 1.0f);
+        dl->AddLine(ImVec2(cx - 40, cy), ImVec2(cx + 40, cy), gc, 1.0f);
+        for (int x = 0; x < g_w; x += 100) {
+            float t = (x % 500 == 0 && x > 0) ? 14.0f : 6.0f;
+            dl->AddLine(ImVec2((float)x, 0), ImVec2((float)x, t), gc, 1.0f);
+            if (x % 500 == 0 && x > 0) {
+                char b[16]; sprintf_s(b, "%d", x);
+                dl->AddText(ImVec2((float)x + 2, 16), gc, b);
+            }
+        }
+        for (int y = 0; y < g_h; y += 100) {
+            float t = (y % 500 == 0 && y > 0) ? 14.0f : 6.0f;
+            dl->AddLine(ImVec2(0, (float)y), ImVec2(t, (float)y), gc, 1.0f);
+            if (y % 500 == 0 && y > 0) {
+                char b[16]; sprintf_s(b, "%d", y);
+                dl->AddText(ImVec2(18, (float)y + 2), gc, b);
+            }
+        }
+        // Debug crosses: mark where the projection says feet / head are.
+        // If these land on the dummy's feet / head, the projection is correct.
+        for (int i = 0; i < n; i++) {
+            const DrawCmd& d = local[i];
+            if (!d.enemy) continue;
+            if (d.feetX >= 0) {
+                ImU32 fc = IM_COL32(255, 0, 255, 255);
+                dl->AddLine(ImVec2(d.feetX - 12, d.feetY), ImVec2(d.feetX + 12, d.feetY), fc, 2.0f);
+                dl->AddLine(ImVec2(d.feetX, d.feetY - 12), ImVec2(d.feetX, d.feetY + 12), fc, 2.0f);
+            }
+            if (d.headX >= 0) {
+                ImU32 hc2 = IM_COL32(0, 255, 255, 255);
+                dl->AddLine(ImVec2(d.headX - 10, d.headY), ImVec2(d.headX + 10, d.headY), hc2, 2.0f);
+                dl->AddLine(ImVec2(d.headX, d.headY - 10), ImVec2(d.headX, d.headY + 10), hc2, 2.0f);
+            }
+        }
+
+        char st[256];
+        sprintf_s(st, "draw=%d fps=%.0f buf=%dx%d | fov=%.0f entH=%.0f offX=%.0f offY=%.0f halfW=%.0f",
+                  n, ImGui::GetIO().Framerate, g_w, g_h, g_fovH, g_entH, g_offX, g_offY, g_halfW);
+        dl->AddText(ImVec2(8, 8), COL_DEBUG, st);
+        dl->AddText(ImVec2(8, 26), COL_DEBUG, "UP/DN FOV  L/R offX  PgUp/Dn offY  Home/End entH  , . halfW  (backslash) dump");
+    }
+
+    if (g_showMenu) {
+        ImGui::SetNextWindowSize(ImVec2(340, 400), ImGuiCond_FirstUseEver);
+        ImGui::Begin("mdump ESP", &g_showMenu);
+        ImGui::Checkbox("敌人", &g_enemyBox);
+        ImGui::Checkbox("连线", &g_snap);
+        ImGui::SliderInt("连线数", &g_snapMax, 1, 10);
+        ImGui::Checkbox("头部标记", &g_headDot);
+        ImGui::Checkbox("物资", &g_loot);
+        ImGui::Checkbox("调试信息", &g_debug);
+        ImGui::SliderFloat("FOV(水平)", &g_fovH, 60.0f, 140.0f, "%.0f");
+        ImGui::SliderFloat("玩家距离", &g_maxEnt, 50.0f, 500.0f, "%.0fm");
+        ImGui::SliderFloat("物资距离", &g_maxLoot, 20.0f, 300.0f, "%.0fm");
+        ImGui::SliderFloat("线宽", &g_thick, 0.5f, 4.0f, "%.1f");
+        ImGui::SliderInt("帧率上限", &g_fpsCap, 30, 144);
+        ImGui::Separator();
+        ImGui::Text("INSERT 菜单  F1 调试  END 退出");
+        ImGui::End();
+    }
+
+    ImGui::Render();
+    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    g_sc->Present(0, 0);
+}
+
+// ---------------- main ----------------
+int main(int argc, char** argv)
+{
+    {
+        HMODULE u32 = GetModuleHandleW(L"user32.dll");
+        if (u32) {
+            typedef BOOL (WINAPI *PFN_SPDAC)(HANDLE);
+            PFN_SPDAC p = (PFN_SPDAC)GetProcAddress(u32, "SetProcessDpiAwarenessContext");
+            if (p) { if (!p((HANDLE)(LONG_PTR)-4)) p((HANDLE)(LONG_PTR)-3); }
+            else {
+                BOOL (WINAPI *q)(void) = (BOOL (WINAPI*)(void))GetProcAddress(u32, "SetProcessDPIAware");
+                if (q) q();
+            }
+        }
+    }
+    DeleteFileA("C:\\ProgramData\\ovl_log.txt");
+
+    for (int i = 1; i < argc; i++) {
+        if (!_stricmp(argv[i], "-fov") && i + 1 < argc) g_fovH = (float)atof(argv[++i]);
+        else if (!_stricmp(argv[i], "-max") && i + 1 < argc) g_maxEnt = (float)atof(argv[++i]);
+        else if (!_stricmp(argv[i], "-fps") && i + 1 < argc) g_fpsCap = atoi(argv[++i]);
+        else if (!_stricmp(argv[i], "-debug")) g_debug = true;
+        else if (!_stricmp(argv[i], "-yolo")) g_yoloMode = true;
+    }
+
+    if (!InitWindow()) return 1;
+    if (!InitD3D()) return 1;
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGui::StyleColorsDark();
+    if (!ImGui_ImplWin32_Init(g_win)) { Log("ImGui_ImplWin32_Init failed"); return 1; }
+    if (!ImGui_ImplDX11_Init(g_dev, g_ctx)) { Log("ImGui_ImplDX11_Init failed"); return 1; }
+
+    if (g_yoloMode) {
+        if (!YoloOpen()) Log("yolo shm not found yet, will retry");
+    } else {
+        ShmOpen();
+    }
+    SyncWindow();
+
+    // 数据线程：独立于渲染，锁 60Hz
+    HANDLE th = CreateThread(nullptr, 0, DataThread, nullptr, 0, nullptr);
+    if (!th) Log("data thread create failed");
+
+    Log("overlay running mode=%s fov=%.1f fps=%d", g_yoloMode ? "YOLO" : "MEMORY", g_fovH, g_fpsCap);
+
+    bool prevIns = false, prevF1 = false;
+    MSG msg;
+    LARGE_INTEGER freq, prev;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&prev);
+
+    while (g_running) {
+        while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) { g_running = 0; break; }
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+        if (GetAsyncKeyState(VK_END) & 0x8000) break;
+
+        bool ins = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+        if (ins && !prevIns) { g_showMenu = !g_showMenu; SetClickThrough(!g_showMenu); }
+        prevIns = ins;
+
+        bool f1 = (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
+        if (f1 && !prevF1) g_debug = !g_debug;
+        prevF1 = f1;
+
+        // ---- 校准热键（全局生效，不需要 overlay 获得焦点）----
+        {
+            bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            float st5 = shift ? 5.0f : 1.0f;
+            struct { int vk; float* val; float step; const char* name; } keys[] = {
+                { VK_UP,    &g_fovH,  +1.0f * st5, "fov"  },
+                { VK_DOWN,  &g_fovH,  -1.0f * st5, "fov"  },
+                { VK_LEFT,  &g_offX,  -1.0f * st5, "offX" },
+                { VK_RIGHT, &g_offX,  +1.0f * st5, "offX" },
+                { VK_PRIOR, &g_offY,  -1.0f * st5, "offY" },   // PgUp
+                { VK_NEXT,  &g_offY,  +1.0f * st5, "offY" },   // PgDn
+                { VK_HOME,  &g_entH,  -2.0f * st5, "entH" },
+                { VK_END,   &g_entH,  +2.0f * st5, "entH" },
+                { VK_OEM_4, &g_boxWR, -0.01f * st5, "boxWR" }, // [
+                { VK_OEM_6, &g_boxWR, +0.01f * st5, "boxWR" }, // ]
+                { VK_OEM_COMMA, &g_halfW, -1.0f * st5, "halfW" },
+                { VK_OEM_PERIOD,&g_halfW, +1.0f * st5, "halfW" },
+            };
+            static bool prevKey[12] = { false };
+            for (int k = 0; k < 12; k++) {
+                bool down = (GetAsyncKeyState(keys[k].vk) & 0x8000) != 0;
+                if (down && !prevKey[k]) {
+                    *keys[k].val += keys[k].step;
+                    if (g_fovH  < 30.0f)  g_fovH  = 30.0f;
+                    if (g_fovH  > 160.0f) g_fovH  = 160.0f;
+                    if (g_entH  < 20.0f)  g_entH  = 20.0f;
+                    if (g_entH  > 160.0f) g_entH  = 160.0f;
+                    if (g_boxWR < 0.10f)  g_boxWR = 0.10f;
+                    if (g_boxWR > 1.20f)  g_boxWR = 1.20f;
+                    if (g_halfW < 2.0f)   g_halfW = 2.0f;
+                    if (g_halfW > 60.0f)  g_halfW = 60.0f;
+                    Log("TUNE %s=%.2f  |  fov=%.1f entH=%.1f offX=%.1f offY=%.1f boxWR=%.3f",
+                        keys[k].name, *keys[k].val, g_fovH, g_entH, g_offX, g_offY, g_halfW);
+                }
+                prevKey[k] = down;
+            }
+            // F2: calibration point. Hover the cursor over a target's feet and
+            // press F2. Records projected position, real cursor position, world
+            // position and camera together, so the true FOV can be solved exactly
+            // instead of eyeballing screenshots.
+            static bool prevF2 = false;
+            bool f2 = (GetAsyncKeyState(VK_F2) & 0x8000) != 0;
+            if (f2 && !prevF2) {
+                POINT mp; GetCursorPos(&mp);
+                POINT cp = mp;
+                if (g_game && IsWindow(g_game)) ScreenToClient(g_game, &cp);
+
+                static DrawCmd snapCmd[SHM_MAXENT];
+                int nc = 0;
+                AcquireSRWLockShared(&g_cmdLock);
+                nc = g_cmdCount; if (nc > SHM_MAXENT) nc = SHM_MAXENT;
+                if (nc > 0) memcpy(snapCmd, g_cmd, sizeof(DrawCmd) * nc);
+                ReleaseSRWLockShared(&g_cmdLock);
+
+                // Aim method: the crosshair is the exact center of the game render,
+                // so the target nearest to screen center is the one being aimed at.
+                // Its projected box should be centered on that target; the delta
+                // from screen center is exactly the offX/offY correction needed.
+                float scx = g_w / 2.0f, scy = g_h / 2.0f;
+                int best = -1; float bestD = 1e30f;
+                for (int q = 0; q < nc; q++) {
+                    float ccx = (snapCmd[q].x0 + snapCmd[q].x1) * 0.5f;
+                    float ccy = (snapCmd[q].y0 + snapCmd[q].y1) * 0.5f;
+                    float dd = (ccx - scx) * (ccx - scx) + (ccy - scy) * (ccy - scy);
+                    if (dd < bestD) { bestD = dd; best = q; }
+                }
+                if (best >= 0) {
+                    const DrawCmd& b = snapCmd[best];
+                    float bcx = (b.x0 + b.x1) * 0.5f;
+                    float bcy = (b.y0 + b.y1) * 0.5f;
+                    Log("AIM cam=(%.2f,%.2f,%.2f) ang=(%.2f,%.2f) world=(%.3f,%.3f,%.3f) projC=(%.1f,%.1f) dX=%.1f dY=%.1f dist=%.2f fov=%.2f buf=%dx%d",
+                        g_lastCam[0], g_lastCam[1], g_lastCam[2], g_lastAng[0], g_lastAng[1],
+                        b.wX, b.wY, b.wZ, bcx, bcy,
+                        bcx - scx, bcy - scy, b.distM, g_fovH, g_w, g_h);
+                } else {
+                    Log("AIM no target (targets=%d)", nc);
+                }
+            }
+            prevF2 = f2;
+
+            // 反斜杠：把当前参数整体打一遍，方便记录
+            static bool prevBs = false;
+            bool bs = (GetAsyncKeyState(VK_OEM_5) & 0x8000) != 0;
+            if (bs && !prevBs) {
+                Log("PARAMS fov=%.1f entH=%.1f offX=%.1f offY=%.1f boxWR=%.3f buf=%dx%d",
+                    g_fovH, g_entH, g_offX, g_offY, g_boxWR, g_w, g_h);
+            }
+            prevBs = bs;
+        }
+
+        SyncWindow();
+        DrawFrame();
+
+        // 渲染锁帧：把本帧剩余时间睡掉，避免全速 while 抢 CPU
+        if (g_fpsCap > 0) {
+            LARGE_INTEGER now;
+            QueryPerformanceCounter(&now);
+            double elapsed = (double)(now.QuadPart - prev.QuadPart) / (double)freq.QuadPart;
+            double target = 1.0 / (double)g_fpsCap;
+            if (elapsed < target) {
+                Sleep((DWORD)((target - elapsed) * 1000.0));
+            }
+            QueryPerformanceCounter(&prev);
+        }
+    }
+
+    g_running = 0;
+    if (th) { WaitForSingleObject(th, 1000); CloseHandle(th); }
+
+    ImGui_ImplDX11_Shutdown();
+    ImGui_ImplWin32_Shutdown();
+    ImGui::DestroyContext();
+    if (g_rtv) g_rtv->Release();
+    if (g_sc) g_sc->Release();
+    if (g_ctx) g_ctx->Release();
+    if (g_dev) g_dev->Release();
+    Log("exit");
+    return 0;
+}

@@ -35,7 +35,9 @@ $script:G_OFF = @{
     LifeState   = 0x698   # 实体：m_lifeState
     Camera      = 0x1F78  # 实体：camera_origin (3 float)
     Angles      = 0x1F84  # 实体：pitch / yaw (2 float)
-    Origin      = 0x376C  # 实体：origin (3 float)
+    Origin      = 0x7830  # 实体：origin (3 float)，其他玩家用这个
+    Origin2     = 0x376C  # 实体：本地玩家专用坐标
+    Origin3     = 0x7830  # 实体：坐标候选 2
     Pos         = 0x170   # 实体：m_vecAbsOrigin (3 float)
 
     # 高亮设置块 [DT_HighlightSettings]
@@ -57,21 +59,32 @@ function Game-AllEntities {
 
     if ($ArrSize -le 0) { $ArrSize = $script:G_ARR_SIZE }
     $arrVa = $ModBase + $script:G_RVA_ENTITY_ARRAY
+    $stride = $script:G_ENT_STRIDE
 
-    $r = Drv-ReadBatch @(@{ Addr = $arrVa; Len = $ArrSize })
-    if ($r.Count -eq 0 -or $null -eq $r[0]) { return @() }
-    $buf = $r[0]
-
+    # 分块读取：单次大块读只要有一页不可用就整体失败，
+    # 改为 64KB 分块，单块失败跳过，其余照常
     $list = New-Object System.Collections.ArrayList
-    $slots = [int]($buf.Length / $script:G_ENT_STRIDE)
-    for ($i = 0; $i -lt $slots; $i++) {
-        $off = $i * $script:G_ENT_STRIDE
-        if ($off + $script:G_ENT_STRIDE -gt $buf.Length) { break }
-        $inst = [BitConverter]::ToUInt64($buf, $off)
-        if ($inst -eq 0) { continue }
-        if ($inst -lt 0x10000 -or ($inst -shr 47) -ne 0) { continue }
-        $ser = [BitConverter]::ToUInt32($buf, $off + 8)
-        [void]$list.Add([PSCustomObject]@{ Idx = $i; Inst = $inst; Serial = $ser })
+    $chunk = 0x10000
+    $badChunks = 0
+    for ($off = 0; $off -lt $ArrSize; $off += $chunk) {
+        $len = [Math]::Min($chunk, $ArrSize - $off)
+        if ($len -lt $stride) { break }
+        $r = Drv-ReadBatch @(@{ Addr = $arrVa + $off; Len = $len },
+                             @{ Addr = $arrVa + $off; Len = 4 })
+        $buf = $null
+        if ($r -is [byte[]]) { $buf = $r }
+        elseif ($r -and $r.Count -gt 0) { $buf = $r[0] }
+        if ($null -eq $buf -or $buf.Length -lt $stride) { $badChunks++; continue }
+
+        $slots = [int]($buf.Length / $stride)
+        for ($j = 0; $j -lt $slots; $j++) {
+            $o = $j * $stride
+            $inst = [BitConverter]::ToUInt64($buf, $o)
+            if ($inst -eq 0) { continue }
+            if ($inst -lt 0x10000 -or ($inst -shr 47) -ne 0) { continue }
+            $ser = [BitConverter]::ToUInt32($buf, $o + 8)
+            [void]$list.Add([PSCustomObject]@{ Idx = [int](($off + $o) / $stride); Inst = $inst; Serial = $ser })
+        }
     }
     return ,$list.ToArray()
 }
@@ -80,11 +93,11 @@ function Game-AllEntities {
 # 返回：@{ Inst = @{Hp; HpMax; Sh; ShMax; Team; Life; Cam; Ang; Org} }
 function Game-ReadFields {
     param(
-        [Parameter(Mandatory = $true)][array]$Ents,
+        [Parameter(Mandatory = $false)][array]$Ents = @(),
         [switch]$WithPos
     )
 
-    if ($Ents.Count -eq 0) { return @{} }
+    if (-not $Ents -or $Ents.Count -eq 0) { return @{} }
 
     # 每个实体读一段连续区域：0x18C..0x190(sh) + 0x330..0x340(hp/team) 不连续
     # 用两段批量读：一段覆盖 sh 区，一段覆盖 hp/team 区
@@ -120,7 +133,7 @@ function Game-ReadFields {
             Hp = -1; HpMax = -1; Sh = -1; ShMax = -1; Team = -1
             CamX = 0.0; CamY = 0.0; CamZ = 0.0; Pitch = 0.0; Yaw = 0.0
         }
-        if ($p -lt $r.Count -and $null -ne $r[$p]) {
+        if ($p -lt $r.Count -and $null -ne $r[$p] -and $r[$p].Length -ge 8) {
             $o.Sh = [BitConverter]::ToInt32($r[$p], 0)
             $o.ShMax = [BitConverter]::ToInt32($r[$p], 4)
         }
@@ -133,7 +146,7 @@ function Game-ReadFields {
         }
         $p++
         if ($WithPos) {
-            if ($p -lt $r.Count -and $null -ne $r[$p]) {
+            if ($p -lt $r.Count -and $null -ne $r[$p] -and $r[$p].Length -ge 20) {
                 $o.CamX = [BitConverter]::ToSingle($r[$p], 0)
                 $o.CamY = [BitConverter]::ToSingle($r[$p], 4)
                 $o.CamZ = [BitConverter]::ToSingle($r[$p], 8)
@@ -179,19 +192,40 @@ function Game-FindLocal {
 function Game-ReadOrigin {
     param([Parameter(Mandatory = $true)][array]$Ents)
 
-    if ($Ents.Count -eq 0) { return @{} }
-    $ops = @()
-    foreach ($e in $Ents) { $ops += @{ Addr = ($e.Inst + $script:G_OFF.Origin); Len = 12 } }
-
-    $r = Drv-ReadBatch $ops
+    if (-not $Ents -or $Ents.Count -eq 0) { return @{} }
+    # 三个候选偏移，与驱动的 ReadEntPos 保持一致
+    $candOff = @(0x7830)   # 只用这个：其他玩家的 m_vecAbsOrigin，其它偏移会返回垃圾值
     $res = @{}
-    for ($i = 0; $i -lt $Ents.Count -and $i -lt $r.Count; $i++) {
-        if ($null -eq $r[$i]) { continue }
-        $res[[uint64]$Ents[$i].Inst] = [PSCustomObject]@{
-            X = [BitConverter]::ToSingle($r[$i], 0)
-            Y = [BitConverter]::ToSingle($r[$i], 4)
-            Z = [BitConverter]::ToSingle($r[$i], 8)
+    $i = 0
+    while ($i -lt $Ents.Count) {
+        $end = [Math]::Min($i + 39, $Ents.Count - 1)   # 40 个实体 × 3 段 = 120 段
+        $chunk = $Ents[$i..$end]
+        $ops = @()
+        foreach ($e in $chunk) {
+            foreach ($off in $candOff) { $ops += @{ Addr = ($e.Inst + $off); Len = 12 } }
         }
+        $r = Drv-ReadBatch $ops
+        for ($k = 0; $k -lt $chunk.Count; $k++) {
+            $pick = $null
+            for ($c = 0; $c -lt $candOff.Count; $c++) {
+                $idx = $k * $candOff.Count + $c
+                if ($idx -ge $r.Count -or $null -eq $r[$idx]) { continue }
+                if ($r[$idx].Length -lt 12) { continue }
+                $x = [BitConverter]::ToSingle($r[$idx], 0)
+                $y = [BitConverter]::ToSingle($r[$idx], 4)
+                $z = [BitConverter]::ToSingle($r[$idx], 8)
+                if ([double]::IsNaN($x) -or [double]::IsNaN($y) -or [double]::IsNaN($z)) { continue }
+                # 拒绝 (0,0,0) 与未生成
+                if ([Math]::Abs($x) -lt 1.0 -and [Math]::Abs($y) -lt 1.0 -and [Math]::Abs($z) -lt 1.0) { continue }
+                if ([Math]::Abs($x) -gt 60000 -or [Math]::Abs($y) -gt 60000 -or [Math]::Abs($z) -gt 60000) { continue }
+                if ([Math]::Abs($x) -lt 100 -and [Math]::Abs($y) -lt 100 -and [Math]::Abs($z) -lt 100) { continue }
+                if ([Math]::Abs($y) -lt 0.5) { continue }   # y 恰好为 0 是退化值
+                $pick = [PSCustomObject]@{ X = $x; Y = $y; Z = $z }
+                break
+            }
+            if ($pick) { $res[[uint64]$chunk[$k].Inst] = $pick }
+        }
+        $i += 40
     }
     return $res
 }
@@ -205,7 +239,7 @@ Write-Host "[game] 游戏逻辑层已加载：Game-AllEntities / Game-ReadFields
 # ---------------- 批量读 vtable 并按类过滤 ----------------
 # 返回：@{ Inst = Vtable }
 function Game-ReadVtables {
-    param([Parameter(Mandatory = $true)][array]$Ents)
+    param([Parameter(Mandatory = $false)][array]$Ents = @())
 
     $res = @{}
     if ($Ents.Count -eq 0) { return $res }
@@ -304,7 +338,7 @@ function Game-ManagerScan {
 function Game-ManagerRefresh {
     param([switch]$WithPos)
 
-    if ($script:EM.Ents.Count -eq 0) { return @() }
+    if (-not $script:EM.Players -or $script:EM.Players.Count -eq 0) { return @{} }
 
     $fields = Game-ReadFields -Ents $script:EM.Players -WithPos:$WithPos
     foreach ($k in $fields.Keys) { $script:EM.Instance[$k] = $fields[$k] }
