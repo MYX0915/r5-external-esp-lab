@@ -22,7 +22,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 32
+#define BUILD_GEN 33
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -6255,7 +6255,7 @@ static ULONG g_cfgHpMin   = 1;
 static ULONG g_cfgHpMax   = 300;
 static ULONG g_cfgInterval= 8;
 static ULONG g_cfgBonePath= 0;
-static ULONG g_cfgPunchOfs= 0x2518;
+static ULONG g_cfgPunchOfs= 0x24E0;   /* measured: m_vecPunchWeapon_Angle */
 static ULONG g_cfgVer      = 0;
 
 static ULONG CfgNum(const CHAR* p, const CHAR* end, ULONG def)
@@ -6274,6 +6274,7 @@ static VOID FeedLoadCfg(void)
     ULONG len = 0;
     CHAR* p; CHAR* end;
     ULONG nTeamMin = 1, nTeamMax = 255, nHpMin = 1, nHpMax = 300, nInt = 8, nBone = 0;
+    ULONG nPunch = g_cfgPunchOfs;
 
     if (!NT_SUCCESS(ReadFileAllPath(CFG_FILE, b, sizeof(b) - 1, &len)) || len == 0) return;
     b[len] = 0;
@@ -6295,7 +6296,7 @@ static VOID FeedLoadCfg(void)
                 else if (klen == 5 && !strnicmp_(p, "hpmax", 5))   nHpMax = v;
                 else if (klen == 8 && !strnicmp_(p, "interval", 8))nInt = v;
                 else if (klen == 8 && !strnicmp_(p, "bonepath", 8))nBone = v;
-                else if (klen == 9 && !strnicmp_(p, "punchofs", 8)) nBone = nBone;
+                else if (klen == 8 && !strnicmp_(p, "punchofs", 8)) nPunch = v;
             }
         }
         p = lineEnd;
@@ -6304,14 +6305,15 @@ static VOID FeedLoadCfg(void)
 
     if (nTeamMin != g_cfgTeamMin || nTeamMax != g_cfgTeamMax ||
         nHpMin != g_cfgHpMin || nHpMax != g_cfgHpMax ||
-        nInt != g_cfgInterval || nBone != g_cfgBonePath) {
+        nInt != g_cfgInterval || nBone != g_cfgBonePath ||
+        nPunch != g_cfgPunchOfs) {
         g_cfgTeamMin = nTeamMin; g_cfgTeamMax = nTeamMax;
         g_cfgHpMin = nHpMin; g_cfgHpMax = nHpMax;
-        g_cfgInterval = nInt; g_cfgBonePath = nBone;
+        g_cfgInterval = nInt; g_cfgBonePath = nBone; g_cfgPunchOfs = nPunch;
         g_cfgVer++;
-        KF("[cfg] team=%lu~%lu hp=%lu~%lu interval=%lu bonepath=%lu (v%lu)\n",
+        KF("[cfg] team=%lu~%lu hp=%lu~%lu interval=%lu bonepath=%lu punchofs=0x%X (v%lu)\n",
            g_cfgTeamMin, g_cfgTeamMax, g_cfgHpMin, g_cfgHpMax,
-           g_cfgInterval, g_cfgBonePath, g_cfgVer);
+           g_cfgInterval, g_cfgBonePath, g_cfgPunchOfs, g_cfgVer);
     }
 }
 
