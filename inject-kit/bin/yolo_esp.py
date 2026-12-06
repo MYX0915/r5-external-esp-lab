@@ -42,6 +42,7 @@ MODEL = r"E:\Users\MYX\Desktop\apex-yolo\models\person_640.onnx"
 
 u32 = ctypes.WinDLL("user32", use_last_error=True)
 g32 = ctypes.WinDLL("gdi32", use_last_error=True)
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 WS_POPUP = 0x80000000
 WS_EX_LAYERED = 0x00080000
@@ -66,7 +67,7 @@ def rgb(r, g, b):
 
 for _f, _a, _r in [
     ("DefWindowProcW", [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM], LRESULT),
-    ("BeginPaint", [wt.HWND, ctypes.c_void_p], ctypes.c_void_p),
+    ("BeginPaint", [wt.HWND, ctypes.c_void_p], ctypes.c_void_p),  # byref(PAINTSTRUCT)
     ("EndPaint", [wt.HWND, ctypes.c_void_p], wt.BOOL),
     ("InvalidateRect", [wt.HWND, ctypes.c_void_p, wt.BOOL], wt.BOOL),
     ("UpdateWindow", [wt.HWND], wt.BOOL),
@@ -117,7 +118,15 @@ g32.CreateFontW.restype = ctypes.c_void_p
 g32.CreateFontW.argtypes = [ctypes.c_int] * 5 + [wt.DWORD] * 8 + [wt.LPCWSTR]
 
 # offscreen surface shared with the WndProc
+class PAINTSTRUCT(ctypes.Structure):
+    _fields_ = [("hdc", ctypes.c_void_p), ("fErase", wt.BOOL),
+                ("rcPaint", wt.RECT), ("fRestore", wt.BOOL),
+                ("fIncUpdate", wt.BOOL), ("rgbReserved", ctypes.c_ubyte * 32)]
+
+
 G_MEM = ctypes.c_void_p(0)
+G_WX = 0        # window origin on screen
+G_WY = 0
 G_W = 0
 G_H = 0
 
@@ -218,6 +227,8 @@ class Detector(threading.Thread):
         self.ms = 0.0
         self.fps = 0.0
         self.grab_ms = 0.0
+        self.pre_ms = 0.0
+        self.run_ms = 0.0
         self.running = True
         self.cam = None
         self.frames = 0
@@ -229,6 +240,12 @@ class Detector(threading.Thread):
             print("[!] detector error:", e, flush=True)
 
     def _run(self):
+        # OpenCV defaults to one worker thread per core. With the game
+        # rendering and DirectML running, that thread pool thrashes and a
+        # 2 ms resize turns into 100 ms. Pin it to a single thread.
+        import cv2
+        cv2.setNumThreads(1)
+
         hwnd = 0
         l, t, w, h = game_client_rect(hwnd)
         self.cam = dxcam.create(region=(l, t, l + w, t + h), output_color="BGR")
@@ -236,6 +253,9 @@ class Detector(threading.Thread):
 
         so = ort.SessionOptions()
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        # one thread for the CPU fallback ops; the DML EP does the heavy work
+        so.intra_op_num_threads = 1
+        so.inter_op_num_threads = 1
         sess = ort.InferenceSession(
             self.model_path, so,
             providers=["DmlExecutionProvider", "CPUExecutionProvider"])
@@ -286,8 +306,11 @@ class Detector(threading.Thread):
 
             t0 = time.perf_counter()
             blob, scale, px, py = letterbox_blob(img, self.imgsz)
+            t1 = time.perf_counter()
             out = sess.run(None, {in_name: blob})[0]
             self.ms = (time.perf_counter() - t0) * 1000.0
+            self.pre_ms = (t1 - t0) * 1000.0
+            self.run_ms = (time.perf_counter() - t1) * 1000.0
 
             pred = out[0].T
             nc = pred.shape[1] - 4
@@ -340,6 +363,14 @@ def main():
         print("[!] dxcam missing", flush=True)
         return 1
 
+    # The game saturates every core, so this process gets starved and a 3 ms
+    # resize took 30-45 ms. Raising the priority keeps the detector responsive.
+    try:
+        k32.SetPriorityClass(k32.GetCurrentProcess(), 0x0080)  # HIGH
+        print("[+] process priority: HIGH", flush=True)
+    except Exception as e:
+        print("[!] priority:", e, flush=True)
+
     dpi_aware()
 
     hinst = ctypes.windll.kernel32.GetModuleHandleW(None)
@@ -355,10 +386,17 @@ def main():
 
     def wndproc(h, m, w, l):
         if m == WM_PAINT:
-            ps = ctypes.create_string_buffer(72)
+            ps = PAINTSTRUCT()
             hdc = u32.BeginPaint(h, ctypes.byref(ps))
             if hdc and G_MEM.value:
-                g32.BitBlt(hdc, 0, 0, G_W, G_H, G_MEM, 0, 0, SRCCOPY)
+                # only the invalidated region: a full 1920x1080 blit through
+                # DWM on every detection change was starving the model.
+                r = ps.rcPaint
+                dx = r.right - r.left
+                dy = r.bottom - r.top
+                if dx > 0 and dy > 0:
+                    g32.BitBlt(hdc, r.left, r.top, dx, dy, G_MEM,
+                               r.left + G_WX, r.top + G_WY, SRCCOPY)
             u32.EndPaint(h, ctypes.byref(ps))
             return 0
         if m == WM_ERASEBKGND:
@@ -386,7 +424,7 @@ def main():
         print("[!] CreateWindowEx failed", ctypes.get_last_error(), flush=True)
         return 1
     u32.SetLayeredWindowAttributes(hwnd, COLORKEY, 0, LWA_COLORKEY)
-    u32.ShowWindow(hwnd, 5)
+    u32.ShowWindow(hwnd, 0)      # hidden until there is something to draw
 
     screen_dc = u32.GetDC(hwnd)
     mem_dc = g32.CreateCompatibleDC(screen_dc)
@@ -422,6 +460,8 @@ def main():
     prev_rects = []
     prev_sig = None
     prev_dbg = ""
+    win_rect = [None]
+    win_shown = [False]
     last_rect = (0, 0, 0, 0)
     rect_t = 0.0
     last_stat = 0.0
@@ -469,8 +509,10 @@ def main():
                 time.sleep(1.0 / max(1, args.fps))
                 if now - last_stat > 3.0:
                     last_stat = now
-                    print(f"[stat] infer={det.ms:.1f}ms capfps={det.fps:.0f} "
-                          f"det={len(det.boxes)} repaint=idle", flush=True)
+                    print(f"[stat] infer={det.ms:.1f}ms pre={det.pre_ms:.1f} "
+                          f"run={det.run_ms:.1f} grab={det.grab_ms:.1f} "
+                          f"capfps={det.fps:.0f} det={len(det.boxes)}",
+                          flush=True)
                 continue
             prev_sig = sig
 
@@ -493,13 +535,37 @@ def main():
                 u32.FillRect(mem_dc, ctypes.byref(wt.RECT(x1 - th, y0, x1, y1)), br)
                 prev_rects.append(wt.RECT(x0 - 1, y0 - 1, x1 + 1, y1 + 1))
 
-            u32.InvalidateRect(hwnd, None, False)
-            u32.UpdateWindow(hwnd)
+            # Size the window to the boxes' bounding box. A full-screen
+            # layered window makes DWM composite 1920x1080 every frame, which
+            # was costing more than the capture and the model together.
+            if prev_rects:
+                ux0 = min(r.left for r in prev_rects) - 8
+                uy0 = min(r.top for r in prev_rects) - 8
+                ux1 = max(r.right for r in prev_rects) + 8
+                uy1 = max(r.bottom for r in prev_rects) + 8
+                ux0 = max(0, ux0); uy0 = max(0, uy0)
+                ux1 = min(G_W, ux1); uy1 = min(G_H, uy1)
+                if ux1 - ux0 > 0 and uy1 - uy0 > 0:
+                    if (ux0, uy0, ux1 - ux0, uy1 - uy0) != win_rect[0]:
+                        u32.SetWindowPos(hwnd, -1, ux0, uy0,
+                                         ux1 - ux0, uy1 - uy0, 0x0010 | 0x0040)
+                        win_rect[0] = (ux0, uy0, ux1 - ux0, uy1 - uy0)
+                        G_WX, G_WY = ux0, uy0
+                    u32.InvalidateRect(hwnd, None, False)
+                    u32.UpdateWindow(hwnd)
+                    if not win_shown[0]:
+                        u32.ShowWindow(hwnd, 4)
+                        win_shown[0] = True
+            elif win_shown[0]:
+                u32.ShowWindow(hwnd, 0)
+                win_shown[0] = False
 
             if now - last_stat > 3.0:
                 last_stat = now
-                print(f"[stat] infer={det.ms:.1f}ms capfps={det.fps:.0f} "
-                      f"det={len(det.boxes)} rects={len(prev_rects)}", flush=True)
+                print(f"[stat] infer={det.ms:.1f}ms pre={det.pre_ms:.1f} "
+                      f"run={det.run_ms:.1f} grab={det.grab_ms:.1f} "
+                      f"capfps={det.fps:.0f} det={len(det.boxes)} "
+                      f"rects={len(prev_rects)}", flush=True)
 
             time.sleep(1.0 / max(1, args.fps))
     except KeyboardInterrupt:
