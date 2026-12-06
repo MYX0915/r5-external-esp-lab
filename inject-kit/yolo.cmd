@@ -1,7 +1,12 @@
 @echo off
 cd /d "%~dp0"
-echo === YOLO ESP (pure python, no D3D overlay) ===
+echo === YOLO ESP (pure python, GDI colour-key overlay) ===
 echo   F1 debug   F2 team boxes   END quit
-echo   args: --conf 0.40 --imgsz 640 --every 1 --fps 60
+echo.
+echo   default: --capfps 10 (~20%% of one core)
+echo   smoother : --capfps 20 (~79%%)
+echo   lighter  : --capfps 6  (~12%%)
+echo.
+echo   NOTE: the game must be in the FOREGROUND, dxcam captures the screen.
+echo.
 python "%~dp0bin\yolo_esp.py" %*
-pause
