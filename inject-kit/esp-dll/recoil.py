@@ -139,6 +139,13 @@ def main():
                     help="horizontal direction; flip to 1 if it drifts sideways")
     ap.add_argument("--hz", type=float, default=125.0, help="update rate")
     ap.add_argument("--dry-run", action="store_true", help="never move the mouse")
+    ap.add_argument("--log", default=None, help="append every sample to this file")
+    ap.add_argument("--smooth", type=float, default=0.35,
+                    help="EMA alpha for the punch signal (lower = smoother)")
+    ap.add_argument("--dead", type=float, default=0.03,
+                    help="ignore punch below this magnitude (noise floor)")
+    ap.add_argument("--maxstep", type=float, default=6.0,
+                    help="max mouse counts per update, limits spikes")
     args = ap.parse_args()
 
     h, base, gen = open_shm()
@@ -156,10 +163,22 @@ def main():
         print("[!] driver is too old, remap mdump.sys", flush=True)
         return 1
 
+    logf = None
+    if args.log:
+        try:
+            logf = open(args.log, "w", encoding="utf-8", buffering=1)
+            logf.write("t_ms\tpunchX\tpunchY\tpunchZ\tviewPitch\tviewYaw\tcountsX\tcountsY\trecoilOk\tlmb\trmb\n")
+            print(f"[+] logging to {args.log}", flush=True)
+        except Exception as e:
+            print("[!] cannot open log:", e, flush=True)
+
     enabled = True
     prev_f3 = False
     applied_x = 0.0
     applied_y = 0.0
+    sm_x = 0.0          # smoothed punch
+    sm_y = 0.0
+    have_sm = False
     period = 1.0 / max(1.0, args.hz)
     last_log = 0.0
     deg_per_count = DEG_PER_COUNT * max(0.01, args.sens)
@@ -191,18 +210,38 @@ def main():
                 active = active and rmb
 
             if not active:
-                # punch clears instantly when firing stops; do NOT move back
+                # punch clears when firing stops; do NOT move back
                 applied_x = applied_y = 0.0
+                have_sm = False
                 time.sleep(period)
                 continue
 
-            # desired correction in counts, negative because punch pushes the view
-            tgt_x = args.yaw_sign * (punch_y * args.yaw) / deg_per_count
-            tgt_y = args.pitch_sign * (punch_x * args.pitch) / deg_per_count
+            # The raw punch field is noisy (it jitters around zero even when
+            # idle), so feeding it straight into the mouse makes the screen
+            # shake. Low-pass it, then drop anything under the noise floor.
+            a = max(0.02, min(1.0, args.smooth))
+            if not have_sm:
+                sm_x, sm_y = punch_x, punch_y
+                have_sm = True
+            else:
+                sm_x += (punch_x - sm_x) * a
+                sm_y += (punch_y - sm_y) * a
+
+            px_use = 0.0 if abs(sm_x) < args.dead else sm_x
+            py_use = 0.0 if abs(sm_y) < args.dead else sm_y
+
+            tgt_x = args.yaw_sign * (py_use * args.yaw) / deg_per_count
+            tgt_y = args.pitch_sign * (px_use * args.pitch) / deg_per_count
             dx = (tgt_x - applied_x) * args.scale
             dy = (tgt_y - applied_y) * args.scale
 
-            # sub-count deltas accumulate in the accumulator instead of moving
+            # clamp per-update movement so a single noisy sample cannot jerk
+            # the view
+            if dx > args.maxstep:  dx = args.maxstep
+            if dx < -args.maxstep: dx = -args.maxstep
+            if dy > args.maxstep:  dy = args.maxstep
+            if dy < -args.maxstep: dy = -args.maxstep
+
             ix = int(round(dx))
             iy = int(round(dy))
             applied_x += ix
@@ -212,6 +251,13 @@ def main():
                 move_relative(ix, iy)
 
             now = time.perf_counter()
+            if logf is not None:
+                vp = rd("<f", 0x405C)
+                vy = rd("<f", 0x4060)
+                pz = rd("<f", 0x4058)
+                logf.write(f"{now*1000:.1f}\t{sm_x:.5f}\t{sm_y:.5f}\t{pz:.5f}\t"
+                           f"{vp:.5f}\t{vy:.5f}\t{tgt_x:.3f}\t{tgt_y:.3f}\t"
+                           f"{recoil_ok}\t{int(lmb)}\t{int(rmb)}\n")
             if args.dry_run and now - last_log > 0.25:
                 last_log = now
                 print(f"[dry] punchPitch={punch_x:+.3f} punchYaw={punch_y:+.3f} "
@@ -222,6 +268,11 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        if logf is not None:
+            try:
+                logf.close()
+            except Exception:
+                pass
         k32.UnmapViewOfFile(base)
         k32.CloseHandle(h)
         print("[+] stopped", flush=True)
