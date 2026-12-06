@@ -133,6 +133,10 @@ def main():
     ap.add_argument("--pitch", type=float, default=1.0, help="vertical strength")
     ap.add_argument("--yaw", type=float, default=1.0, help="horizontal strength")
     ap.add_argument("--ads-only", action="store_true", help="only compensate while ADS")
+    ap.add_argument("--pitch-sign", type=int, default=-1,
+                    help="vertical direction; flip to 1 if the crosshair drifts more")
+    ap.add_argument("--yaw-sign", type=int, default=-1,
+                    help="horizontal direction; flip to 1 if it drifts sideways")
     ap.add_argument("--hz", type=float, default=125.0, help="update rate")
     ap.add_argument("--dry-run", action="store_true", help="never move the mouse")
     args = ap.parse_args()
@@ -193,8 +197,8 @@ def main():
                 continue
 
             # desired correction in counts, negative because punch pushes the view
-            tgt_x = -(punch_y * args.yaw) / deg_per_count
-            tgt_y = -(punch_x * args.pitch) / deg_per_count
+            tgt_x = args.yaw_sign * (punch_y * args.yaw) / deg_per_count
+            tgt_y = args.pitch_sign * (punch_x * args.pitch) / deg_per_count
             dx = (tgt_x - applied_x) * args.scale
             dy = (tgt_y - applied_y) * args.scale
 
@@ -210,8 +214,8 @@ def main():
             now = time.perf_counter()
             if args.dry_run and now - last_log > 0.25:
                 last_log = now
-                print(f"[dry] punch=({punch_x:+.3f},{punch_y:+.3f}) "
-                      f"counts=({tgt_x:+.2f},{tgt_y:+.2f}) -> move({ix:+d},{iy:+d}) "
+                print(f"[dry] punchPitch={punch_x:+.3f} punchYaw={punch_y:+.3f} "
+                      f"-> move({ix:+d},{iy:+d})  sign=({args.pitch_sign},{args.yaw_sign}) "
                       f"lmb={int(lmb)} rmb={int(rmb)}", flush=True)
 
             time.sleep(period)
