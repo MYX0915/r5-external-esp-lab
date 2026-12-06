@@ -20,7 +20,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 30
+#define BUILD_GEN 31
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -762,6 +762,69 @@ static VOID FindSig(PEPROCESS proc, U64 base, U64 size, const UCHAR* pat, const 
 static VOID AngFast(PEPROCESS proc, ULONG nonce, U64 inst);
 static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le);
 static VOID MultiWrite(PEPROCESS proc, UCHAR* p, UCHAR* le);
+
+/* ===== 找视图矩阵 =====
+ * 视图矩阵特征：
+ *   3x3 部分正交归一（每行长度 1，两两垂直）
+ *   第 4 行（或第 4 列）是 (0,0,0,1)
+ *   平移分量非零但量级正常
+ * 模块里满足这些的块很少，扫出来再按相机角度人工确认。
+ */
+static VOID VmFind(PEPROCESS proc, U64 modBase)
+{
+    CHAR* txt = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x4000, 'vmtx');
+    PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x1000, 'vmbf');
+    CHAR* w;
+    ULONG hits = 0;
+    U64 off;
+
+    if (!txt || !buf) { if (txt) ExFreePoolWithTag(txt, 'vmtx'); if (buf) ExFreePoolWithTag(buf, 'vmbf'); return; }
+    RtlZeroMemory(txt, 0x4000); w = txt; w[0] = 0;
+    w = AppendFmt(w, txt + 0x4000, "vmfind base=0x%llX\n", modBase);
+
+    for (off = 0; off < 0xE000000ULL && hits < 40; off += 0xFF0) {
+        ULONG k;
+        if (!NT_SUCCESS(MemRead(proc, modBase + off, buf, 0x1000))) continue;
+        for (k = 0; k + 64 <= 0x1000 && hits < 40; k += 4) {
+            float m[16];
+            float r0[3], r1[3], r2[3], r3[3];
+            float l0, l1, l2, d01, d02, d12;
+            RtlCopyMemory(m, buf + k, 64);
+            /* 第 4 行必须是 (0,0,0,1) */
+            if (m[12] != 0.0f || m[13] != 0.0f || m[14] != 0.0f || m[15] != 1.0f) continue;
+            r0[0] = m[0]; r0[1] = m[1]; r0[2] = m[2];
+            r1[0] = m[4]; r1[1] = m[5]; r1[2] = m[6];
+            r2[0] = m[8]; r2[1] = m[9]; r2[2] = m[10];
+            r3[0] = m[3]; r3[1] = m[7]; r3[2] = m[11];
+            l0 = sqrtf(r0[0]*r0[0] + r0[1]*r0[1] + r0[2]*r0[2]);
+            l1 = sqrtf(r1[0]*r1[0] + r1[1]*r1[1] + r1[2]*r1[2]);
+            l2 = sqrtf(r2[0]*r2[0] + r2[1]*r2[1] + r2[2]*r2[2]);
+            if (l0 < 0.98f || l0 > 1.02f) continue;
+            if (l1 < 0.98f || l1 > 1.02f) continue;
+            if (l2 < 0.98f || l2 > 1.02f) continue;
+            d01 = r0[0]*r1[0] + r0[1]*r1[1] + r0[2]*r1[2];
+            d02 = r0[0]*r2[0] + r0[1]*r2[1] + r0[2]*r2[2];
+            d12 = r1[0]*r2[0] + r1[1]*r2[1] + r1[2]*r2[2];
+            if (FabsF(d01) > 0.03f || FabsF(d02) > 0.03f || FabsF(d12) > 0.03f) continue;
+            /* 平移分量要有意义 */
+            if (FabsF(r3[0]) < 0.5f && FabsF(r3[1]) < 0.5f && FabsF(r3[2]) < 0.5f) continue;
+            if (FabsF(r3[0]) > 500000.0f || FabsF(r3[1]) > 500000.0f || FabsF(r3[2]) > 500000.0f) continue;
+
+            w = AppendFmt(w, txt + 0x4000,
+                "HIT 0x%llX  R=(%.4f %.4f %.4f)(%.4f %.4f %.4f)(%.4f %.4f %.4f) T=(%.1f %.1f %.1f)\n",
+                modBase + off + (U64)k,
+                r0[0], r0[1], r0[2], r1[0], r1[1], r1[2], r2[0], r2[1], r2[2],
+                r3[0], r3[1], r3[2]);
+            hits++;
+        }
+    }
+    w = AppendFmt(w, txt + 0x4000, "hits=%lu\n", hits);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_vmfind.txt", txt, (ULONG)(w - txt) + 1);
+    KF("[mdump] vmfind done hits=%lu\n", hits);
+    ExFreePoolWithTag(txt, 'vmtx');
+    ExFreePoolWithTag(buf, 'vmbf');
+}
+
 static VOID FindTeam(PEPROCESS proc, U64 arrVa, int wantTeam);
 static VOID FindLocal(PEPROCESS proc, U64 arrVa);
 /* ================= 进程内代码注入 ================= */
@@ -865,6 +928,7 @@ static VOID XrefScan(PEPROCESS proc, U64 base, ULONG size, U64 value);
 static VOID FindDict(PEPROCESS proc, U64 base, ULONG size, U64* vals, ULONG nvals);
 static VOID GlowFields(PEPROCESS proc, U64 ent);
 static VOID BoneScan(PEPROCESS proc, U64 ent);
+static VOID VmFind(PEPROCESS proc, U64 modBase);
 static VOID BoneDump(PEPROCESS proc, U64 base, ULONG stride, ULONG idx);
 static BOOLEAN BoneChainSig(PEPROCESS proc, U64 base, ULONG stride, float* headOut, float* originOut);
 static BOOLEAN ParseIOpt(const UCHAR** pp, const UCHAR* end, int* out);
@@ -1912,6 +1976,10 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             ULONG tv = 0;
                             if (ParseUOpt(&qt, le, &tv)) FindTeam(proc, modBaseForNpc + RVA_ENTITY_ARRAY, (int)tv);
                             else K("[mdump] findteam: usage findteam <team>\n");
+                        }
+                        else if (PrefixIs(p, le, "vmfind")) {
+                            K("[mdump] vmfind start\n");
+                            VmFind(proc, modBaseForNpc);
                         }
                         else if (PrefixIs(p, le, "readonly")) {
                             /* 运行时校验：查询纯只读状态与写入计数 */
