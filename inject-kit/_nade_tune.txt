@@ -1,0 +1,32 @@
+                        /* 解算：fuse（引信到期瞬间落地）。
+                         * 参数可在 INSERT 菜单里实时调，方便按当前版本标定：
+                         *   v0/fuse/offset 决定解算本身，rangeScale 直接缩放射程
+                         *   （游戏投掷速度是固定的，reqV<v0 时水平分量偏大会扔过头，
+                         *    把 rangeScale 调小即可把落点拉回来）。 */
+                        float D = sqrtf(dx * dx + dy * dy) - g_nadeOffset;
+                        if (D < 1.0f) D = 1.0f;
+                        D *= g_nadeRangeScale;
+                        float dzAdj = dz + g_nadeHeadUp;
+                        float A = D / g_nadeFuse;
+                        float B = (dzAdj + 0.5f * NADE_G * g_nadeFuse * g_nadeFuse)
+                                  / g_nadeFuse;
+                        float reqV = sqrtf(A * A + B * B);
+                        bool reach = (reqV <= g_nadeV0 + 0.1f);
+                        float pitch = -(float)(atan2(B, A) * 180.0 /
+                                               3.14159265358979);
+                        g_nadeLockPitch = pitch;
+                        InterlockedExchange(&g_nadeLockReach, reach ? 1 : 0);
+                        if (reach) {
+                            g_nadeTargetPitch = pitch;
+                            InterlockedExchange(&g_nadeTargetValid, 1);
+                        } else {
+                            InterlockedExchange(&g_nadeTargetValid, 0);
+                        }
+
+                        char buf[96];
+                        sprintf_s(buf, "%s %.1fdeg %.1fm reqV=%.0f",
+                                  reach ? "FUSE" : "OUT", pitch,
+                                  D / 39.37f, reqV);
+                        dl->AddText(ImVec2(tgt->x0, tgt->y0 - 30.0f),
+                                    reach ? IM_COL32(120, 255, 140, 230)
+                                          : IM_COL32(255, 110, 110, 220), buf);

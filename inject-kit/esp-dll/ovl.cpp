@@ -241,6 +241,12 @@ static const float NADE_OFF   = 40.0f;     /* 出手点相对相机前移 */
  *   SendInput 注入一次位移；|diff| <= 0.15 停止
  *   pxPerDeg 用「上次注入量 / 实际变化」自校准（EMA 0.12） */
 static bool  g_nadeAuto   = true;
+/* 可在 INSERT 菜单里实时标定的物理量（游戏投掷速度固定，需按当前版本微调） */
+static float g_nadeV0        = 1330.0f;   /* 解算用初速上限 */
+static float g_nadeFuse      = 3.0f;      /* 引信秒数 */
+static float g_nadeOffset    = 0.0f;      /* 出手点前移（旧版 40，b9bfa0d 为 0） */
+static float g_nadeRangeScale = 1.0f;     /* 射程系数：<1 拉近落点 */
+static float g_nadeHeadUp    = 0.0f;      /* 目标高度补偿：加到 dz 上，正值抬高落点 */
 static volatile LONG g_nadeTargetValid = 0;
 static volatile float g_nadeTargetPitch = 0.0f;
 static float g_pxPerDeg   = 18.2f;
@@ -1622,22 +1628,20 @@ static void DrawFrame()
                         float dx = tgt->wX - g_lastCam[0];
                         float dy = tgt->wY - g_lastCam[1];
                         float dz = tgt->wZ - g_lastCam[2];
-                        /* 与 nade-agent.ps1 / nade-assist.ps1 的 fuse 模式一致
-                         * （手雷辅助-说明.txt：默认 fuse，强制在引信到期瞬间落地，
-                         *  实测 13.6/18.5/26/35.9m 多轮 100 伤害）：
-                         *   D    = hypot(dx,dy) - LaunchOffset(40)，<1 取 1
-                         *   A    = D / Fuse(3.0)
-                         *   B    = (dz + 0.5*G(785)*Fuse^2) / Fuse
-                         *   reqV = hypot(A,B)，> V0(1330)+0.1 视为不可达
-                         *   pitch= -atan2(B,A) * 180/pi
-                         * 这个解让弹丸在空中飞满引信时间、落地瞬间爆炸（天降雷）。 */
-                        float D = sqrtf(dx * dx + dy * dy) - NADE_OFF;
+                        /* 解算：fuse（引信到期瞬间落地）。
+                         * 参数可在 INSERT 菜单里实时调，方便按当前版本标定：
+                         *   v0/fuse/offset 决定解算本身，rangeScale 直接缩放射程
+                         *   （游戏投掷速度是固定的，reqV<v0 时水平分量偏大会扔过头，
+                         *    把 rangeScale 调小即可把落点拉回来）。 */
+                        float D = sqrtf(dx * dx + dy * dy) - g_nadeOffset;
                         if (D < 1.0f) D = 1.0f;
-                        float A = D / NADE_FUSE;
-                        float B = (dz + 0.5f * NADE_G * NADE_FUSE * NADE_FUSE)
-                                  / NADE_FUSE;
+                        D *= g_nadeRangeScale;
+                        float dzAdj = dz + g_nadeHeadUp;
+                        float A = D / g_nadeFuse;
+                        float B = (dzAdj + 0.5f * NADE_G * g_nadeFuse * g_nadeFuse)
+                                  / g_nadeFuse;
                         float reqV = sqrtf(A * A + B * B);
-                        bool reach = (reqV <= NADE_V0 + 0.1f);
+                        bool reach = (reqV <= g_nadeV0 + 0.1f);
                         float pitch = -(float)(atan2(B, A) * 180.0 /
                                                3.14159265358979);
                         g_nadeLockPitch = pitch;
@@ -1649,7 +1653,7 @@ static void DrawFrame()
                             InterlockedExchange(&g_nadeTargetValid, 0);
                         }
 
-                        char buf[72];
+                        char buf[96];
                         sprintf_s(buf, "%s %.1fdeg %.1fm reqV=%.0f",
                                   reach ? "FUSE" : "OUT", pitch,
                                   D / 39.37f, reqV);
@@ -1722,6 +1726,13 @@ static void DrawFrame()
         ImGui::Checkbox("真实骨骼", &g_bones);
         ImGui::Checkbox("高抛雷预览(悬浮)", &g_nadePreview);
         ImGui::Checkbox("高抛雷自动抬角", &g_nadeAuto);
+        ImGui::Text("手雷参数（按当前版本标定）");
+        ImGui::SliderFloat("v0", &g_nadeV0, 900.0f, 1600.0f, "%.0f");
+        ImGui::SliderFloat("引信", &g_nadeFuse, 1.5f, 4.5f, "%.2f s");
+        ImGui::SliderFloat("出手偏移", &g_nadeOffset, 0.0f, 120.0f, "%.0f u");
+        ImGui::SliderFloat("射程系数", &g_nadeRangeScale, 0.60f, 1.20f, "%.3f");
+        ImGui::SliderFloat("高度补偿", &g_nadeHeadUp, -100.0f, 150.0f,
+                           "%.0f u");
         ImGui::Checkbox("物资", &g_loot);
         ImGui::Checkbox("调试信息", &g_debug);
         ImGui::SliderFloat("FOV(水平)", &g_fovH, 60.0f, 140.0f, "%.0f");
