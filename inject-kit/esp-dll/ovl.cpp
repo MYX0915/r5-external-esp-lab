@@ -545,6 +545,39 @@ static void DrawNadePreview(ImDrawList* dl, const Proj& pr, int sw, int sh,
     }
 }
 
+/* ---- 高抛雷：把悬浮目标的解算仰角写进 naim.exe 的输入文件 ----
+ * 与 nade-agent.ps1 完全同一套公式与文件格式：
+ *     D = hypot(dx,dy) - LaunchOffset
+ *     A = D/Fuse
+ *     B = (dz + 0.5*G*Fuse^2)/Fuse
+ *     reqV = hypot(A,B)     超过 V0 视为不可达
+ *     pitch = -atan2(B,A)   （视角抬头为负）
+ * 实际鼠标位移由 naim.exe 闭环完成，这里只提供目标角度。
+ * 文件三行：pitch / pxPerDeg / maxStepPx；文件不存在 = 停止。 */
+static const char* NADE_TARGET_FILE = "C:\\ProgramData\\sc_target.txt";
+static DWORD g_nadeFileTick = 0;
+static bool  g_nadeFileOn = false;
+
+static void NadePublishTarget(bool active, float pitchDeg, bool reach)
+{
+    if (!active || !reach) {
+        if (g_nadeFileOn) {
+            DeleteFileA(NADE_TARGET_FILE);
+            g_nadeFileOn = false;
+        }
+        return;
+    }
+    DWORD now = GetTickCount();
+    if (g_nadeFileOn && now - g_nadeFileTick < 60) return;
+    g_nadeFileTick = now;
+    FILE* f = nullptr;
+    fopen_s(&f, NADE_TARGET_FILE, "w");
+    if (!f) return;
+    fprintf(f, "%.4f\n%.4f\n%.4f\n", pitchDeg, 18.2, 30.0);
+    fclose(f);
+    g_nadeFileOn = true;
+}
+
 static ImU32 HpColor(float frac)
 {
     if (frac < 0.0f) frac = 0.0f;
@@ -1007,6 +1040,10 @@ static void DrawFrame()
     /* 只在游戏位于前台时绘制：这是顶层窗口，否则会把方框画到浏览器/桌面上 */
     bool fg = (g_game && GetForegroundWindow() == g_game);
 
+    /* 游戏不在前台或功能关闭时，立刻撤掉手雷目标文件：
+     * naim.exe 读到文件就会持续抬角，不能让它留着过期的目标。 */
+    if (!fg || !g_nadePreview) NadePublishTarget(false, 0.0f, false);
+
     if (n > 0 && fg) {
         // 1) 连线（最底层）
         if (g_snap) {
@@ -1092,10 +1129,13 @@ static void DrawFrame()
         /* 高抛雷预览：光标停在哪具敌方方框内，就给哪具画弹道。
          * 只画不算：不按键、不改视角。 */
         if (g_nadePreview && fg) {
-            POINT cur;
-            if (GetCursorPos(&cur)) {
-                POINT cli = cur;
-                ScreenToClient(g_win, &cli);
+            /* 全屏 FPS 下系统光标被锁定在屏幕中心（GetCursorPos 恒为中心，
+             * 日志已实测），所以「鼠标放进方框」在游戏里就是「准星在方框内」。
+             * 用准星作为命中点，语义正确且与 nade-agent 的选目标方式一致。 */
+            POINT cli;
+            cli.x = g_w / 2;
+            cli.y = g_h / 2;
+            {
                 static DWORD lastNadeLog = 0;
                 DWORD nowMs = GetTickCount();
                 int best = -1;
@@ -1122,8 +1162,27 @@ static void DrawFrame()
                                               ((float)g_h / (float)g_w));
                     pr.fy = (g_h / 2.0f) / tanf(fovV / 2.0f);
                     const DrawCmd& d = local[best];
-                    DrawNadePreview(dl, pr, g_w, g_h,
-                                    d.wX, d.wY, d.wZ + g_entH * 0.5f);
+                    DrawNadePreview(dl, pr, g_w, g_h, d.wX, d.wY, d.wZ);
+
+                    /* 按 nade-agent 的公式算仰角并交给 naim.exe */
+                    {
+                        float dx = d.wX - g_lastCam[0];
+                        float dy = d.wY - g_lastCam[1];
+                        float dz = d.wZ - g_lastCam[2];
+                        float D = sqrtf(dx * dx + dy * dy) - NADE_OFF;
+                        if (D < 1.0f) D = 1.0f;
+                        float A = D / NADE_FUSE;
+                        float B = (dz + 0.5f * NADE_G * NADE_FUSE * NADE_FUSE)
+                                  / NADE_FUSE;
+                        float reqV = sqrtf(A * A + B * B);
+                        bool reach = (reqV <= NADE_V0 + 0.1f);
+                        float pitch = -(float)(atan2(B, A) * 180.0 /
+                                               3.14159265358979);
+                        NadePublishTarget(true, pitch, reach);
+                    }
+                } else {
+                    /* 光标离开方框：删掉目标文件，naim.exe 停止抬角 */
+                    NadePublishTarget(false, 0.0f, false);
                 }
             }
         }
