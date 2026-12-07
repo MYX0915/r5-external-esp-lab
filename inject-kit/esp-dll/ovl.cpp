@@ -245,6 +245,13 @@ static volatile LONG g_nadeTargetValid = 0;
 static volatile float g_nadeTargetPitch = 0.0f;
 static float g_pxPerDeg   = 18.2f;
 static float g_nadeMaxStep = 30.0f;
+/* 目标锁定：按下 Shift+左键 的瞬间选中准星下的实体，之后即使视角抬起、
+ * 方框离开准星也继续解算，直到松键。nade-agent 就是这个行为；
+ * 之前每帧按准星重新选目标，视角一抬目标就丢，所以只能抬一小段。 */
+static volatile LONG g_nadeLockValid = 0;
+static unsigned long long g_nadeLockInst = 0;
+static float g_nadeLockPitch = 0.0f;
+static volatile LONG g_nadeLockReach = 0;
 
 static void Log(const char* fmt, ...)
 {
@@ -535,69 +542,6 @@ static void DrawRealSkeleton(ImDrawList* dl, const DrawCmd& d, ImU32 col,
                     ImVec2(d.skelX[b], d.skelY[b]), col, th);
     }
     dl->AddCircle(ImVec2(d.skelX[0], d.skelY[0]), d.headR, col, 16, th);
-}
-
-/* ---- 高抛雷轨迹预览 ----
- * 光标停在某个敌方方框内时，按「引信到期正好落到目标身上」反解初速与仰角，
- * 把整条抛物线画出来，并在落点画圈。
- * 纯可视化：不按任何键、不改视角、不写游戏内存。 */
-static void DrawNadePreview(ImDrawList* dl, const Proj& pr, int sw, int sh,
-                            float tx, float ty, float tz)
-{
-    const float D2R = 3.14159265f / 180.0f;
-    float p = g_lastAng[0] * D2R, yaw = g_lastAng[1] * D2R;
-    float cp = cosf(p), sp = sinf(p), cy = cosf(yaw), sy = sinf(yaw);
-    float fx = cp * cy, fy = cp * sy, fz = -sp;             /* forward */
-
-    float ox = g_lastCam[0] + fx * NADE_OFF;
-    float oy = g_lastCam[1] + fy * NADE_OFF;
-    float oz = g_lastCam[2] + fz * NADE_OFF;
-
-    float dx = tx - ox, dy = ty - oy, dz = tz - oz;
-    float dist = sqrtf(dx * dx + dy * dy);
-    if (dist < 10.0f) return;
-    dx /= dist; dy /= dist;
-
-    float T = NADE_FUSE;
-    float vh = dist / T;                       /* 水平速度 */
-    float vz = dz / T + 0.5f * NADE_G * T;     /* 垂直初速 */
-    float need = sqrtf(vh * vh + vz * vz);
-    bool reach = (need <= NADE_V0 * 1.02f);
-    ImU32 col = reach ? IM_COL32(80, 255, 120, 230)
-                      : IM_COL32(255, 90, 90, 220);
-
-    const int STEPS = 32;
-    float px = 0, py = 0, prevx = 0, prevy = 0;
-    bool havePrev = false;
-    for (int i = 0; i <= STEPS; i++) {
-        float t = T * (float)i / (float)STEPS;
-        float wx = ox + dx * vh * t;
-        float wy = oy + dy * vh * t;
-        float wz = oz + vz * t - 0.5f * NADE_G * t * t;
-        if (!W2S(g_lastCam, g_lastAng, wx, wy, wz, pr, sw, sh, px, py)) {
-            havePrev = false;
-            continue;
-        }
-        if (havePrev)
-            dl->AddLine(ImVec2(prevx, prevy), ImVec2(px, py), col, 1.6f);
-        prevx = px; prevy = py; havePrev = true;
-    }
-    if (havePrev) {
-        static DWORD lastArcLog = 0;
-        DWORD t2 = GetTickCount();
-        if (t2 - lastArcLog > 1000) {
-            lastArcLog = t2;
-            Log("nade arc dist=%.0f need=%.0f reach=%d end=(%.0f,%.0f) "
-                "cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f)",
-                dist, need, (int)reach, prevx, prevy, g_lastCam[0],
-                g_lastCam[1], g_lastCam[2], g_lastAng[0], g_lastAng[1]);
-        }
-        dl->AddCircle(ImVec2(prevx, prevy), 7.0f, col, 16, 1.6f);
-        char buf[64];
-        sprintf_s(buf, "%s %.0f m/s", reach ? "HIGH ARC" : "OUT OF RANGE",
-                  need);
-        dl->AddText(ImVec2(prevx + 10.0f, prevy - 16.0f), col, buf);
-    }
 }
 
 /* ---- 高抛雷参数（与 nade-agent.ps1 / naim.c 完全一致）----
@@ -1619,46 +1563,56 @@ static void DrawFrame()
         /* 高抛雷预览：光标停在哪具敌方方框内，就给哪具画弹道。
          * 只画不算：不按键、不改视角。 */
         if (g_nadePreview && fg) {
-            /* 全屏 FPS 下系统光标被锁定在屏幕中心（GetCursorPos 恒为中心，
-             * 日志已实测），所以「鼠标放进方框」在游戏里就是「准星在方框内」。
-             * 用准星作为命中点，语义正确且与 nade-agent 的选目标方式一致。 */
-            POINT cli;
-            cli.x = g_w / 2;
-            cli.y = g_h / 2;
-            {
-                static DWORD lastNadeLog = 0;
-                DWORD nowMs = GetTickCount();
-                int best = -1;
-                float bestArea = 1e18f;
-                for (int i = 0; i < n; i++) {
-                    const DrawCmd& d = local[i];
-                    if (!d.enemy) continue;
-                    if (cli.x < d.x0 || cli.x > d.x1) continue;
-                    if (cli.y < d.y0 || cli.y > d.y1) continue;
-                    float area = (d.x1 - d.x0) * (d.y1 - d.y0);
-                    if (area < bestArea) { bestArea = area; best = i; }
-                }
-                if (best >= 0) {
-                    if (nowMs - lastNadeLog > 1000) {
-                        lastNadeLog = nowMs;
-                        Log("nade hover cursor=%d,%d box=(%.0f,%.0f)-(%.0f,%.0f)",
-                            (int)cli.x, (int)cli.y, local[best].x0,
-                            local[best].y0, local[best].x1, local[best].y1);
-                    }
-                    const float fovRad = g_fovH * 3.14159265f / 180.0f;
-                    Proj pr;
-                    pr.fx = (g_w / 2.0f) / tanf(fovRad / 2.0f);
-                    float fovV = 2.0f * atanf(tanf(fovRad / 2.0f) *
-                                              ((float)g_h / (float)g_w));
-                    pr.fy = (g_h / 2.0f) / tanf(fovV / 2.0f);
-                    const DrawCmd& d = local[best];
-                    DrawNadePreview(dl, pr, g_w, g_h, d.wX, d.wY, d.wZ);
+            /* 目标锁定：按下 Shift+左键 的瞬间，取准星下的实体并锁住，
+             * 之后无论方框是否还压在准星上，都继续按这具身体解算，
+             * 直到松键。nade-agent 就是这个行为；此前每帧按准星重选，
+             * 视角一抬目标就丢，表现就是「只能抬到一定范围」。 */
+            bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            bool lmb   = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+            bool keys  = shift && lmb;
+            if (!keys) {
+                InterlockedExchange(&g_nadeLockValid, 0);
+                InterlockedExchange(&g_nadeTargetValid, 0);
+            } else {
+                long cvx = g_w / 2;
+                long cvy = g_h / 2;
 
-                    /* 按 nade-agent 的公式算仰角并交给 naim.exe */
-                    {
-                        float dx = d.wX - g_lastCam[0];
-                        float dy = d.wY - g_lastCam[1];
-                        float dz = d.wZ - g_lastCam[2];
+                /* 还没锁定就先按准星选一个 */
+                if (!g_nadeLockValid) {
+                    int best = -1;
+                    float bestArea = 1e18f;
+                    for (int i = 0; i < n; i++) {
+                        const DrawCmd& d = local[i];
+                        if (!d.enemy) continue;
+                        if (cvx < d.x0 || cvx > d.x1) continue;
+                        if (cvy < d.y0 || cvy > d.y1) continue;
+                        float area = (d.x1 - d.x0) * (d.y1 - d.y0);
+                        if (area < bestArea) { bestArea = area; best = i; }
+                    }
+                    if (best >= 0) {
+                        g_nadeLockInst = local[best].inst;
+                        InterlockedExchange(&g_nadeLockValid, 1);
+                        Log("nade LOCK inst=0x%llX", g_nadeLockInst);
+                    }
+                }
+
+                /* 用锁定实体的当前坐标重算仰角（目标移动也能跟） */
+                if (g_nadeLockValid) {
+                    const DrawCmd* tgt = nullptr;
+                    for (int i = 0; i < n; i++) {
+                        if (local[i].enemy &&
+                            local[i].inst == g_nadeLockInst) {
+                            tgt = &local[i];
+                            break;
+                        }
+                    }
+                    if (!tgt) {
+                        InterlockedExchange(&g_nadeLockValid, 0);
+                        InterlockedExchange(&g_nadeTargetValid, 0);
+                    } else {
+                        float dx = tgt->wX - g_lastCam[0];
+                        float dy = tgt->wY - g_lastCam[1];
+                        float dz = tgt->wZ - g_lastCam[2];
                         float D = sqrtf(dx * dx + dy * dy) - NADE_OFF;
                         if (D < 1.0f) D = 1.0f;
                         float A = D / NADE_FUSE;
@@ -1668,17 +1622,23 @@ static void DrawFrame()
                         bool reach = (reqV <= NADE_V0 + 0.1f);
                         float pitch = -(float)(atan2(B, A) * 180.0 /
                                                3.14159265358979);
-                        /* 交给闭环线程：可达才设目标，否则撤销 */
+                        g_nadeLockPitch = pitch;
+                        InterlockedExchange(&g_nadeLockReach, reach ? 1 : 0);
                         if (reach) {
                             g_nadeTargetPitch = pitch;
                             InterlockedExchange(&g_nadeTargetValid, 1);
                         } else {
                             InterlockedExchange(&g_nadeTargetValid, 0);
                         }
+
+                        /* 只在画面上标个角度，不再画抛物线 */
+                        char buf[64];
+                        sprintf_s(buf, "%s %.1f deg",
+                                  reach ? "NADE" : "OUT", pitch);
+                        dl->AddText(ImVec2(tgt->x0, tgt->y0 - 30.0f),
+                                    reach ? IM_COL32(120, 255, 140, 230)
+                                          : IM_COL32(255, 110, 110, 220), buf);
                     }
-                } else {
-                    /* 准星离开方框：撤销目标，闭环线程立即停手 */
-                    InterlockedExchange(&g_nadeTargetValid, 0);
                 }
             }
         }
