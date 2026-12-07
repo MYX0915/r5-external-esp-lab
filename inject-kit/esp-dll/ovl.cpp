@@ -183,6 +183,14 @@ static int   g_skeleton = 0;      // 比例骨架兜底 0=off 1=spine 2=+arms 3=
 static bool  g_showMenu = false;
 static bool  g_debug    = false;
 
+/* ---- 高抛雷预览（纯绘制，不产生任何输入）----
+ * 物理参数沿用 nade-assist.ps1 的实测校准值。 */
+static bool  g_nadePreview = true;
+static const float NADE_V0    = 1330.0f;   /* 初速，单位/秒 */
+static const float NADE_G     = 785.0f;    /* 重力 */
+static const float NADE_FUSE  = 3.0f;      /* 引信时间 */
+static const float NADE_OFF   = 40.0f;     /* 出手点相对相机前移 */
+
 static void Log(const char* fmt, ...)
 {
     FILE* f = nullptr;
@@ -474,9 +482,71 @@ static void DrawRealSkeleton(ImDrawList* dl, const DrawCmd& d, ImU32 col,
     dl->AddCircle(ImVec2(d.skelX[0], d.skelY[0]), d.headR, col, 16, th);
 }
 
+/* ---- 高抛雷轨迹预览 ----
+ * 光标停在某个敌方方框内时，按「引信到期正好落到目标身上」反解初速与仰角，
+ * 把整条抛物线画出来，并在落点画圈。
+ * 纯可视化：不按任何键、不改视角、不写游戏内存。 */
+static void DrawNadePreview(ImDrawList* dl, const Proj& pr, int sw, int sh,
+                            float tx, float ty, float tz)
+{
+    const float D2R = 3.14159265f / 180.0f;
+    float p = g_lastAng[0] * D2R, yaw = g_lastAng[1] * D2R;
+    float cp = cosf(p), sp = sinf(p), cy = cosf(yaw), sy = sinf(yaw);
+    float fx = cp * cy, fy = cp * sy, fz = -sp;             /* forward */
+
+    float ox = g_lastCam[0] + fx * NADE_OFF;
+    float oy = g_lastCam[1] + fy * NADE_OFF;
+    float oz = g_lastCam[2] + fz * NADE_OFF;
+
+    float dx = tx - ox, dy = ty - oy, dz = tz - oz;
+    float dist = sqrtf(dx * dx + dy * dy);
+    if (dist < 10.0f) return;
+    dx /= dist; dy /= dist;
+
+    float T = NADE_FUSE;
+    float vh = dist / T;                       /* 水平速度 */
+    float vz = dz / T + 0.5f * NADE_G * T;     /* 垂直初速 */
+    float need = sqrtf(vh * vh + vz * vz);
+    bool reach = (need <= NADE_V0 * 1.02f);
+    ImU32 col = reach ? IM_COL32(80, 255, 120, 230)
+                      : IM_COL32(255, 90, 90, 220);
+
+    const int STEPS = 32;
+    float px = 0, py = 0, prevx = 0, prevy = 0;
+    bool havePrev = false;
+    for (int i = 0; i <= STEPS; i++) {
+        float t = T * (float)i / (float)STEPS;
+        float wx = ox + dx * vh * t;
+        float wy = oy + dy * vh * t;
+        float wz = oz + vz * t - 0.5f * NADE_G * t * t;
+        if (!W2S(g_lastCam, g_lastAng, wx, wy, wz, pr, sw, sh, px, py)) {
+            havePrev = false;
+            continue;
+        }
+        if (havePrev)
+            dl->AddLine(ImVec2(prevx, prevy), ImVec2(px, py), col, 1.6f);
+        prevx = px; prevy = py; havePrev = true;
+    }
+    if (havePrev) {
+        static DWORD lastArcLog = 0;
+        DWORD t2 = GetTickCount();
+        if (t2 - lastArcLog > 1000) {
+            lastArcLog = t2;
+            Log("nade arc dist=%.0f need=%.0f reach=%d end=(%.0f,%.0f) "
+                "cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f)",
+                dist, need, (int)reach, prevx, prevy, g_lastCam[0],
+                g_lastCam[1], g_lastCam[2], g_lastAng[0], g_lastAng[1]);
+        }
+        dl->AddCircle(ImVec2(prevx, prevy), 7.0f, col, 16, 1.6f);
+        char buf[64];
+        sprintf_s(buf, "%s %.0f m/s", reach ? "HIGH ARC" : "OUT OF RANGE",
+                  need);
+        dl->AddText(ImVec2(prevx + 10.0f, prevy - 16.0f), col, buf);
+    }
+}
+
 static ImU32 HpColor(float frac)
 {
-
     if (frac < 0.0f) frac = 0.0f;
     if (frac > 1.0f) frac = 1.0f;
     int r, g;
@@ -1018,6 +1088,45 @@ static void DrawFrame()
                 dl->AddText(ImVec2(x0, y0 - 14.0f), COL_TEXT, t);
             }
         }
+
+        /* 高抛雷预览：光标停在哪具敌方方框内，就给哪具画弹道。
+         * 只画不算：不按键、不改视角。 */
+        if (g_nadePreview && fg) {
+            POINT cur;
+            if (GetCursorPos(&cur)) {
+                POINT cli = cur;
+                ScreenToClient(g_win, &cli);
+                static DWORD lastNadeLog = 0;
+                DWORD nowMs = GetTickCount();
+                int best = -1;
+                float bestArea = 1e18f;
+                for (int i = 0; i < n; i++) {
+                    const DrawCmd& d = local[i];
+                    if (!d.enemy) continue;
+                    if (cli.x < d.x0 || cli.x > d.x1) continue;
+                    if (cli.y < d.y0 || cli.y > d.y1) continue;
+                    float area = (d.x1 - d.x0) * (d.y1 - d.y0);
+                    if (area < bestArea) { bestArea = area; best = i; }
+                }
+                if (best >= 0) {
+                    if (nowMs - lastNadeLog > 1000) {
+                        lastNadeLog = nowMs;
+                        Log("nade hover cursor=%d,%d box=(%.0f,%.0f)-(%.0f,%.0f)",
+                            (int)cli.x, (int)cli.y, local[best].x0,
+                            local[best].y0, local[best].x1, local[best].y1);
+                    }
+                    const float fovRad = g_fovH * 3.14159265f / 180.0f;
+                    Proj pr;
+                    pr.fx = (g_w / 2.0f) / tanf(fovRad / 2.0f);
+                    float fovV = 2.0f * atanf(tanf(fovRad / 2.0f) *
+                                              ((float)g_h / (float)g_w));
+                    pr.fy = (g_h / 2.0f) / tanf(fovV / 2.0f);
+                    const DrawCmd& d = local[best];
+                    DrawNadePreview(dl, pr, g_w, g_h,
+                                    d.wX, d.wY, d.wZ + g_entH * 0.5f);
+                }
+            }
+        }
     } else if (g_debug) {
         const char* msg = g_shmBad ? "shm version mismatch - remap driver"
                         : (g_shm ? "waiting for entities" : "shm not found");
@@ -1078,6 +1187,7 @@ static void DrawFrame()
         ImGui::SliderInt("连线数", &g_snapMax, 1, 10);
         ImGui::Checkbox("头部标记", &g_headDot);
         ImGui::Checkbox("真实骨骼", &g_bones);
+        ImGui::Checkbox("高抛雷预览(悬浮)", &g_nadePreview);
         ImGui::Checkbox("物资", &g_loot);
         ImGui::Checkbox("调试信息", &g_debug);
         ImGui::SliderFloat("FOV(水平)", &g_fovH, 60.0f, 140.0f, "%.0f");
