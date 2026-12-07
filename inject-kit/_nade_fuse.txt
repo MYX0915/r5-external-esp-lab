@@ -1,0 +1,37 @@
+                        float dx = tgt->wX - g_lastCam[0];
+                        float dy = tgt->wY - g_lastCam[1];
+                        float dz = tgt->wZ - g_lastCam[2];
+                        /* 与 nade-agent.ps1 / nade-assist.ps1 的 fuse 模式一致
+                         * （手雷辅助-说明.txt：默认 fuse，强制在引信到期瞬间落地，
+                         *  实测 13.6/18.5/26/35.9m 多轮 100 伤害）：
+                         *   D    = hypot(dx,dy) - LaunchOffset(40)，<1 取 1
+                         *   A    = D / Fuse(3.0)
+                         *   B    = (dz + 0.5*G(785)*Fuse^2) / Fuse
+                         *   reqV = hypot(A,B)，> V0(1330)+0.1 视为不可达
+                         *   pitch= -atan2(B,A) * 180/pi
+                         * 这个解让弹丸在空中飞满引信时间、落地瞬间爆炸（天降雷）。 */
+                        float D = sqrtf(dx * dx + dy * dy) - NADE_OFF;
+                        if (D < 1.0f) D = 1.0f;
+                        float A = D / NADE_FUSE;
+                        float B = (dz + 0.5f * NADE_G * NADE_FUSE * NADE_FUSE)
+                                  / NADE_FUSE;
+                        float reqV = sqrtf(A * A + B * B);
+                        bool reach = (reqV <= NADE_V0 + 0.1f);
+                        float pitch = -(float)(atan2(B, A) * 180.0 /
+                                               3.14159265358979);
+                        g_nadeLockPitch = pitch;
+                        InterlockedExchange(&g_nadeLockReach, reach ? 1 : 0);
+                        if (reach) {
+                            g_nadeTargetPitch = pitch;
+                            InterlockedExchange(&g_nadeTargetValid, 1);
+                        } else {
+                            InterlockedExchange(&g_nadeTargetValid, 0);
+                        }
+
+                        char buf[72];
+                        sprintf_s(buf, "%s %.1fdeg %.1fm reqV=%.0f",
+                                  reach ? "FUSE" : "OUT", pitch,
+                                  D / 39.37f, reqV);
+                        dl->AddText(ImVec2(tgt->x0, tgt->y0 - 30.0f),
+                                    reach ? IM_COL32(120, 255, 140, 230)
+                                          : IM_COL32(255, 110, 110, 220), buf);

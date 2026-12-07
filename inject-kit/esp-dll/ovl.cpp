@@ -1622,25 +1622,24 @@ static void DrawFrame()
                         float dx = tgt->wX - g_lastCam[0];
                         float dy = tgt->wY - g_lastCam[1];
                         float dz = tgt->wZ - g_lastCam[2];
-                        /* 与 nade-assist.ps1 默认 Arc='low' 完全一致：
+                        /* 与 nade-agent.ps1 / nade-assist.ps1 的 fuse 模式一致
+                         * （手雷辅助-说明.txt：默认 fuse，强制在引信到期瞬间落地，
+                         *  实测 13.6/18.5/26/35.9m 多轮 100 伤害）：
                          *   D    = hypot(dx,dy) - LaunchOffset(40)，<1 取 1
-                         *   disc = v0^4 - g*(g*D^2 + 2*dz*v0^2)
-                         *   u    = (v0^2 - sqrt(disc)) / (g*D)      <- 低抛
-                         *   pitch = -atan(u) * 180/pi
-                         * 之前误移植成 'fuse' 分支（按引信反解），近距会算成几乎垂直。 */
+                         *   A    = D / Fuse(3.0)
+                         *   B    = (dz + 0.5*G(785)*Fuse^2) / Fuse
+                         *   reqV = hypot(A,B)，> V0(1330)+0.1 视为不可达
+                         *   pitch= -atan2(B,A) * 180/pi
+                         * 这个解让弹丸在空中飞满引信时间、落地瞬间爆炸（天降雷）。 */
                         float D = sqrtf(dx * dx + dy * dy) - NADE_OFF;
                         if (D < 1.0f) D = 1.0f;
-                        float v02 = NADE_V0 * NADE_V0;
-                        float disc = v02 * v02 -
-                                     NADE_G * (NADE_G * D * D + 2.0f * dz * v02);
-                        bool reach = (disc >= 0.0f);
-                        float pitch = 0.0f;
-                        if (reach) {
-                            float root = sqrtf(disc);
-                            float u = (v02 - root) / (NADE_G * D);
-                            pitch = -(float)(atanf(u) * 180.0 /
-                                             3.14159265358979);
-                        }
+                        float A = D / NADE_FUSE;
+                        float B = (dz + 0.5f * NADE_G * NADE_FUSE * NADE_FUSE)
+                                  / NADE_FUSE;
+                        float reqV = sqrtf(A * A + B * B);
+                        bool reach = (reqV <= NADE_V0 + 0.1f);
+                        float pitch = -(float)(atan2(B, A) * 180.0 /
+                                               3.14159265358979);
                         g_nadeLockPitch = pitch;
                         InterlockedExchange(&g_nadeLockReach, reach ? 1 : 0);
                         if (reach) {
@@ -1650,13 +1649,10 @@ static void DrawFrame()
                             InterlockedExchange(&g_nadeTargetValid, 0);
                         }
 
-                        /* 只在画面上标个角度，不再画抛物线 */
-                        char buf[64];
-                        if (reach)
-                            sprintf_s(buf, "NADE %.1f deg  %.1fm", pitch,
-                                      D / 39.37f);
-                        else
-                            sprintf_s(buf, "N/A %.1fm", D / 39.37f);
+                        char buf[72];
+                        sprintf_s(buf, "%s %.1fdeg %.1fm reqV=%.0f",
+                                  reach ? "FUSE" : "OUT", pitch,
+                                  D / 39.37f, reqV);
                         dl->AddText(ImVec2(tgt->x0, tgt->y0 - 30.0f),
                                     reach ? IM_COL32(120, 255, 140, 230)
                                           : IM_COL32(255, 110, 110, 220), buf);
