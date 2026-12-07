@@ -1,0 +1,81 @@
+        if (g_nadePreview && fg) {
+            /* 目标锁定：按下 Shift+左键 的瞬间，取准星下的实体并锁住，
+             * 之后无论方框是否还压在准星上，都继续按这具身体解算，
+             * 直到松键。nade-agent 就是这个行为；此前每帧按准星重选，
+             * 视角一抬目标就丢，表现就是「只能抬到一定范围」。 */
+            bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            bool lmb   = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+            bool keys  = shift && lmb;
+
+            if (!keys) {
+                InterlockedExchange(&g_nadeLockValid, 0);
+                InterlockedExchange(&g_nadeTargetValid, 0);
+            } else {
+                long cvx = g_w / 2;
+                long cvy = g_h / 2;
+
+                /* 还没锁定就先按准星选一个 */
+                if (!g_nadeLockValid) {
+                    int best = -1;
+                    float bestArea = 1e18f;
+                    for (int i = 0; i < n; i++) {
+                        const DrawCmd& d = local[i];
+                        if (!d.enemy) continue;
+                        if (cvx < d.x0 || cvx > d.x1) continue;
+                        if (cvy < d.y0 || cvy > d.y1) continue;
+                        float area = (d.x1 - d.x0) * (d.y1 - d.y0);
+                        if (area < bestArea) { bestArea = area; best = i; }
+                    }
+                    if (best >= 0) {
+                        g_nadeLockInst = local[best].inst;
+                        InterlockedExchange(&g_nadeLockValid, 1);
+                        Log("nade LOCK inst=0x%llX", g_nadeLockInst);
+                    }
+                }
+
+                /* 用锁定实体的当前坐标重算仰角（目标移动也能跟） */
+                if (g_nadeLockValid) {
+                    const DrawCmd* tgt = nullptr;
+                    for (int i = 0; i < n; i++) {
+                        if (local[i].enemy &&
+                            local[i].inst == g_nadeLockInst) {
+                            tgt = &local[i];
+                            break;
+                        }
+                    }
+                    if (!tgt) {
+                        InterlockedExchange(&g_nadeLockValid, 0);
+                        InterlockedExchange(&g_nadeTargetValid, 0);
+                    } else {
+                        float dx = tgt->wX - g_lastCam[0];
+                        float dy = tgt->wY - g_lastCam[1];
+                        float dz = tgt->wZ - g_lastCam[2];
+                        float D = sqrtf(dx * dx + dy * dy) - NADE_OFF;
+                        if (D < 1.0f) D = 1.0f;
+                        float A = D / NADE_FUSE;
+                        float B = (dz + 0.5f * NADE_G * NADE_FUSE * NADE_FUSE)
+                                  / NADE_FUSE;
+                        float reqV = sqrtf(A * A + B * B);
+                        bool reach = (reqV <= NADE_V0 + 0.1f);
+                        float pitch = -(float)(atan2(B, A) * 180.0 /
+                                               3.14159265358979);
+                        g_nadeLockPitch = pitch;
+                        InterlockedExchange(&g_nadeLockReach, reach ? 1 : 0);
+                        if (reach) {
+                            g_nadeTargetPitch = pitch;
+                            InterlockedExchange(&g_nadeTargetValid, 1);
+                        } else {
+                            InterlockedExchange(&g_nadeTargetValid, 0);
+                        }
+
+                        /* 只在画面上标个角度，不再画抛物线 */
+                        char buf[64];
+                        sprintf_s(buf, "%s %.1f deg",
+                                  reach ? "NADE" : "OUT", pitch);
+                        dl->AddText(ImVec2(tgt->x0, tgt->y0 - 30.0f),
+                                    reach ? IM_COL32(120, 255, 140, 230)
+                                          : IM_COL32(255, 110, 110, 220), buf);
+                    }
+                }
+            }
+        }

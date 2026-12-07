@@ -16,9 +16,23 @@ MAGIC = 0x31304452          # 'RD01'
 
 
 def send(cmd):
-    with open(REQ_TMP, "w", encoding="ascii", newline="") as f:
-        f.write(cmd)
-    os.replace(REQ_TMP, REQ)
+    """write the request and move it into place.
+
+    Both steps can hit PermissionError when the driver (or another feeder) is
+    holding the temp file, so the whole sequence is retried with a short backoff
+    instead of killing the caller.
+    """
+    last = None
+    for _ in range(60):
+        try:
+            with open(REQ_TMP, "w", encoding="ascii", newline="") as f:
+                f.write(cmd)
+            os.replace(REQ_TMP, REQ)
+            return
+        except PermissionError as ex:
+            last = ex
+            time.sleep(0.01)
+    raise last if last else OSError("send failed")
 
 
 def read_batch(ops, timeout=6.0, tries=3):

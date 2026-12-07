@@ -1,0 +1,10 @@
+    // TEMP DIAG
+    {
+        static DWORD lastT = 0;
+        DWORD nowT = GetTickCount();
+        if (nowT - lastT > 800) {
+            lastT = nowT;
+            Log("nade loop cur=%.2f tgt=%.2f valid=%ld lock=%ld diff=%.2f",
+                cur, target, g_nadeTargetValid, g_nadeLockValid, diff);
+        }
+    }

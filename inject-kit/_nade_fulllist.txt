@@ -1,0 +1,54 @@
+                /* 用锁定实体的当前坐标重算仰角（目标移出画面也照样能算） */
+                if (g_nadeLockValid) {
+                    float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+                    bool tgtFound = false;
+                    AcquireSRWLockShared(&g_entPosLock);
+                    int en = g_entPosN;
+                    for (int i = 0; i < en; i++) {
+                        if (g_entPos[i].inst == g_nadeLockInst) {
+                            tx = g_entPos[i].x;
+                            ty = g_entPos[i].y;
+                            tz = g_entPos[i].z;
+                            tgtFound = true;
+                            break;
+                        }
+                    }
+                    ReleaseSRWLockShared(&g_entPosLock);
+
+                    if (!tgtFound) {
+                        InterlockedExchange(&g_nadeLockValid, 0);
+                        InterlockedExchange(&g_nadeTargetValid, 0);
+                    } else {
+                        float dx = tx - g_lastCam[0];
+                        float dy = ty - g_lastCam[1];
+                        float dz = tz - g_lastCam[2];
+                        float D = sqrtf(dx * dx + dy * dy) - g_nadeOffset;
+                        if (D < 1.0f) D = 1.0f;
+                        D *= g_nadeRangeScale;
+                        float T = g_nadeFuse;
+                        float A = D / T;
+                        float B = (dz + 0.5f * g_nadeG * T * T) / T;
+                        float reqV = sqrtf(A * A + B * B);
+                        bool reach = (reqV <= g_nadeV0 + 0.1f);
+                        float pitch = -(float)(atan2(B, A) * 180.0 /
+                                               3.14159265358979);
+                        float missM = (reqV - g_nadeV0) * T * 0.01905f;
+
+                        g_nadeLockPitch = pitch;
+                        InterlockedExchange(&g_nadeLockReach, reach ? 1 : 0);
+                        if (reach) {
+                            g_nadeTargetPitch = pitch;
+                            InterlockedExchange(&g_nadeTargetValid, 1);
+                        } else {
+                            InterlockedExchange(&g_nadeTargetValid, 0);
+                        }
+
+                        char buf[112];
+                        sprintf_s(buf, "%s %.1fdeg %.1fm reqV=%.0f miss=%+.1fm",
+                                  reach ? "AIM" : "OUT", pitch,
+                                  D / 39.37f, reqV, missM);
+                        dl->AddText(ImVec2(30.0f, 150.0f),
+                                    reach ? IM_COL32(120, 255, 140, 230)
+                                          : IM_COL32(255, 110, 110, 220), buf);
+                    }
+                }

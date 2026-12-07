@@ -15,6 +15,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mmsystem.h>
 #include <dwmapi.h>
 #include <d3d11.h>
 #include <dxgi.h>
@@ -29,11 +30,13 @@
 #pragma comment(lib, "Dwmapi.lib")
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "winmm.lib")
 
 // ---------------- 共享内存布局（必须与 test/mdump.c 一致）----------------
 #define SHM_MAGIC_ 0x4853444DUL
 #define SHM_MAXENT  256
-#define SHM_VERSION 2
+#define SHM_VERSION 3   /* 驱动当前导出 ver=3（+0x4050 recoil block）；结构前 64 字节不变 */
+#define SKEL_NJ 15
 
 #pragma pack(push, 8)
 struct SHM_ENT {
@@ -43,7 +46,8 @@ struct SHM_ENT {
     int   Team;                // +0x18
     unsigned long Kind;        // +0x1C 0=玩家 1=物资 2=交互 3=其它
     char  Name[24];            // +0x20
-    unsigned long Pad[2];      // +0x38
+    unsigned long Shield;      // +0x38  m_shieldHealth   (gen>=36)
+    unsigned long ShieldMax;   // +0x3C  m_shieldHealthMax
 };
 struct SHM_HDR {
     volatile LONG Seq;         // +0x00
@@ -62,6 +66,31 @@ struct SHM_HDR {
 };
 #pragma pack(pop)
 
+// ---------------- 骨骼喂入区（skel_feed.py 写，本进程读）----------------
+// 为什么不让本进程自己去扫骨骼数组：本进程是外部进程，扫不了游戏堆。
+// 只读驱动常驻在 Python 侧，由它定位每实体自己的动画缓冲，这里只负责画。
+// 布局必须与 skel_feed.py 一致。
+#pragma pack(push, 4)
+struct SKEL_ENT {
+    unsigned long long Inst;      // +0
+    float P[SKEL_NJ * 3];         // +8   世界坐标关节
+    float HeadR;                  // +188 头部圆圈半径（世界单位）
+    int   Shield;                 // +192 当前护甲（entity+0x18C）
+    int   ShieldMax;              // +196 护甲上限（entity+0x190）
+    unsigned long Pad;            // +200
+};
+struct SKEL_HDR {
+    volatile LONG  Seq;           // +0  奇数=写入中
+    unsigned long  Magic;         // +4
+    unsigned long  Version;       // +8
+    unsigned long  Count;         // +12
+    unsigned long  Tick;          // +16
+    unsigned long  Rsv;           // +20
+};
+#pragma pack(pop)
+
+#define SKEL_MAXENT 32
+
 // ---------------- 视觉规范 ----------------
 #define COL_ENEMY   IM_COL32(255, 59, 59, 255)
 #define COL_TEAM    IM_COL32(74, 157, 255, 255)
@@ -70,10 +99,14 @@ struct SHM_HDR {
 #define COL_TRAP    IM_COL32(183, 148, 246, 255)
 #define COL_TEXT    IM_COL32(255, 255, 255, 255)
 #define COL_DEBUG   IM_COL32(0, 255, 180, 200)
+#define COL_BONE    IM_COL32(0, 255, 90, 255)   // 真实骨骼
+#define COL_BONE_DIM IM_COL32(0, 170, 70, 190)  // 比例骨架兜底（颜色更暗）
 
 #define ENT_HEIGHT  72.0f          // Apex 站立高度（世界单位）
 
 // ---------------- 线程间数据（数据线程写，渲染线程读）----------------
+#define SKEL_MAGIC_ 0x4C454B53UL          // 'SKEL'
+
 struct DrawCmd {
     float x0, y0, x1, y1;   // screen AABB rect (8-corner projection extents)
     float cx, cyHead;       // horizontal center / head point
@@ -86,6 +119,13 @@ struct DrawCmd {
     bool  enemy;
     char  name[24];
     float wX, wY, wZ;      // world position (for calibration)
+    bool  hasSkel;         // real joints projected below
+    unsigned long long inst;   // entity instance, matches the feed entry
+    int   shield;          // 当前护甲（喂入区提供）
+    int   shieldMax;
+    float skelX[SKEL_NJ];  // screen x of each real joint
+    float skelY[SKEL_NJ];  // screen y of each real joint
+    float headR;           // head circle radius in pixels
 };
 
 static DrawCmd      g_cmd[SHM_MAXENT];
@@ -94,6 +134,48 @@ static SRWLOCK      g_cmdLock  = SRWLOCK_INIT;
 static volatile LONG g_dataFrames = 0;
 static float        g_lastCam[3] = { 0, 0, 0 };
 static float        g_lastAng[3] = { 0, 0, 0 };
+// ================= 内置喂骨器（移植 skel_feed.py，不再需要外部 Python）=================
+// 走驱动 rdm：一次请求最多 128 段，可同时携带「扫描块 + 每实体 yaw/护甲 + 候选数组」，
+// 因此每帧只有一次往返（驱动轮询 8ms，实测 45Hz 左右）。
+#define BONE_STEPS     0x30
+#define BONE_NB        46
+#define BONE_JOINTS    15
+#define BONE_CHUNK     0x40000
+#define BONE_MAXARR    16
+#define BONE_MAXPLAYER 16
+
+static const unsigned long long kScanWin[2][2] = {
+    { 0x28000000ULL, 0x2C000000ULL },
+    { 0x46000000ULL, 0x4A000000ULL },
+};
+// 关节索引（相对矩阵段起点 + 对齐偏移）
+static const int kJointIdx[BONE_JOINTS] = {
+    12, 11, 4,          // 头 颈 髋
+    14, 16, 18,         // 左肩 左肘 左腕
+    21, 23, 25,         // 右肩 右肘 右腕
+    27, 28, 29,         // 左大腿 左膝 左踝
+    30, 31, 32          // 右大腿 右膝 右踝
+};
+
+struct BoneArrInfo { unsigned long long addr; float yaw; };
+struct BoneOut {
+    unsigned long long inst;
+    bool  valid;
+    float p[BONE_JOINTS][3];
+    float radius;
+    int   shield;
+    int   shieldMax;
+};
+
+static BoneArrInfo g_boneArr[BONE_MAXARR];
+static volatile LONG g_boneArrN = 0;
+static unsigned long long g_scanAddr = kScanWin[0][0];
+static int   g_scanWin = 0;
+static BoneOut g_boneOut[BONE_MAXPLAYER];
+static volatile LONG g_boneOutN = 0;
+static SRWLOCK g_boneLock = SRWLOCK_INIT;
+static volatile LONG g_boneFrames = 0;
+
 static volatile LONG g_running = 1;
 
 // ---------------- 全局 ----------------
@@ -109,6 +191,11 @@ static unsigned long           g_shmGen = 0;
 static HANDLE   g_map = nullptr;
 static SHM_HDR* g_shm = nullptr;
 
+// 骨骼喂入区
+static HANDLE    g_feedMap = nullptr;
+static SKEL_HDR* g_feed = nullptr;
+static SKEL_ENT  g_feedSnap[SKEL_MAXENT];
+
 static int g_w = 0, g_h = 0;
 
 // 可调参数
@@ -118,29 +205,79 @@ static int g_w = 0, g_h = 0;
 //   right dummy (18m): real x=1258, projected x=1232 -> ratio 1.096
 // fx_true / fx_current = 1.11  ->  fx_true = 600  ->  fovH = 114.5
 // (The in-game slider value 90 does NOT equal the rendered horizontal FOV.)
-static float g_fovH     = 106.5f;
+static float g_fovH     = 106.1f;   /* fitted from the camera matrix */
 static float g_maxEnt   = 300.0f;
 static float g_maxLoot  = 120.0f;
 static float g_thick    = 1.5f;
 static float g_entH     = 72.0f;   // 角色高度（世界单位）热键 Home/End
-static float g_offX     = 0.0f;    // 解算结果：FOV 修正后残余偏移为 0
+static float g_offX     = 0.0f;   /* no longer needed */    // 解算结果：FOV 修正后残余偏移为 0
 static float g_halfW    = 16.0f;   // synthetic AABB half width (world units)
-static float g_offY     = -32.0f;    // 解算结果    // 屏幕纵向偏移像素 热键 PgUp/PgDn
+static float g_offY     = 0.0f;   /* no longer needed */    // 解算结果    // 屏幕纵向偏移像素 热键 PgUp/PgDn
 static float g_boxWR    = 0.45f;   // 方框宽高比 热键 [ ]
-static int   g_fpsCap   = 60;
+static int   g_fpsCap   = 144;
+/* 敌方边框/骨骼的提前量（秒）：补偿客户端插值造成的「慢半拍」 */
+static float g_lead = 0.15f;   /* 敌方边框提前量：坐标只有 2~3Hz，用它外推追上画面 */   /* 边框跟随：默认拉到 144（驱动推送 125Hz） */
 static bool  g_enemyBox = true;
 static bool  g_teamBox  = true;
 static bool  g_snap     = true;
 static int   g_snapMax  = 3;
 static bool  g_loot     = true;
-static bool  g_headDot  = true;
+static bool  g_headDot  = false;  // 红色头部圆圈：已有真实头骨圆圈，默认关闭
+static bool  g_bones    = true;   // 真实骨骼（来自 skel_feed.py）
+static bool  g_bonesFallback = false; // 不再兜底：没有真实骨骼就不画
+static int   g_skeleton = 0;      // 比例骨架兜底 0=off 1=spine 2=+arms 3=+legs
 static bool  g_showMenu = false;
 static bool  g_debug    = false;
+
+/* ---- 高抛雷预览（纯绘制，不产生任何输入）----
+ * 物理参数沿用 nade-assist.ps1 的实测校准值。 */
+static bool  g_nadePreview = true;
+static const float NADE_V0    = 1330.0f;   /* 初速，单位/秒 */
+static const float NADE_G     = 785.0f;    /* 重力 */
+static const float NADE_FUSE  = 3.0f;      /* 引信时间 */
+static const float NADE_OFF   = 40.0f;     /* 出手点相对相机前移 */
+
+/* 闭环抬角（照搬 naim.c 的做法，但用 shm 推送的视角，不再需要 naim.exe）
+ *   diff = 目标 pitch - 当前 pitch
+ *   px   = diff * pxPerDeg，单次夹在 ±maxStep
+ *   SendInput 注入一次位移；|diff| <= 0.15 停止
+ *   pxPerDeg 用「上次注入量 / 实际变化」自校准（EMA 0.12） */
+static bool  g_nadeAuto   = true;   /* 内置抬角：用 shm 实时实体坐标，默认开启 */
+static bool  g_boneScan   = true;   /* 内置骨骼扫描开关 */
+/* 可在 INSERT 菜单里实时标定的物理量。
+ * 默认值取自 11-25 的 SkyNade 实测标定（提交 2933832 / 8307ebb）：
+ *   引信 4.0s、重力≈734、命中初速≈1490（先设 1550 实测飞过头 4.2m 后修正）。
+ * 旧版用的 1330/785/3.0 是另一套脚本的参数，套上来必然飞过头。 */
+static float g_nadeV0        = 1330.0f;   /* 实际出手速度（命中所需 reqV 基准） */
+static float g_nadeFuse      = 3.0f;      /* 引信秒数 */
+static float g_nadeG         = 785.0f;    /* 重力 */
+static float g_nadeOffset    = 40.0f;      /* 出手点前移 */
+static float g_nadeRangeScale = 1.0f;     /* 射程系数 */
+static float g_nadeHeadUp    = 0.0f;      /* 目标高度补偿 */
+static float g_nadeAhead     = 0.8f;      /* 命中点前移（米）：落点偏近时加大 */
+static volatile LONG g_nadeTargetValid = 0;
+static volatile float g_nadeTargetPitch = 0.0f;
+static float g_pxPerDeg   = 18.2f;
+static float g_nadeMaxStep = 30.0f;
+/* 目标锁定：按下 Shift+左键 的瞬间选中准星下的实体，之后即使视角抬起、
+ * 方框离开准星也继续解算，直到松键。nade-agent 就是这个行为；
+ * 之前每帧按准星重新选目标，视角一抬目标就丢，所以只能抬一小段。 */
+static volatile LONG g_nadeLockValid = 0;
+static unsigned long long g_nadeLockInst = 0;
+static float g_nadeLockPitch = 0.0f;
+static volatile LONG g_nadeLockReach = 0;
+/* 全量实体位置表（不像绘制列表只含屏幕内的实体）：
+ * 手雷锁定后视角抬高，目标会移出画面，若还从绘制列表里找就会「目标消失」
+ * 导致抬角中断。这里由 DataThread 把所有敌方实体的世界坐标都记下来。 */
+struct EntPos { unsigned long long inst; float x, y, z; };
+static EntPos g_entPos[SHM_MAXENT];
+static volatile LONG g_entPosN = 0;
+static SRWLOCK g_entPosLock = SRWLOCK_INIT;
 
 static void Log(const char* fmt, ...)
 {
     FILE* f = nullptr;
-    fopen_s(&f, "C:\\ProgramData\\ovl_log.txt", "a");
+    fopen_s(&f, "C:\\ProgramData\\ovl_dbg.txt", "a");
     if (!f) return;
     va_list ap; va_start(ap, fmt);
     vfprintf(f, fmt, ap);
@@ -209,6 +346,61 @@ static void ShmRecheck()
     CloseHandle(cur);
 }
 
+// ---------------- 骨骼喂入区 ----------------
+// 命名段在跨进程时不可靠（本机实测 OpenFileMapping 拿不到），改用 %TEMP% 里
+// 的文件做背衬映射，两侧都能稳定打开。
+#define SKEL_FEED_FILE L"skel_feed.dat"
+
+static bool SkelOpen()
+{
+    if (g_feed) return true;
+    char dir[MAX_PATH] = { 0 };
+    char path[MAX_PATH * 2] = { 0 };
+    if (!GetTempPathA(MAX_PATH, dir)) return false;
+    sprintf_s(path, "%s%s", dir, "skel_feed.dat");
+    HANDLE hf = CreateFileA(path, GENERIC_READ,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                            OPEN_EXISTING, 0, nullptr);
+    if (hf == INVALID_HANDLE_VALUE) return false;
+    g_feedMap = CreateFileMappingA(hf, nullptr, PAGE_READONLY, 0,
+                                   (DWORD)(sizeof(SKEL_HDR) +
+                                           sizeof(SKEL_ENT) * SKEL_MAXENT),
+                                   nullptr);
+    CloseHandle(hf);
+    if (!g_feedMap) return false;
+    g_feed = (SKEL_HDR*)MapViewOfFile(g_feedMap, FILE_MAP_READ, 0, 0,
+                                      sizeof(SKEL_HDR) +
+                                      sizeof(SKEL_ENT) * SKEL_MAXENT);
+    if (!g_feed) { CloseHandle(g_feedMap); g_feedMap = nullptr; return false; }
+    if (g_feed->Magic != SKEL_MAGIC_) {
+        Log("skel feed magic mismatch 0x%lX", g_feed->Magic);
+        UnmapViewOfFile(g_feed);
+        g_feed = nullptr;
+        CloseHandle(g_feedMap);
+        g_feedMap = nullptr;
+        return false;
+    }
+    Log("skel feed ok version=%lu", g_feed->Version);
+    return true;
+}
+
+// 一致快照：Seq 为奇数时写入者正在改，重试即可
+static unsigned SkelSnapshot()
+{
+    if (!g_feed && !SkelOpen()) return 0;
+    const SKEL_ENT* ent = (const SKEL_ENT*)((const char*)g_feed +
+                                            sizeof(SKEL_HDR));
+    for (int t = 0; t < 4; t++) {
+        LONG a = g_feed->Seq;
+        if (a & 1) { YieldProcessor(); continue; }
+        unsigned cnt = g_feed->Count;
+        if (cnt > SKEL_MAXENT) cnt = SKEL_MAXENT;
+        memcpy(g_feedSnap, ent, sizeof(SKEL_ENT) * cnt);
+        if (g_feed->Seq == a) return cnt;
+    }
+    return 0;
+}
+
 // ---------------- 游戏窗口 ----------------
 static BOOL CALLBACK EnumProc(HWND h, LPARAM lp)
 {
@@ -240,23 +432,143 @@ struct Proj { float fx, fy; };
 static bool W2S(const float cam[3], const float ang[3], float wx, float wy, float wz,
                 const Proj& pr, int sw, int sh, float& ox, float& oy)
 {
+    /* Camera basis rebuilt from the view angles the driver already publishes.
+     * Verified against the game's own camera-to-world matrix (module RVA
+     * 0x6376390) to 0.01 degrees, so no matrix read is required here.
+     *
+     *   forward = ( cos p cos y,  cos p sin y, -sin p )
+     *   right   = ( sin y,       -cos y,        0    )
+     *   up      = ( cos y sin p,  sin y sin p,  cos p )
+     *
+     * The previous version used tan(dYaw)/tan(dPitch), which is only a
+     * small-angle approximation and needed offX/offY to hide the error. */
+    const float D2R = 3.14159265f / 180.0f;
+    float p = ang[0] * D2R;
+    float y = ang[1] * D2R;
+    float cp = cosf(p), sp = sinf(p);
+    float cy = cosf(y), sy = sinf(y);
+
+    float fx = cp * cy, fy = cp * sy, fz = -sp;
+    float rx = sy,      ry = -cy,     rz = 0.0f;
+    float ux = cy * sp, uy = sy * sp, uz = cp;
+
     float dx = wx - cam[0], dy = wy - cam[1], dz = wz - cam[2];
-    float horiz = sqrtf(dx * dx + dy * dy);
-    if (horiz < 1.0f) return false;
-    float tYaw = atan2f(dy, dx) * 180.0f / 3.14159265f;
-    /* 注意符号：这里必须是 +atan2(dz, horiz)。
-     * 之前写成 -atan2 会把「低于相机的目标」算成屏幕上方，
-     * 导致脚底的屏幕 y 比头顶还小，boxH 变负数被整条丢弃（实测 n=0）。 */
-    float tPitch = atan2f(dz, horiz) * 180.0f / 3.14159265f;
-    float dYaw = tYaw - ang[1];
-    while (dYaw > 180.0f) dYaw -= 360.0f;
-    while (dYaw < -180.0f) dYaw += 360.0f;
-    float dPitch = tPitch - ang[0];
-    if (fabsf(dYaw) > 85.0f) return false;
-    ox = (sw / 2.0f) + tanf(dYaw * 3.14159265f / 180.0f) * pr.fx;
-    oy = (sh / 2.0f) - tanf(dPitch * 3.14159265f / 180.0f) * pr.fy;
+
+    float vz = dx * fx + dy * fy + dz * fz;
+    if (vz < 1.0f) return false;              /* behind the camera */
+
+    float nx = (dx * rx + dy * ry + dz * rz) / vz;
+    float ny = (dx * ux + dy * uy + dz * uz) / vz;
+
+    ox = (sw / 2.0f) + nx * pr.fx;
+    oy = (sh / 2.0f) - ny * pr.fx;            /* same scale on both axes */
     return true;
 }
+
+// ================= proportional skeleton =================
+// Real animated bone matrices are unreachable here (see the project log,
+// sections 222-223: the animation evaluator writes them into a short-lived
+// buffer and anti-cheat blocks attaching a debugger). Apex also replaced the
+// standard mstudiobone_t array with uint16 index tables, so the static bones
+// are not a plain array either.
+//
+// So the skeleton is synthesised from the projected box: joints are placed at
+// fixed fractions of the box, which keeps it correct for distance and for the
+// crouch/prone cases (the box shortens, the skeleton follows).
+static void DrawSkeleton(ImDrawList* dl, float x0, float y0, float x1, float y1,
+                         ImU32 col, int stage)
+{
+    float w = x1 - x0, h = y1 - y0;
+    if (w < 6.0f || h < 14.0f) return;
+
+    struct J { float fx, fy; };
+    const J head   = { 0.50f, 0.04f };
+    const J neck   = { 0.50f, 0.12f };
+    const J chest  = { 0.50f, 0.28f };
+    const J pelvis = { 0.50f, 0.52f };
+    const J lsho   = { 0.32f, 0.24f }, rsho = { 0.68f, 0.24f };
+    const J lelb   = { 0.26f, 0.38f }, relb = { 0.74f, 0.38f };
+    const J lhand  = { 0.24f, 0.50f }, rhand = { 0.76f, 0.50f };
+    const J lhip   = { 0.38f, 0.54f }, rhip = { 0.62f, 0.54f };
+    const J lknee  = { 0.37f, 0.76f }, rknee = { 0.63f, 0.76f };
+    const J lfoot  = { 0.36f, 0.98f }, rfoot = { 0.64f, 0.98f };
+
+    auto P = [&](const J& j) {
+        return ImVec2(x0 + j.fx * w, y0 + j.fy * h);
+    };
+    const float TH = 1.4f;
+
+    /* stage 1: spine */
+    dl->AddLine(P(head), P(neck), col, TH);
+    dl->AddLine(P(neck), P(chest), col, TH);
+    dl->AddLine(P(chest), P(pelvis), col, TH);
+    dl->AddCircleFilled(P(head), 2.5f, col);
+
+    if (stage >= 2) {
+        dl->AddLine(P(neck), P(lsho), col, TH);
+        dl->AddLine(P(lsho), P(lelb), col, TH);
+        dl->AddLine(P(lelb), P(lhand), col, TH);
+        dl->AddLine(P(neck), P(rsho), col, TH);
+        dl->AddLine(P(rsho), P(relb), col, TH);
+        dl->AddLine(P(relb), P(rhand), col, TH);
+    }
+    if (stage >= 3) {
+        dl->AddLine(P(pelvis), P(lhip), col, TH);
+        dl->AddLine(P(lhip), P(lknee), col, TH);
+        dl->AddLine(P(lknee), P(lfoot), col, TH);
+        dl->AddLine(P(pelvis), P(rhip), col, TH);
+        dl->AddLine(P(rhip), P(rknee), col, TH);
+        dl->AddLine(P(rknee), P(rfoot), col, TH);
+    }
+}
+
+// ================= 真实骨骼绘制 =================
+// 用户指定画法：9 条线 + 1 个头部圆圈，关节来自真实骨骼矩阵。
+// 关节顺序与 skel_feed.py 一致：
+//   0 头  1 颈  2 骨盆
+//   3/4/5   左肩 左肘 左腕      6/7/8   右肩 右肘 右腕
+//   9/10/11 左髋 左膝 左踝     12/13/14 右髋 右膝 右踝
+static const int SKEL_LINES[9][2] = {
+    { 1,  2},                  // 颈 -> 骨盆（躯干）
+    { 3,  4}, { 4,  5},        // 左大臂 / 左小臂
+    { 6,  7}, { 7,  8},        // 右大臂 / 右小臂
+    { 9, 10}, {10, 11},        // 左大腿 / 左小腿
+    {12, 13}, {13, 14},        // 右大腿 / 右小腿
+};
+
+static void DrawRealSkeleton(ImDrawList* dl, const DrawCmd& d, ImU32 col,
+                             float th)
+{
+    const float w = (float)g_w, h = (float)g_h;
+    const float bh = d.y1 - d.y0;
+    if (bh < 4.0f) return;
+
+    /* 一致性校验：正确的数组来自这具身体自己，投影后头应贴在框顶、
+     * 脚应贴在框底。错配的数组（道具、别的模型、旧缓冲）在这里被挡下，
+     * 否则会画出斜穿屏幕的乱线。 */
+    if (d.skelX[0] < -1e8f) return;
+    if (d.skelY[0] < d.y0 - 0.25f * bh || d.skelY[0] > d.y0 + 0.45f * bh)
+        return;
+    float feet = (d.skelY[11] > d.skelY[14]) ? d.skelY[11] : d.skelY[14];
+    if (feet < d.y1 - 0.45f * bh || feet > d.y1 + 0.25f * bh) return;
+
+    for (int i = 0; i < 9; i++) {
+        int a = SKEL_LINES[i][0], b = SKEL_LINES[i][1];
+        if (d.skelX[a] < -1e8f || d.skelX[b] < -1e8f) continue;
+        if (d.skelX[a] < -100.0f || d.skelX[a] > w + 100.0f) continue;
+        if (d.skelX[b] < -100.0f || d.skelX[b] > w + 100.0f) continue;
+        if (d.skelY[a] < -100.0f || d.skelY[a] > h + 100.0f) continue;
+        if (d.skelY[b] < -100.0f || d.skelY[b] > h + 100.0f) continue;
+        dl->AddLine(ImVec2(d.skelX[a], d.skelY[a]),
+                    ImVec2(d.skelX[b], d.skelY[b]), col, th);
+    }
+    dl->AddCircle(ImVec2(d.skelX[0], d.skelY[0]), d.headR, col, 16, th);
+}
+
+/* ---- 高抛雷参数（与 nade-agent.ps1 / naim.c 完全一致）----
+ * 仰角解算与闭环抬角都已并入本进程，不再需要 naim.exe 与 sc_target.txt。
+ * 启动时顺手删掉遗留的目标文件，避免旧版 naim.exe 还在按老目标抬角。 */
+static const char* NADE_TARGET_FILE = "C:\\ProgramData\\sc_target.txt";
 
 static ImU32 HpColor(float frac)
 {
@@ -304,15 +616,170 @@ static DWORD WINAPI DataThread(LPVOID)
             unsigned cnt = snap.Count;
             if (cnt > SHM_MAXENT) cnt = SHM_MAXENT;
 
+            /* 每 5 秒把 shm 里的实体原样打一遍（名字/kind/hp/距离），
+             * 用来确认「侧边假人」到底有没有被驱动发布、被分类成什么。 */
+            {
+                static DWORD lastDump = 0;
+                DWORD dn = GetTickCount();
+                if (dn - lastDump > 5000) {
+                    lastDump = dn;
+                    Log("shm dump cnt=%u", cnt);
+                    for (unsigned i = 0; i < cnt && i < 12; i++) {
+                        const SHM_ENT& e = snap.Ent[i];
+                        Log("  [%u] kind=%lu hp=%ld team=%ld inst=0x%llX "
+                            "pos=(%.0f,%.0f,%.0f) name=%s", i, e.Kind, e.Hp,
+                            e.Team, e.Inst, e.X, e.Y, e.Z, e.Name);
+                    }
+                }
+            }
+
+            /* 先把所有敌方实体的世界坐标记进全量表（含屏幕外的），
+             * 供手雷锁定使用；绘制列表只含屏幕内的实体，不能用。 */
+            {
+                int pn = 0;
+                for (unsigned i = 0; i < cnt && pn < SHM_MAXENT; i++) {
+                    const SHM_ENT& e = snap.Ent[i];
+                    if (e.Kind != 0 || e.Hp <= 0) continue;
+                    g_entPos[pn].inst = e.Inst;
+                    g_entPos[pn].x = e.X;
+                    g_entPos[pn].y = e.Y;
+                    g_entPos[pn].z = e.Z;
+                    pn++;
+                }
+                AcquireSRWLockExclusive(&g_entPosLock);
+                InterlockedExchange(&g_entPosN, pn);
+                ReleaseSRWLockExclusive(&g_entPosLock);
+            }
+
+            /* 位置更新频率统计：确认「边框跟不上移动目标」到底是
+             * 驱动给的坐标更新慢，还是渲染慢。 */
+            {
+                static float prevX[SHM_MAXENT], prevY[SHM_MAXENT],
+                             prevZ[SHM_MAXENT];
+                static unsigned char havePrev[SHM_MAXENT] = { 0 };
+                static DWORD statMs2 = 0;
+                static int changes = 0;
+                static int maxPerEnt = 0;
+                static int entMaxIdx = -1;
+                static int perEnt[SHM_MAXENT] = { 0 };
+                int n2 = (int)cnt;
+                for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
+                    const SHM_ENT& e = snap.Ent[i];
+                    if (havePrev[i]) {
+                        float dx3 = e.X - prevX[i];
+                        float dy3 = e.Y - prevY[i];
+                        float dz3 = e.Z - prevZ[i];
+                        if (dx3 * dx3 + dy3 * dy3 + dz3 * dz3 > 0.01f) {
+                            changes++;
+                            perEnt[i]++;
+                        }
+                    }
+                    prevX[i] = e.X; prevY[i] = e.Y; prevZ[i] = e.Z;
+                    havePrev[i] = 1;
+                }
+                DWORD now2 = GetTickCount();
+                if (statMs2 == 0) statMs2 = now2;
+                if (now2 - statMs2 >= 2000) {
+                    double secs = (now2 - statMs2) / 1000.0;
+                    maxPerEnt = 0; entMaxIdx = -1;
+                    for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
+                        if (perEnt[i] > maxPerEnt) {
+                            maxPerEnt = perEnt[i];
+                            entMaxIdx = i;
+                        }
+                        perEnt[i] = 0;
+                    }
+                    Log("pos update %.1f Hz total, moving ent #%d %.1f Hz",
+                        changes / secs, entMaxIdx, maxPerEnt / secs);
+                    changes = 0;
+                    statMs2 = now2;
+                }
+            }
+
+            /* 本地玩家队伍：真人的名字都叫 "player"，只能靠 team 区分敌我 */
+            LONG localTeam = -1;
+            for (unsigned i = 0; i < cnt; i++) {
+                if (snap.Ent[i].Inst == snap.LocalInst &&
+                    snap.Ent[i].Kind == 0 && snap.Ent[i].Hp > 0) {
+                    localTeam = snap.Ent[i].Team;
+                    break;
+                }
+            }
+
             for (unsigned i = 0; i < cnt; i++) {
                 const SHM_ENT& e = snap.Ent[i];
-                float dx = e.X - snap.Cam[0], dy = e.Y - snap.Cam[1], dz = e.Z - snap.Cam[2];
+
+                /* 提前量补偿：Apex 客户端渲染的位置比实体 m_vecOrigin 超前约
+                 * 100ms（插值），直接画 origin 会「慢半拍」。这里用相邻两帧的
+                 * 位移算出速度，再把绘制点前推 lead 秒，正好追上画面。 */
+                float ex = e.X, ey = e.Y, ez = e.Z;
+                {
+                    static struct { unsigned long long inst; float x, y, z;
+                                    float vx, vy, vz; DWORD t; bool init; }
+                        vel[SHM_MAXENT] = {};
+                    static int velNext = 0;
+                    DWORD nowMs = GetTickCount();
+                    int slot = -1;
+                    for (int k = 0; k < SHM_MAXENT; k++) {
+                        if (vel[k].init && vel[k].inst == e.Inst) {
+                            slot = k;
+                            break;
+                        }
+                    }
+                    if (slot < 0) {
+                        slot = velNext;
+                        velNext = (velNext + 1) % SHM_MAXENT;
+                        vel[slot].inst = e.Inst;
+                        vel[slot].x = e.X;
+                        vel[slot].y = e.Y;
+                        vel[slot].z = e.Z;
+                        vel[slot].vx = vel[slot].vy = vel[slot].vz = 0.0f;
+                        vel[slot].t = nowMs;
+                        vel[slot].init = true;
+                    } else {
+                        float dts = (nowMs - vel[slot].t) / 1000.0f;
+                        float ddx = e.X - vel[slot].x;
+                        float ddy = e.Y - vel[slot].y;
+                        float ddz = e.Z - vel[slot].z;
+                        if (dts > 0.004f &&
+                            (ddx * ddx + ddy * ddy + ddz * ddz) > 0.0004f) {
+                            /* 只在新位置出现时更新速度（坐标本身更新较慢），
+                             * 用 EMA 平滑，避免抖动 */
+                            float nvx = ddx / dts, nvy = ddy / dts,
+                                  nvz = ddz / dts;
+                            vel[slot].vx = vel[slot].vx * 0.4f + nvx * 0.6f;
+                            vel[slot].vy = vel[slot].vy * 0.4f + nvy * 0.6f;
+                            vel[slot].vz = vel[slot].vz * 0.4f + nvz * 0.6f;
+                            vel[slot].x = e.X;
+                            vel[slot].y = e.Y;
+                            vel[slot].z = e.Z;
+                            vel[slot].t = nowMs;
+                        }
+                    }
+                    if (e.Kind == 0 && g_lead > 0.0f) {
+                        ex += vel[slot].vx * g_lead;
+                        ey += vel[slot].vy * g_lead;
+                        ez += vel[slot].vz * g_lead;
+                    }
+                }
+
+                float dx = ex - snap.Cam[0], dy = ey - snap.Cam[1],
+                      dz = ez - snap.Cam[2];
+
                 float dist = sqrtf(dx * dx + dy * dy + dz * dz);
                 float distM = dist / 39.37f;
 
                 bool player = (e.Kind == 0);
-                if (player) { if (e.Hp <= 0 || distM > g_maxEnt) continue; }
-                else        { if (distM > g_maxLoot) continue; }
+                /* kind 2/3 是驱动没能分类的条目（对局里会混进大量这类垃圾，
+                 * 名字读到空、坐标重复），直接丢掉，避免画出一堆乱框 */
+                if (e.Kind == 2 || e.Kind == 3) continue;
+                if (player) {
+                    if (e.Hp <= 0 || distM > g_maxEnt) continue;
+                    /* 同队不画（本地队伍未知时先全当敌人） */
+                    if (localTeam >= 0 && e.Team == localTeam) continue;
+                } else {
+                    if (distM > g_maxLoot) continue;
+                }
 
                 // Synthetic AABB: project 8 world corners, take screen extents.
                 // Real m_vecMins/m_vecMaxs are unavailable (offsets stale in this
@@ -323,9 +790,9 @@ static DWORD WINAPI DataThread(LPVOID)
                 float px[8], py[8];
                 int g2 = 0;
                 for (int ci = 0; ci < 8; ci++) {
-                    float wx = e.X + ((ci & 1) ? hw : -hw);
-                    float wy = e.Y + ((ci & 2) ? hw : -hw);
-                    float wz = e.Z + ((ci & 4) ? g_entH : 0.0f);
+                    float wx = ex + ((ci & 1) ? hw : -hw);
+                    float wy = ey + ((ci & 2) ? hw : -hw);
+                    float wz = ez + ((ci & 4) ? g_entH : 0.0f);
                     if (W2S(snap.Cam, snap.Ang, wx, wy, wz, pr, sw, sh, px[g2], py[g2])) {
                         px[g2] += g_offX; py[g2] += g_offY;
                         g2++;
@@ -352,7 +819,7 @@ static DWORD WINAPI DataThread(LPVOID)
                     if (W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z, pr, sw, sh, fx2, fy2)) {
                         c.feetX = fx2 + g_offX; c.feetY = fy2 + g_offY;
                     } else { c.feetX = -1; c.feetY = -1; }
-                    if (W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z + g_entH, pr, sw, sh, hx2, hy2)) {
+                    if (W2S(snap.Cam, snap.Ang, ex, ey, ez + g_entH, pr, sw, sh, hx2, hy2)) {
                         c.headX = hx2 + g_offX; c.headY = hy2 + g_offY;
                     } else { c.headX = -1; c.headY = -1; }
                 }
@@ -361,9 +828,74 @@ static DWORD WINAPI DataThread(LPVOID)
                 c.distM = distM;
                 c.hp = e.Hp; c.team = e.Team; c.kind = e.Kind;
                 c.enemy = player;
-                c.wX = e.X; c.wY = e.Y; c.wZ = e.Z;
+                c.wX = ex; c.wY = ey; c.wZ = ez;
                 memcpy(c.name, e.Name, 24);
                 c.name[23] = 0;
+
+                /* 真实骨骼：喂入区里按实例地址取这具身体自己的关节 */
+                c.inst = (unsigned long long)e.Inst;
+                c.hasSkel = false;
+                c.headR = 8.0f;
+                /* 护甲直接取自驱动共享内存（与血量同一条 100Hz 推送），
+                 * 喂入区只在老驱动（gen<36，ShieldMax 恒为 0）时兜底 */
+                c.shield = (int)e.Shield;
+                c.shieldMax = (int)e.ShieldMax;
+
+                /* 内置喂骨器：按实例地址取这具身体的关节（世界坐标），
+                 * 再投影并按「头贴框顶、脚贴框底」校验，误差过大就不画。 */
+                {
+                    BoneOut bo;
+                    bool have = false, found = false;
+                    AcquireSRWLockShared(&g_boneLock);
+                    int bn = g_boneOutN;
+                    for (int s = 0; s < bn; s++) {
+                        if (g_boneOut[s].inst != (unsigned long long)e.Inst)
+                            continue;
+                        bo = g_boneOut[s];
+                        found = true;
+                        have = bo.valid;
+                        break;
+                    }
+                    ReleaseSRWLockShared(&g_boneLock);
+                    /* 老驱动（gen<36）shm 里没有护甲，用内置读到的值兜底 */
+                    if (found && c.shieldMax <= 0 && bo.shieldMax > 0) {
+                        c.shield = bo.shield;
+                        c.shieldMax = bo.shieldMax;
+                    }
+
+                    if (have) {
+                        float sx[SKEL_NJ], sy[SKEL_NJ];
+                        bool any = false;
+                        for (int j = 0; j < SKEL_NJ; j++) {
+                            float pj, qj;
+                            if (W2S(snap.Cam, snap.Ang, bo.p[j][0], bo.p[j][1],
+                                    bo.p[j][2], pr, sw, sh, pj, qj)) {
+                                sx[j] = pj; sy[j] = qj; any = true;
+                            } else {
+                                sx[j] = -1e9f; sy[j] = -1e9f;
+                            }
+                        }
+                        float feet = (sy[11] > sy[14]) ? sy[11] : sy[14];
+                        float err = fabsf(sy[0] - mny) + fabsf(feet - mxy);
+                        if (sx[0] < -1e8f) err += 1e6f;
+                        if (any && err <= 0.55f * bh) {
+                            for (int j = 0; j < SKEL_NJ; j++) {
+                                c.skelX[j] = sx[j]; c.skelY[j] = sy[j];
+                            }
+                            c.headR = 8.0f;
+                            float hx, hy, hx2, hy2;
+                            if (W2S(snap.Cam, snap.Ang, bo.p[0][0], bo.p[0][1],
+                                    bo.p[0][2], pr, sw, sh, hx, hy) &&
+                                W2S(snap.Cam, snap.Ang, bo.p[0][0], bo.p[0][1],
+                                    bo.p[0][2] + bo.radius, pr, sw, sh, hx2, hy2)) {
+                                float rr = sqrtf((hx2 - hx) * (hx2 - hx) +
+                                                 (hy2 - hy) * (hy2 - hy));
+                                if (rr > 1.5f && rr < 60.0f) c.headR = rr;
+                            }
+                            c.hasSkel = true;
+                        }
+                    }
+                }
                 n++;
                 if (n >= SHM_MAXENT) break;
             }
@@ -383,17 +915,553 @@ static DWORD WINAPI DataThread(LPVOID)
                 snap.Ok, snap.Count, n, snap.Cam[0], snap.Cam[1], snap.Cam[2],
                 snap.Ang[0], snap.Ang[1], sw, sh);
             for (int q = 0; q < n && q < 3; q++) {
-                Log("  cmd[%d] box=(%.0f,%.0f)-(%.0f,%.0f) d=%.1f kind=%lu",
+                Log("  cmd[%d] box=(%.0f,%.0f)-(%.0f,%.0f) d=%.1f kind=%lu "
+                    "skel=%d shield=%d/%d",
                     q, g_cmd[q].x0, g_cmd[q].y0, g_cmd[q].x1, g_cmd[q].y1,
-                    g_cmd[q].distM, g_cmd[q].kind);
+                    g_cmd[q].distM, g_cmd[q].kind, (int)g_cmd[q].hasSkel,
+                    g_cmd[q].shield, g_cmd[q].shieldMax);
             }
         }
 
         DWORD el = GetTickCount() - t0;
-        DWORD period = (g_fpsCap > 0) ? (1000 / g_fpsCap) : 16;
+        /* 数据线程独立于渲染上限：至少 200Hz 取数，边框才跟得上移动目标 */
+            DWORD period = (g_fpsCap >= 120) ? 4 : ((g_fpsCap > 0) ? (1000 / g_fpsCap) : 16);
         if (el < period) Sleep(period - el); else Sleep(1);
     }
     Log("data thread exit");
+    return 0;
+}
+
+static bool MatOK(const float* f)
+{
+    for (int r = 0; r < 3; r++) {
+        const float* v = f + r * 4;
+        float n = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        if (n < 0.85f || n > 1.15f) return false;
+    }
+    const float* r0 = f + 0;
+    const float* r1 = f + 4;
+    const float* r2 = f + 8;
+    float d01 = r0[0] * r1[0] + r0[1] * r1[1] + r0[2] * r1[2];
+    float d02 = r0[0] * r2[0] + r0[1] * r2[1] + r0[2] * r2[2];
+    float d12 = r1[0] * r2[0] + r1[1] * r2[1] + r1[2] * r2[2];
+    return fabsf(d01) < 0.2f && fabsf(d02) < 0.2f && fabsf(d12) < 0.2f;
+}
+
+static int FitShift(const float m[BONE_NB][12])
+{
+    int spread = 0;
+    for (int i = 0; i < BONE_NB; i++) {
+        float x = m[i][3], y = m[i][7], z = m[i][11];
+        if (x * x + y * y + z * z > 9.0f) spread++;
+    }
+    if (spread < 25) return -99;      /* 零填充块只有 0~4 根 */
+    int best = -1, bestS = -99;
+    for (int s = -4; s <= 4; s++) {
+        if (s + 32 >= BONE_NB) continue;
+        int score = 0;
+        if (fabsf(m[s][11]) <= 3.0f) score++;
+        if (m[s + 12][11] > m[s + 11][11] && m[s + 11][11] > m[s + 4][11])
+            score += 2;
+        if (m[s + 27][11] > m[s + 28][11] && m[s + 28][11] > m[s + 29][11])
+            score += 2;
+        if (m[s + 30][11] > m[s + 31][11] && m[s + 31][11] > m[s + 32][11])
+            score += 2;
+        float span = m[s + 12][11] - m[s + 29][11];
+        if (span >= 30.0f && span <= 80.0f) score++;
+        if (score > best) { best = score; bestS = s; }
+    }
+    return (best >= 6) ? bestS : -99;
+}
+
+static float SegLen(const float m[BONE_NB][12], int s, int a, int b)
+{
+    float dx = m[s + a][3] - m[s + b][3];
+    float dy = m[s + a][7] - m[s + b][7];
+    float dz = m[s + a][11] - m[s + b][11];
+    return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
+static bool SkelSane(const float m[BONE_NB][12], int s)
+{
+    if (s < 0 || s + 32 >= BONE_NB) return false;
+    float head = m[s + 12][11], neck = m[s + 11][11], hip = m[s + 4][11];
+    float la = m[s + 29][11], ra = m[s + 32][11];
+    if (head < 35.0f || head > 70.0f) return false;
+    if (!(head > neck && neck > hip)) return false;
+    if (la < 0.0f || la > 10.0f || ra < 0.0f || ra > 10.0f) return false;
+    if (fabsf(la - ra) > 6.0f) return false;
+    if (SegLen(m, s, 12, 11) < 3.0f || SegLen(m, s, 12, 11) > 22.0f)
+        return false;
+    if (SegLen(m, s, 27, 28) < 12.0f || SegLen(m, s, 27, 28) > 30.0f)
+        return false;
+    if (SegLen(m, s, 28, 29) < 12.0f || SegLen(m, s, 28, 29) > 30.0f)
+        return false;
+    if (SegLen(m, s, 30, 31) < 12.0f || SegLen(m, s, 30, 31) > 30.0f)
+        return false;
+    if (SegLen(m, s, 31, 32) < 12.0f || SegLen(m, s, 31, 32) > 30.0f)
+        return false;
+    return true;
+}
+
+static float YawOf(const float m[BONE_NB][12], int s)
+{
+    const float* f = m[s + 12];
+    float x = f[4], z = f[6];
+    if (fabsf(x) < 1e-6f && fabsf(z) < 1e-6f) {
+        f = m[s + 4];
+        x = f[4]; z = f[6];
+    }
+    float a = atan2f(z, x) * 180.0f / 3.14159265f;
+    if (a < 0.0f) a += 360.0f;
+    return a;
+}
+
+static const unsigned long long kReqMagic = 0x31304452ULL;   /* 'RD01' */
+
+/* 批量读驱动：一次请求里塞多段，返回每段是否读到 */
+static bool DrvBatch(const unsigned long long* addrs, const unsigned* lens,
+                     int n, BYTE* const* outs, unsigned* got)
+{
+    if (n <= 0 || n > 128) return false;
+    char req[8192];
+    int w = sprintf_s(req, "rdm %d", n);
+    for (int i = 0; i < n; i++)
+        w += sprintf_s(req + w, sizeof(req) - w, " %llX %u", addrs[i], lens[i]);
+    strcat_s(req, "\r\n");
+
+    for (int attempt = 0; attempt < 40; attempt++) {
+        HANDLE h = CreateFileA("C:\\ProgramData\\sc_req.tmp", GENERIC_WRITE,
+                               0, nullptr, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) { Sleep(2); continue; }
+        DWORD wr = 0;
+        WriteFile(h, req, (DWORD)strlen(req), &wr, nullptr);
+        CloseHandle(h);
+        if (!MoveFileExA("C:\\ProgramData\\sc_req.tmp",
+                         "C:\\ProgramData\\sc_req.txt",
+                         MOVEFILE_REPLACE_EXISTING)) {
+            Sleep(2);
+            continue;
+        }
+        break;
+    }
+
+    for (int t = 0; t < 300; t++) {
+        HANDLE r = CreateFileA("C:\\ProgramData\\sc_rd.bin", GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (r == INVALID_HANDLE_VALUE) { Sleep(1); continue; }
+        DWORD sz = GetFileSize(r, nullptr);
+        if (sz < 8) { CloseHandle(r); Sleep(1); continue; }
+        BYTE* buf = (BYTE*)malloc(sz);
+        DWORD rd = 0;
+        if (buf) ReadFile(r, buf, sz, &rd, nullptr);
+        CloseHandle(r);
+        if (!buf) return false;
+        unsigned magic = 0, cnt = 0;
+        if (rd >= 8) { memcpy(&magic, buf, 4); memcpy(&cnt, buf + 4, 4); }
+        if (magic == (unsigned)kReqMagic && (int)cnt == n) {
+            size_t pos = 8;
+            bool ok = true;
+            for (int i = 0; i < n; i++) {
+                if (pos + 4 > rd) { ok = false; break; }
+                unsigned seg = 0;
+                memcpy(&seg, buf + pos, 4);
+                pos += 4;
+                if (pos + seg > rd) { ok = false; break; }
+                got[i] = seg;
+                if (seg && outs[i] && seg <= lens[i])
+                    memcpy(outs[i], buf + pos, seg);
+                pos += seg;
+            }
+            free(buf);
+            if (ok) return true;
+        } else {
+            free(buf);
+        }
+        Sleep(1);
+    }
+    return false;
+}
+/* 扫描一块内存，找出其中的骨骼数组（连续段 + 对齐偏移 + 几何自检） */
+static void ScanBlock(const BYTE* buf, unsigned len, unsigned long long base)
+{
+    int n = (int)(len / BONE_STEPS);
+    if (n <= 0) return;
+    static char ok[8192];
+    if (n > (int)sizeof(ok)) n = (int)sizeof(ok);
+    for (int i = 0; i < n; i++)
+        ok[i] = MatOK((const float*)(buf + (size_t)i * BONE_STEPS)) ? 1 : 0;
+
+    int i = 0;
+    while (i < n) {
+        if (!ok[i]) { i++; continue; }
+        int j = i;
+        while (j < n && ok[j]) j++;
+        if (j - i >= BONE_NB) {
+            for (int k = 0; k + BONE_NB <= j - i; k++) {
+                static float m[BONE_NB][12];
+                memcpy(m, buf + (size_t)(i + k) * BONE_STEPS, sizeof(m));
+                int s = FitShift(m);
+                if (s == -99) continue;
+                if (!SkelSane(m, s)) break;
+                float y = YawOf(m, s);
+                if (y == y) {
+                    unsigned long long addr = base +
+                        (unsigned long long)(i + k + s) * BONE_STEPS;
+                    LONG cnt = g_boneArrN;
+                    bool dup = false;
+                    for (int q = 0; q < cnt && q < BONE_MAXARR; q++)
+                        if (g_boneArr[q].addr == addr) { dup = true; break; }
+                    if (!dup && cnt < BONE_MAXARR) {
+                        g_boneArr[cnt].addr = addr;
+                        g_boneArr[cnt].yaw = y;
+                        InterlockedIncrement(&g_boneArrN);
+                    }
+                }
+                break;
+            }
+        }
+        i = j;
+    }
+}
+
+/* 内置喂骨器线程：每轮一次驱动往返，携带扫描块 + yaw + 护甲 + 候选数组 */
+static DWORD WINAPI BoneThread(LPVOID)
+{
+    Log("bone thread start");
+    BYTE* chunk = (BYTE*)malloc(BONE_CHUNK);
+    if (!chunk) return 0;
+    static BYTE arrBuf[4][BONE_STEPS * BONE_NB];
+    static unsigned long long pendArr[4] = { 0, 0, 0, 0 };
+    static unsigned long long pendEnt[4] = { 0, 0, 0, 0 };
+    static int pendN = 0;
+    static BYTE yawBuf[BONE_MAXPLAYER][16];
+    static BYTE shBuf[BONE_MAXPLAYER][8];
+
+    while (g_running) {
+        unsigned long long eInst[BONE_MAXPLAYER];
+        float eX[BONE_MAXPLAYER], eY[BONE_MAXPLAYER], eZ[BONE_MAXPLAYER];
+        int ne = 0;
+        if (g_shm && !g_shmBad) {
+            LONG s0 = g_shm->Seq;
+            if (!(s0 & 1)) {
+                unsigned cnt = g_shm->Count;
+                if (cnt > SHM_MAXENT) cnt = SHM_MAXENT;
+                for (unsigned i = 0; i < cnt && ne < BONE_MAXPLAYER; i++) {
+                    const SHM_ENT& e = g_shm->Ent[i];
+                    if (e.Kind != 0 || e.Hp <= 0) continue;
+                    eInst[ne] = e.Inst; eX[ne] = e.X; eY[ne] = e.Y;
+                    eZ[ne] = e.Z; ne++;
+                }
+            }
+        }
+        if (ne == 0) { Sleep(50); continue; }
+
+        unsigned long long addrs[1 + 2 * BONE_MAXPLAYER + 4];
+        unsigned lens[1 + 2 * BONE_MAXPLAYER + 4];
+        BYTE* outs[1 + 2 * BONE_MAXPLAYER + 4];
+        unsigned got[1 + 2 * BONE_MAXPLAYER + 4];
+        int nop = 0;
+
+        unsigned long long lo = kScanWin[g_scanWin][0];
+        unsigned long long hi = kScanWin[g_scanWin][1];
+        if (g_scanAddr + BONE_CHUNK > hi) {
+            g_scanWin = (g_scanWin + 1) % 2;
+            g_scanAddr = kScanWin[g_scanWin][0];
+            lo = kScanWin[g_scanWin][0];
+            hi = kScanWin[g_scanWin][1];
+        }
+        unsigned clen = (unsigned)(hi - g_scanAddr);
+        if (clen > BONE_CHUNK) clen = BONE_CHUNK;
+        if (clen < 0x2000) { Sleep(5); continue; }
+        addrs[nop] = g_scanAddr; lens[nop] = clen; outs[nop] = chunk; nop++;
+
+        for (int i = 0; i < ne; i++) {
+            addrs[nop] = eInst[i] + 0x390; lens[nop] = 12;
+            outs[nop] = yawBuf[i]; nop++;
+            addrs[nop] = eInst[i] + 0x18C; lens[nop] = 8;
+            outs[nop] = shBuf[i]; nop++;
+        }
+        int base = nop;
+        for (int i = 0; i < pendN; i++) {
+            addrs[nop] = pendArr[i]; lens[nop] = BONE_STEPS * BONE_NB;
+            outs[nop] = arrBuf[i]; nop++;
+        }
+
+        if (!DrvBatch(addrs, lens, nop, outs, got)) { Sleep(20); continue; }
+
+        ScanBlock(chunk, got[0], addrs[0]);
+        g_scanAddr += (clen > 0x2000 ? clen - 0x2000 : clen);
+
+        float eyaw[BONE_MAXPLAYER];
+        for (int i = 0; i < ne; i++) {
+            eyaw[i] = -1.0f;
+            if (got[1 + i * 2] >= 12) {
+                float v[3];
+                memcpy(v, yawBuf[i], 12);
+                if (v[1] == v[1] && fabsf(v[1]) < 1e4f) eyaw[i] = v[1];
+            }
+        }
+
+        /* 上一轮的匹配：把读到的数组算成关节 */
+        BoneOut out[BONE_MAXPLAYER];
+        int no = 0;
+
+        /* 先给每具身体发一条（护甲与骨骼独立）：没有骨骼也要有护甲 */
+        for (int i = 0; i < ne && no < BONE_MAXPLAYER; i++) {
+            BoneOut& o = out[no++];
+            o.inst = eInst[i];
+            o.valid = false;
+            o.radius = 0.0f;
+            o.shield = 0;
+            o.shieldMax = 0;
+            if (got[2 + i * 2] >= 8) memcpy(&o.shield, shBuf[i], 8);
+        }
+
+        for (int k = 0; k < pendN; k++) {
+            if (!got[base + k] || got[base + k] < BONE_STEPS * BONE_NB)
+                continue;
+            const float (*m)[12] = (const float(*)[12])arrBuf[k];
+            int s = FitShift(m);
+            if (s == -99 || !SkelSane(m, s)) continue;
+            int ei = -1, oi = -1;
+            for (int i = 0; i < ne; i++)
+                if (eInst[i] == pendEnt[k]) { ei = i; break; }
+            for (int i = 0; i < no; i++)
+                if (out[i].inst == pendEnt[k]) { oi = i; break; }
+            if (ei < 0 || oi < 0) continue;
+            BoneOut& o = out[oi];
+            o.valid = true;
+            for (int j = 0; j < BONE_JOINTS; j++) {
+                int idx = s + kJointIdx[j];
+                o.p[j][0] = eX[ei] + m[idx][3];
+                o.p[j][1] = eY[ei] + m[idx][7];
+                o.p[j][2] = eZ[ei] + m[idx][11];
+            }
+            float headz = m[s + kJointIdx[0]][11];
+            float topz = headz;
+            for (int i = 0; i < BONE_NB; i++)
+                if (m[i][11] > topz) topz = m[i][11];
+            float rr2 = topz - headz;
+            if (rr2 < 3.0f) rr2 = 3.0f;
+            if (rr2 > 9.0f) rr2 = 9.0f;
+            o.radius = rr2;
+        }
+        if (pendN > 0 || no > 0) {
+            AcquireSRWLockExclusive(&g_boneLock);
+            memcpy(g_boneOut, out, sizeof(BoneOut) * no);
+            InterlockedExchange(&g_boneOutN, no);
+            ReleaseSRWLockExclusive(&g_boneLock);
+        }
+
+        /* 本轮重新匹配：yaw 最近且 1:1 */
+        {
+            LONG cnt = g_boneArrN;
+            char usedE[BONE_MAXPLAYER] = { 0 };
+            char usedA[BONE_MAXARR] = { 0 };
+            int pn = 0;
+            for (int round = 0; round < 4 && pn < 4; round++) {
+                float bestD = 1e9f; int bi = -1, bj = -1;
+                for (int i = 0; i < ne; i++) {
+                    if (usedE[i] || eyaw[i] < 0.0f) continue;
+                    for (int j = 0; j < cnt && j < BONE_MAXARR; j++) {
+                        if (usedA[j]) continue;
+                        float d = fabsf(fmodf(g_boneArr[j].yaw - eyaw[i] + 540.0f,
+                                              360.0f) - 180.0f);
+                        if (d < bestD) { bestD = d; bi = i; bj = j; }
+                    }
+                }
+                if (bi < 0 || bestD > 8.0f) break;
+                usedE[bi] = 1; usedA[bj] = 1;
+                pendArr[pn] = g_boneArr[bj].addr;
+                pendEnt[pn] = eInst[bi];
+                pn++;
+            }
+            pendN = pn;
+        }
+
+        InterlockedIncrement(&g_boneFrames);
+        /* 扫描节流：每个请求都是 256KB 的堆拷贝，跑满会把驱动推送线程挤住，
+         * 直接表现就是手雷抬角卡顿（实测推送掉到 0~1Hz）。
+         * 瞄准期间（Shift+左键）完全暂停扫描，保证 125Hz 推送不被打断。
+         * 另外：如果外部 nade-agent/naim 在跑（naim_status.txt 持续刷新），
+         * 也把扫描放到很慢，避免和它的 findteam/feed 请求抢驱动。 */
+        {
+            bool aiming = ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) &&
+                          ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+            bool agentRunning = false;
+            {
+                WIN32_FILE_ATTRIBUTE_DATA fa;
+                if (GetFileAttributesExA("C:\\ProgramData\\naim_status.txt",
+                                         GetFileExInfoStandard, &fa)) {
+                    LARGE_INTEGER t, now;
+                    t.LowPart = fa.ftLastWriteTime.dwLowDateTime;
+                    t.HighPart = (LONG)fa.ftLastWriteTime.dwHighDateTime;
+                    GetSystemTimeAsFileTime((FILETIME*)&now);
+                    unsigned long long age = (unsigned long long)
+                        (now.QuadPart - t.QuadPart) / 10000000ULL;
+                    if (age < 5ULL) agentRunning = true;
+                }
+            }
+            DWORD wait = 60;
+            if (!g_boneScan) wait = 400;
+            else if (aiming) wait = 200;
+            else if (agentRunning) wait = 200;
+            Sleep(wait);
+        }
+        {
+            static DWORD lastHb = 0;
+            DWORD now = GetTickCount();
+            if (now - lastHb > 3000) {
+                lastHb = now;
+                Log("bone arr=%ld pend=%d scan=0x%llX win=%d out=%d "
+                    "i0=0x%llX v=%d sh=%d/%d",
+                    g_boneArrN, pendN, g_scanAddr, g_scanWin, no,
+                    no > 0 ? out[0].inst : 0ULL,
+                    no > 0 ? (int)out[0].valid : -1,
+                    no > 0 ? out[0].shield : -1,
+                    no > 0 ? out[0].shieldMax : -1);
+            }
+        }
+        Sleep(1);
+    }
+    free(chunk);
+    Log("bone thread exit");
+    return 0;
+}
+
+static void InjectMouseDy(int dy)
+{
+    INPUT in;
+    ZeroMemory(&in, sizeof(in));
+    in.type = INPUT_MOUSE;
+    in.mi.dx = 0;
+    in.mi.dy = dy;
+    in.mi.dwFlags = MOUSEEVENTF_MOVE;
+    SendInput(1, &in, sizeof(INPUT));
+}
+
+static DWORD WINAPI NadeThread(LPVOID)
+{
+    timeBeginPeriod(1);
+    Log("nade thread start");
+    int  lastPx = 0;
+    float lastPitch = 0.0f;
+    bool haveLast = false;
+    int  conv = 0;
+
+    while (g_running) {
+        /* 驱动推送频率（不受是否瞄准影响）：抬角速度 = 步长 × 这个频率 */
+        {
+            static LONG prevSeq = 0;
+            static DWORD lastMs = 0;
+            static int cnt = 0;
+            if (g_shm && !g_shmBad) {
+                LONG s = g_shm->Seq;
+                if (s != prevSeq) { cnt++; prevSeq = s; }
+            }
+            DWORD nowMs = GetTickCount();
+            if (lastMs == 0) lastMs = nowMs;
+            if (nowMs - lastMs >= 2000) {
+                Log("nade feed %.1f Hz", cnt * 1000.0 /
+                    (double)(nowMs - lastMs));
+                lastMs = nowMs;
+                cnt = 0;
+            }
+        }
+        if (!g_nadeAuto || !g_nadePreview || !g_nadeTargetValid ||
+            !g_shm || g_shmBad) {
+            haveLast = false;
+            Sleep(4);
+            continue;
+        }
+        if (GetForegroundWindow() != g_game) {
+            /* 失去前台立刻停手，避免把视角拖到别处 */
+            haveLast = false;
+            Sleep(4);
+            continue;
+        }
+
+        /* 与 nade-agent.cmd 一致：必须按住 Shift + 左键才抬角，
+         * 松开立即停止（naim.c 里的门控同样是 0x10 + 0x01）。 */
+        bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        bool lmb   = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+        if (!(shift && lmb)) {
+            if (haveLast) {
+                Log("nade RELEASE");
+                haveLast = false;
+            }
+            Sleep(4);
+            continue;
+        }
+
+        LONG a = g_shm->Seq;
+        if (a & 1) { YieldProcessor(); continue; }
+        float cur = g_shm->Ang[0];
+        if (g_shm->Seq != a) continue;
+
+        /* 推送频率统计：抬角速度 = 每次注入步长 × 推送频率，
+         * 频率被骨骼扫描挤到几 Hz 时，看起来就是「抬不到目标角度」。 */
+        static LONG statSeq = 0, statCnt = 0;
+        static DWORD statMs = 0;
+        statCnt++;
+        {
+            DWORD nowMs = GetTickCount();
+            if (nowMs - statMs >= 2000) {
+                Log("nade feed %.1f Hz  cur=%.1f", statCnt * 1000.0 /
+                    (double)(nowMs - statMs), cur);
+                statMs = nowMs;
+                statCnt = 0;
+            }
+        }
+        statSeq = a;
+
+        /* nonce 门控：只在驱动推送了新一帧视角后才注入一次。
+         * 注意必须用 Seq —— 当前跑的驱动是 gen35，shm 里的 Tick 字段
+         * 是 gen36 才写的，实测恒为 0，用它做门控会一次都不注入。 */
+        static LONG lastSeq = 0;
+        if (a == lastSeq) { Sleep(0); continue; }
+        lastSeq = a;
+
+        float target = g_nadeTargetPitch;
+
+        if (haveLast) {
+            float dp = cur - lastPitch;
+            if (fabsf(dp) > 0.02f && fabsf(dp) < 60.0f) {
+                float est = fabsf((float)lastPx) / fabsf(dp);
+                if (est > 1.0f && est < 500.0f)
+                    g_pxPerDeg = g_pxPerDeg * 0.88f + est * 0.12f;
+            }
+        }
+
+        float diff = target - cur;
+        if (fabsf(diff) <= 0.15f) {
+            haveLast = false;
+            if ((conv++ % 120) == 0)
+                Log("nade ON_TARGET pitch=%.2f target=%.2f", cur, target);
+            Sleep(1);
+            continue;
+        }
+
+        float px = diff * g_pxPerDeg;
+        if (px > g_nadeMaxStep) px = g_nadeMaxStep;
+        if (px < -g_nadeMaxStep) px = -g_nadeMaxStep;
+        int ip = (int)(px >= 0 ? px + 0.5f : px - 0.5f);
+        if (ip == 0) ip = (diff > 0) ? 1 : -1;
+
+        InjectMouseDy(ip);
+        lastPitch = cur;
+        lastPx = ip;
+        haveLast = true;
+        if ((conv++ % 60) == 0)
+            Log("nade MOVING pitch=%.2f target=%.2f diff=%.2f px=%d ppd=%.1f",
+                cur, target, diff, ip, g_pxPerDeg);
+        Sleep(1);
+    }
+    timeEndPeriod(1);
+    Log("nade thread exit");
     return 0;
 }
 
@@ -649,7 +1717,14 @@ static void DrawFrame()
 
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
 
-    if (n > 0) {
+    /* 只在游戏位于前台时绘制：这是顶层窗口，否则会把方框画到浏览器/桌面上 */
+    bool fg = (g_game && GetForegroundWindow() == g_game);
+
+    /* 游戏不在前台或功能关闭时，立刻撤销手雷目标：
+     * 闭环线程会持续抬角，不能让它留着过期目标。 */
+    if (!fg || !g_nadePreview) InterlockedExchange(&g_nadeTargetValid, 0);
+
+    if (n > 0 && fg) {
         // 1) 连线（最底层）
         if (g_snap) {
             int c = 0;
@@ -671,6 +1746,14 @@ static void DrawFrame()
             if (d.enemy) {
                 if (!g_enemyBox) continue;
                 dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), COL_ENEMY, 0.f, 0, g_thick);
+                if (d.hasSkel && g_bones)
+                    DrawRealSkeleton(dl, d, COL_BONE, 1.6f);
+                else if (g_bonesFallback)
+                    /* 这具身体此刻没有活体骨骼缓冲（堆里确实只存在 2 份）：
+                     * 用按方框比例生成的骨架兜底，颜色调暗以便区分 */
+                    DrawSkeleton(dl, x0, y0, x1, y1, COL_BONE_DIM, 3);
+                else if (g_skeleton > 0)
+                    DrawSkeleton(dl, x0, y0, x1, y1, COL_ENEMY, g_skeleton);
             } else {
                 if (!g_loot) continue;
                 ImU32 col = (d.kind == 1) ? COL_LOOT : COL_SUPPLY;
@@ -682,6 +1765,23 @@ static void DrawFrame()
                 float frac = d.hp > 100 ? 1.0f : d.hp / 100.0f;
                 float barH = y1 - y0;
                 dl->AddRectFilled(ImVec2(x0 - 5.0f, y1 - barH * frac), ImVec2(x0 - 2.0f, y1), HpColor(frac));
+            }
+            /* 护甲条：与血条同构的竖向条，贴在方框右侧（满值向上填充） */
+            if (d.enemy && d.shieldMax > 0) {
+                float sfrac = (float)d.shield / (float)d.shieldMax;
+                if (sfrac < 0.0f) sfrac = 0.0f;
+                if (sfrac > 1.0f) sfrac = 1.0f;
+                float bh2 = y1 - y0;
+                float bx0 = x1 + 4.0f, bx1 = x1 + 7.0f;
+                /* 底槽：让空甲也能看出还有多少上限 */
+                dl->AddRectFilled(ImVec2(bx0, y0), ImVec2(bx1, y1),
+                                  IM_COL32(30, 40, 55, 160));
+                if (sfrac > 0.0f) {
+                    ImU32 sc = IM_COL32(90, 190, 255, 235);
+                    if (sfrac <= 0.34f) sc = IM_COL32(80, 150, 220, 235);
+                    dl->AddRectFilled(ImVec2(bx0, y1 - bh2 * sfrac),
+                                      ImVec2(bx1, y1), sc);
+                }
             }
             if (g_headDot && d.enemy && d.distM < 150.0f) {
                 float r = 10.0f + 6.0f * (1.0f - d.distM / 150.0f);
@@ -703,6 +1803,191 @@ static void DrawFrame()
                 char t[48];
                 sprintf_s(t, "%s %dm", d.name[0] ? d.name : "?", (int)d.distM);
                 dl->AddText(ImVec2(x0, y0 - 14.0f), COL_TEXT, t);
+            }
+        }
+
+        /* 高抛雷预览：光标停在哪具敌方方框内，就给哪具画弹道。
+         * 只画不算：不按键、不改视角。 */
+        if (g_nadePreview && fg) {
+            /* 目标锁定：按下 Shift+左键 的瞬间，取准星下的实体并锁住，
+             * 之后无论方框是否还压在准星上，都继续按这具身体解算，
+             * 直到松键。nade-agent 就是这个行为；此前每帧按准星重选，
+             * 视角一抬目标就丢，表现就是「只能抬到一定范围」。 */
+            bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+            bool lmb   = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+            bool keys  = shift && lmb;
+            if (!keys) {
+                InterlockedExchange(&g_nadeLockValid, 0);
+                InterlockedExchange(&g_nadeTargetValid, 0);
+            } else {                long cvx = g_w / 2;
+                long cvy = g_h / 2;
+
+                /* 还没锁定就先选一个目标 */
+                if (!g_nadeLockValid) {
+                    /* 选目标：优先「准星压在敌方方框内」，否则退化为「方位角最近」。
+                     * 后者用的是全量实体坐标（g_entPos），不依赖是否被绘制——
+                     * 这就是原版「取自己和对方坐标来算」的做法，
+                     * 靶场里那些没显示方框/没被绘制的假人也能锁到。 */
+                    int best = -1;
+                    {
+                        float bestArea = 1e18f;
+                        for (int i = 0; i < n; i++) {
+                            const DrawCmd& d = local[i];
+                            if (!d.enemy) continue;
+                            if (cvx < d.x0 || cvx > d.x1) continue;
+                            if (cvy < d.y0 || cvy > d.y1) continue;
+                            float area = (d.x1 - d.x0) * (d.y1 - d.y0);
+                            if (area < bestArea) { bestArea = area; best = i; }
+                        }
+                        if (best >= 0) {
+                            g_nadeLockInst = local[best].inst;
+                            InterlockedExchange(&g_nadeLockValid, 1);
+                            Log("nade LOCK(box) inst=0x%llX", g_nadeLockInst);
+                        } else {
+                            /* 方位角 + 俯仰角最近的全量实体 */
+                            float bestD = 1e9f;
+                            unsigned long long pick = 0;
+                            AcquireSRWLockShared(&g_entPosLock);
+                            int en = g_entPosN;
+                            for (int i = 0; i < en; i++) {
+                                float dx = g_entPos[i].x - g_lastCam[0];
+                                float dy = g_entPos[i].y - g_lastCam[1];
+                                float dz = g_entPos[i].z - g_lastCam[2];
+                                float hd = sqrtf(dx * dx + dy * dy);
+                                if (hd < 100.0f) continue;
+                                float brg = atan2f(dy, dx) * 180.0f /
+                                            3.14159265f;
+                                float off = fmodf(brg -
+                                                  g_lastAng[1] + 540.0f,
+                                                  360.0f) - 180.0f;
+                                if (fabsf(off) > 12.0f) continue;
+                                float elev = atan2f(dz, hd) * 180.0f /
+                                             3.14159265f;
+                                if (fabsf(elev) > 35.0f) continue;
+                                float d2 = fabsf(off) + fabsf(elev) * 0.3f;
+                                if (d2 < bestD) {
+                                    bestD = d2;
+                                    pick = g_entPos[i].inst;
+                                }
+                            }
+                            ReleaseSRWLockShared(&g_entPosLock);
+                            if (pick) {
+                                g_nadeLockInst = pick;
+                                InterlockedExchange(&g_nadeLockValid, 1);
+                                Log("nade LOCK(bearing) inst=0x%llX off=%.1f",
+                                    pick, bestD);
+                            } else {
+                                /* 没锁上：把「最近的那个」打出来，看是被哪个
+                                 * 门槛挡住（方位角 ±12 / 俯仰 ±35 / 距离） */
+                                static DWORD lastMiss = 0;
+                                DWORD mt = GetTickCount();
+                                if (mt - lastMiss > 1000) {
+                                    lastMiss = mt;
+                                    float mnOff = 1e9f, mnElev = 0.0f;
+                                    float mnDist = 0.0f;
+                                    unsigned long long mnInst = 0;
+                                    AcquireSRWLockShared(&g_entPosLock);
+                                    for (int i = 0; i < g_entPosN; i++) {
+                                        float dx2 = g_entPos[i].x - g_lastCam[0];
+                                        float dy2 = g_entPos[i].y - g_lastCam[1];
+                                        float dz2 = g_entPos[i].z - g_lastCam[2];
+                                        float hd2 = sqrtf(dx2 * dx2 + dy2 * dy2);
+                                        if (hd2 < 1.0f) continue;
+                                        float brg2 = atan2f(dy2, dx2) *
+                                                     57.29578f;
+                                        float off2 = fmodf(brg2 -
+                                                           g_lastAng[1] + 540.0f,
+                                                           360.0f) - 180.0f;
+                                        if (fabsf(off2) < fabsf(mnOff)) {
+                                            mnOff = off2;
+                                            mnElev = atan2f(dz2, hd2) * 57.29578f;
+                                            mnDist = hd2 / 39.37f;
+                                            mnInst = g_entPos[i].inst;
+                                        }
+                                    }
+                                    ReleaseSRWLockShared(&g_entPosLock);
+                                    Log("nade no-lock: nearest inst=0x%llX "
+                                        "off=%.1f elev=%.1f dist=%.1fm",
+                                        mnInst, mnOff, mnElev, mnDist);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                /* 用锁定实体的当前坐标重算仰角（目标移出画面也照样能算） */
+                if (g_nadeLockValid) {
+                    float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+                    bool tgtFound = false;
+                    AcquireSRWLockShared(&g_entPosLock);
+                    int en = g_entPosN;
+                    for (int i = 0; i < en; i++) {
+                        if (g_entPos[i].inst == g_nadeLockInst) {
+                            tx = g_entPos[i].x;
+                            ty = g_entPos[i].y;
+                            tz = g_entPos[i].z;
+                            tgtFound = true;
+                            break;
+                        }
+                    }
+                    ReleaseSRWLockShared(&g_entPosLock);
+
+                    if (!tgtFound) {
+                        static DWORD lastLost = 0;
+                        DWORD lt = GetTickCount();
+                        if (lt - lastLost > 1000) {
+                            lastLost = lt;
+                            Log("nade lock lost: inst=0x%llX not in g_entPos "
+                                "(n=%ld)", g_nadeLockInst, g_entPosN);
+                        }
+                        InterlockedExchange(&g_nadeLockValid, 0);
+                        InterlockedExchange(&g_nadeTargetValid, 0);
+                    } else {
+                        float dx = tx - g_lastCam[0];
+                        float dy = ty - g_lastCam[1];
+                        float dz = tz - g_lastCam[2];
+                        float D = sqrtf(dx * dx + dy * dy) - g_nadeOffset;
+                        D += g_nadeAhead * 39.37f;   /* 前移：落点偏近时加大 */
+                        if (D < 1.0f) D = 1.0f;
+                        D *= g_nadeRangeScale;
+                        float T = g_nadeFuse;
+                        float A = D / T;
+                        float B = (dz + 0.5f * g_nadeG * T * T) / T;
+                        float reqV = sqrtf(A * A + B * B);
+                        bool reach = (reqV <= g_nadeV0 * 1.06f);
+                        float pitch = -(float)(atan2(B, A) * 180.0 /
+                                               3.14159265358979);
+                        float missM = (reqV - g_nadeV0) * T * 0.01905f;
+                        {
+                            static DWORD lastS = 0;
+                            DWORD st = GetTickCount();
+                            if (st - lastS > 1000) {
+                                lastS = st;
+                                Log("nade solve D=%.0fu(%.1fm) dz=%.0f "
+                                    "reqV=%.0f reach=%d pitch=%.1f miss=%.2f",
+                                    D, D / 39.37f, dz, reqV, (int)reach,
+                                    pitch, missM);
+                            }
+                        }
+
+                        g_nadeLockPitch = pitch;
+                        InterlockedExchange(&g_nadeLockReach, reach ? 1 : 0);
+                        if (reach) {
+                            g_nadeTargetPitch = pitch;
+                            InterlockedExchange(&g_nadeTargetValid, 1);
+                        } else {
+                            InterlockedExchange(&g_nadeTargetValid, 0);
+                        }
+
+                        char buf[112];
+                        sprintf_s(buf, "%s %.1fdeg %.1fm reqV=%.0f miss=%+.1fm",
+                                  reach ? "AIM" : "OUT", pitch,
+                                  D / 39.37f, reqV, missM);
+                        dl->AddText(ImVec2(30.0f, 150.0f),
+                                    reach ? IM_COL32(120, 255, 140, 230)
+                                          : IM_COL32(255, 110, 110, 220), buf);
+                    }
+                }
             }
         }
     } else if (g_debug) {
@@ -758,19 +2043,39 @@ static void DrawFrame()
     }
 
     if (g_showMenu) {
-        ImGui::SetNextWindowSize(ImVec2(340, 400), ImGuiCond_FirstUseEver);
-        ImGui::Begin("mdump ESP", &g_showMenu);
+                ImGui::SetNextWindowSize(ImVec2(340, 400), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(340, 520), ImGuiCond_FirstUseEver);
+    ImGui::Begin("mdump ESP", &g_showMenu);
         ImGui::Checkbox("敌人", &g_enemyBox);
         ImGui::Checkbox("连线", &g_snap);
         ImGui::SliderInt("连线数", &g_snapMax, 1, 10);
         ImGui::Checkbox("头部标记", &g_headDot);
+        ImGui::Checkbox("真实骨骼", &g_bones);
+        ImGui::Checkbox("高抛雷预览(悬浮)", &g_nadePreview);
+        ImGui::Checkbox("高抛雷自动抬角", &g_nadeAuto);
+        ImGui::Checkbox("内置骨骼扫描", &g_boneScan);
+        ImGui::TextDisabled("瞄准建议交给 nade-agent.cmd（原版流程），");
+        ImGui::TextDisabled("两边同时开会互相抢驱动，表现为卡顿");
+        ImGui::Text("手雷参数（按当前版本标定）");
+        ImGui::SliderFloat("v0", &g_nadeV0, 900.0f, 1800.0f, "%.0f");
+        ImGui::SliderFloat("引信", &g_nadeFuse, 2.5f, 5.0f, "%.2f s");
+        ImGui::SliderFloat("重力", &g_nadeG, 600.0f, 900.0f, "%.0f");
+        ImGui::SliderFloat("出手偏移", &g_nadeOffset, 0.0f, 120.0f, "%.0f u");
+        ImGui::SliderFloat("射程系数", &g_nadeRangeScale, 0.60f, 1.20f, "%.3f");
+        ImGui::SliderFloat("高度补偿", &g_nadeHeadUp, -100.0f, 150.0f,
+                           "%.0f u");
+        ImGui::SliderFloat("命中点前移", &g_nadeAhead, -3.0f, 5.0f, "%.2f m");
+        ImGui::Text("热键: F8 v0-10  F9 v0+10  F10 g-10  F11 g+10");
+        ImGui::Text("当前: v0=%.0f g=%.0f t=%.2f", g_nadeV0, g_nadeG,
+                    g_nadeFuse);
         ImGui::Checkbox("物资", &g_loot);
         ImGui::Checkbox("调试信息", &g_debug);
         ImGui::SliderFloat("FOV(水平)", &g_fovH, 60.0f, 140.0f, "%.0f");
         ImGui::SliderFloat("玩家距离", &g_maxEnt, 50.0f, 500.0f, "%.0fm");
         ImGui::SliderFloat("物资距离", &g_maxLoot, 20.0f, 300.0f, "%.0fm");
         ImGui::SliderFloat("线宽", &g_thick, 0.5f, 4.0f, "%.1f");
-        ImGui::SliderInt("帧率上限", &g_fpsCap, 30, 144);
+        ImGui::SliderInt("帧率上限", &g_fpsCap, 30, 240);
+        ImGui::SliderFloat("提前量(秒)", &g_lead, 0.0f, 0.60f, "%.3f");
         ImGui::Separator();
         ImGui::Text("INSERT 菜单  F1 调试  END 退出");
         ImGui::End();
@@ -796,7 +2101,7 @@ int main(int argc, char** argv)
             }
         }
     }
-    DeleteFileA("C:\\ProgramData\\ovl_log.txt");
+    DeleteFileA("C:\\ProgramData\\ovl_dbg.txt");
 
     for (int i = 1; i < argc; i++) {
         if (!_stricmp(argv[i], "-fov") && i + 1 < argc) g_fovH = (float)atof(argv[++i]);
@@ -815,6 +2120,32 @@ int main(int argc, char** argv)
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::StyleColorsDark();
+
+    /* 中文字形：ImGui 自带字体只有 ASCII，菜单里写中文会显示成乱码。
+     * 依顺序尝试系统里的 CJK 字体，优先微软雅黑，其次黑体/宋体。 */
+    {
+        const char* cjkFonts[] = {
+            "C:\\Windows\\Fonts\\msyh.ttc",     /* 微软雅黑 */
+            "C:\\Windows\\Fonts\\msyhl.ttc",
+            "C:\\Windows\\Fonts\\simhei.ttf",   /* 黑体 */
+            "C:\\Windows\\Fonts\\simsun.ttc",   /* 宋体 */
+            "C:\\Windows\\Fonts\\Deng.ttf",     /* 等线 */
+        };
+        ImFontConfig cfg;
+        cfg.OversampleH = 1;
+        cfg.OversampleV = 1;
+        cfg.FontNo = 0;
+        for (const char* path : cjkFonts) {
+            if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) continue;
+            ImFont* f = io.Fonts->AddFontFromFileTTF(
+                path, 18.0f, &cfg, io.Fonts->GetGlyphRangesChineseFull());
+            if (f) { Log("font loaded: %s", path); break; }
+        }
+        if (io.Fonts->Fonts.Size == 0) {
+            io.Fonts->AddFontDefault();
+            Log("font: fallback to default (no CJK font found)");
+        }
+    }
     if (!ImGui_ImplWin32_Init(g_win)) { Log("ImGui_ImplWin32_Init failed"); return 1; }
     if (!ImGui_ImplDX11_Init(g_dev, g_ctx)) { Log("ImGui_ImplDX11_Init failed"); return 1; }
 
@@ -826,8 +2157,13 @@ int main(int argc, char** argv)
     SyncWindow();
 
     // 数据线程：独立于渲染，锁 60Hz
+    DeleteFileA(NADE_TARGET_FILE);   /* 旧版 naim 的输入文件，废弃 */
     HANDLE th = CreateThread(nullptr, 0, DataThread, nullptr, 0, nullptr);
+    HANDLE thBone = CreateThread(nullptr, 0, BoneThread, nullptr, 0, nullptr);
+    if (!thBone) Log("bone thread create failed");
+    HANDLE thNade = CreateThread(nullptr, 0, NadeThread, nullptr, 0, nullptr);
     if (!th) Log("data thread create failed");
+    if (!thNade) Log("nade thread create failed");
 
     Log("overlay running mode=%s fov=%.1f fps=%d", g_yoloMode ? "YOLO" : "MEMORY", g_fovH, g_fpsCap);
 
@@ -852,6 +2188,47 @@ int main(int argc, char** argv)
         bool f1 = (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
         if (f1 && !prevF1) g_debug = !g_debug;
         prevF1 = f1;
+
+        /* 手雷参数微调热键（与 11-25 SkyNade 版一致，对局中可直接按）：
+         * F8 v0-10 / F9 v0+10 / F10 g-10 / F11 g+10 */
+        {
+            static bool p8 = false, p9 = false, p10 = false, p11 = false;
+            bool k8  = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+            bool k9  = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+            bool k10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+            bool k11 = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
+            if (k8 && !p8) {
+                g_nadeV0 -= 10.0f;
+                Log("nade v0=%.0f", g_nadeV0);
+            }
+            if (k9 && !p9) {
+                g_nadeV0 += 10.0f;
+                Log("nade v0=%.0f", g_nadeV0);
+            }
+            if (k10 && !p10) {
+                g_nadeG -= 10.0f;
+                Log("nade g=%.0f", g_nadeG);
+            }
+            if (k11 && !p11) {
+                g_nadeG += 10.0f;
+                Log("nade g=%.0f", g_nadeG);
+            }
+            p8 = k8; p9 = k9; p10 = k10; p11 = k11;
+
+            /* F6 / F7：命中点前移 -0.2m / +0.2m（落点偏近就按 F7） */
+            static bool p6 = false, p7 = false;
+            bool k6 = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
+            bool k7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+            if (k6 && !p6) {
+                g_nadeAhead -= 0.2f;
+                Log("nade ahead=%.2f m", g_nadeAhead);
+            }
+            if (k7 && !p7) {
+                g_nadeAhead += 0.2f;
+                Log("nade ahead=%.2f m", g_nadeAhead);
+            }
+            p6 = k6; p7 = k7;
+        }
 
         // ---- 校准热键（全局生效，不需要 overlay 获得焦点）----
         {
@@ -894,6 +2271,13 @@ int main(int argc, char** argv)
             // position and camera together, so the true FOV can be solved exactly
             // instead of eyeballing screenshots.
             static bool prevF2 = false;
+            static bool prevF3 = false;
+            bool f3 = (GetAsyncKeyState(VK_F3) & 0x8000) != 0;
+            if (f3 && !prevF3) {
+                g_skeleton = (g_skeleton + 1) % 4;
+                Log("skeleton stage %d", g_skeleton);
+            }
+            prevF3 = f3;
             bool f2 = (GetAsyncKeyState(VK_F2) & 0x8000) != 0;
             if (f2 && !prevF2) {
                 POINT mp; GetCursorPos(&mp);
@@ -945,6 +2329,24 @@ int main(int argc, char** argv)
 
         SyncWindow();
         DrawFrame();
+
+        /* 实际渲染帧率（边框跟随速度的上限） */
+        {
+            static LARGE_INTEGER lastQ = { 0 };
+            static int frames = 0;
+            LARGE_INTEGER q, f2;
+            QueryPerformanceFrequency(&f2);
+            QueryPerformanceCounter(&q);
+            frames++;
+            if (lastQ.QuadPart == 0) lastQ = q;
+            double dtSec = (double)(q.QuadPart - lastQ.QuadPart) /
+                           (double)f2.QuadPart;
+            if (dtSec >= 3.0) {
+                Log("render fps=%.1f", frames / dtSec);
+                lastQ = q;
+                frames = 0;
+            }
+        }
 
         // 渲染锁帧：把本帧剩余时间睡掉，避免全速 while 抢 CPU
         if (g_fpsCap > 0) {
