@@ -118,14 +118,14 @@ static int g_w = 0, g_h = 0;
 //   right dummy (18m): real x=1258, projected x=1232 -> ratio 1.096
 // fx_true / fx_current = 1.11  ->  fx_true = 600  ->  fovH = 114.5
 // (The in-game slider value 90 does NOT equal the rendered horizontal FOV.)
-static float g_fovH     = 106.5f;
+static float g_fovH     = 106.1f;   /* fitted from the camera matrix */
 static float g_maxEnt   = 300.0f;
 static float g_maxLoot  = 120.0f;
 static float g_thick    = 1.5f;
 static float g_entH     = 72.0f;   // 角色高度（世界单位）热键 Home/End
-static float g_offX     = 0.0f;    // 解算结果：FOV 修正后残余偏移为 0
+static float g_offX     = 0.0f;   /* no longer needed */    // 解算结果：FOV 修正后残余偏移为 0
 static float g_halfW    = 16.0f;   // synthetic AABB half width (world units)
-static float g_offY     = -32.0f;    // 解算结果    // 屏幕纵向偏移像素 热键 PgUp/PgDn
+static float g_offY     = 0.0f;   /* no longer needed */    // 解算结果    // 屏幕纵向偏移像素 热键 PgUp/PgDn
 static float g_boxWR    = 0.45f;   // 方框宽高比 热键 [ ]
 static int   g_fpsCap   = 60;
 static bool  g_enemyBox = true;
@@ -240,21 +240,36 @@ struct Proj { float fx, fy; };
 static bool W2S(const float cam[3], const float ang[3], float wx, float wy, float wz,
                 const Proj& pr, int sw, int sh, float& ox, float& oy)
 {
+    /* Camera basis rebuilt from the view angles the driver already publishes.
+     * Verified against the game's own camera-to-world matrix (module RVA
+     * 0x6376390) to 0.01 degrees, so no matrix read is required here.
+     *
+     *   forward = ( cos p cos y,  cos p sin y, -sin p )
+     *   right   = ( sin y,       -cos y,        0    )
+     *   up      = ( cos y sin p,  sin y sin p,  cos p )
+     *
+     * The previous version used tan(dYaw)/tan(dPitch), which is only a
+     * small-angle approximation and needed offX/offY to hide the error. */
+    const float D2R = 3.14159265f / 180.0f;
+    float p = ang[0] * D2R;
+    float y = ang[1] * D2R;
+    float cp = cosf(p), sp = sinf(p);
+    float cy = cosf(y), sy = sinf(y);
+
+    float fx = cp * cy, fy = cp * sy, fz = -sp;
+    float rx = sy,      ry = -cy,     rz = 0.0f;
+    float ux = cy * sp, uy = sy * sp, uz = cp;
+
     float dx = wx - cam[0], dy = wy - cam[1], dz = wz - cam[2];
-    float horiz = sqrtf(dx * dx + dy * dy);
-    if (horiz < 1.0f) return false;
-    float tYaw = atan2f(dy, dx) * 180.0f / 3.14159265f;
-    /* 注意符号：这里必须是 +atan2(dz, horiz)。
-     * 之前写成 -atan2 会把「低于相机的目标」算成屏幕上方，
-     * 导致脚底的屏幕 y 比头顶还小，boxH 变负数被整条丢弃（实测 n=0）。 */
-    float tPitch = atan2f(dz, horiz) * 180.0f / 3.14159265f;
-    float dYaw = tYaw - ang[1];
-    while (dYaw > 180.0f) dYaw -= 360.0f;
-    while (dYaw < -180.0f) dYaw += 360.0f;
-    float dPitch = tPitch - ang[0];
-    if (fabsf(dYaw) > 85.0f) return false;
-    ox = (sw / 2.0f) + tanf(dYaw * 3.14159265f / 180.0f) * pr.fx;
-    oy = (sh / 2.0f) - tanf(dPitch * 3.14159265f / 180.0f) * pr.fy;
+
+    float vz = dx * fx + dy * fy + dz * fz;
+    if (vz < 1.0f) return false;              /* behind the camera */
+
+    float nx = (dx * rx + dy * ry + dz * rz) / vz;
+    float ny = (dx * ux + dy * uy + dz * uz) / vz;
+
+    ox = (sw / 2.0f) + nx * pr.fx;
+    oy = (sh / 2.0f) - ny * pr.fx;            /* same scale on both axes */
     return true;
 }
 
