@@ -1116,6 +1116,14 @@ static DWORD WINAPI BoneThread(LPVOID)
         }
 
         InterlockedIncrement(&g_boneFrames);
+        /* 扫描节流：每个请求都是 256KB 的堆拷贝，跑满会把驱动推送线程挤住，
+         * 直接表现就是手雷抬角卡顿（实测推送掉到 0~1Hz）。
+         * 瞄准期间（Shift+左键）完全暂停扫描，保证 100Hz 推送不被打断。 */
+        {
+            bool aiming = ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) &&
+                          ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+            Sleep(aiming ? 120 : 60);
+        }
         {
             static DWORD lastHb = 0;
             DWORD now = GetTickCount();
@@ -1187,16 +1195,14 @@ static DWORD WINAPI NadeThread(LPVOID)
         LONG a = g_shm->Seq;
         if (a & 1) { YieldProcessor(); continue; }
         float cur = g_shm->Ang[0];
-        unsigned long long tick = (unsigned long long)g_shm->Tick;
         if (g_shm->Seq != a) continue;
 
-        /* 关键：只在「新的视角样本」到达时才注入一次。
-         * 驱动 100Hz 推送视角，若像之前那样每 1ms 就按同一份旧 pitch 注入，
-         * 一个视角周期内会重复注入十几次 × 30px，直接冲过头再抖回来。
-         * naim.c 用 nonce 做的正是这件事。 */
-        static unsigned long long lastTick = 0;
-        if (tick == lastTick) { Sleep(0); continue; }
-        lastTick = tick;
+        /* nonce 门控：只在驱动推送了新一帧视角后才注入一次。
+         * 注意必须用 Seq —— 当前跑的驱动是 gen35，shm 里的 Tick 字段
+         * 是 gen36 才写的，实测恒为 0，用它做门控会一次都不注入。 */
+        static LONG lastSeq = 0;
+        if (a == lastSeq) { Sleep(0); continue; }
+        lastSeq = a;
 
         float target = g_nadeTargetPitch;
 
@@ -1592,8 +1598,7 @@ static void DrawFrame()
             if (!keys) {
                 InterlockedExchange(&g_nadeLockValid, 0);
                 InterlockedExchange(&g_nadeTargetValid, 0);
-            } else {
-                long cvx = g_w / 2;
+            } else {                long cvx = g_w / 2;
                 long cvy = g_h / 2;
 
                 /* 还没锁定就先按准星选一个 */
@@ -1607,6 +1612,14 @@ static void DrawFrame()
                         if (cvy < d.y0 || cvy > d.y1) continue;
                         float area = (d.x1 - d.x0) * (d.y1 - d.y0);
                         if (area < bestArea) { bestArea = area; best = i; }
+                    }
+                    if (best < 0) {
+                        static DWORD lastNoT = 0;
+                        DWORD nT = GetTickCount();
+                        if (nT - lastNoT > 1000) {
+                            lastNoT = nT;
+                            Log("nade keys held, crosshair not on an enemy box");
+                        }
                     }
                     if (best >= 0) {
                         g_nadeLockInst = local[best].inst;
