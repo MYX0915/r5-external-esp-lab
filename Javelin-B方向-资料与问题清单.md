@@ -18393,3 +18393,61 @@ m_iHealth 0x328 / Team 0x44C  与本项目定位到的字段不符
 ③ 验证通过后，按 世界 = 实体原点 + 矩阵平移 计算骨骼世界坐标
 ④ 从 studiohdr 的 uint16 表解析父子关系，画连线
 ```
+
+### 226.8 用本项目偏移表缩小搜索范围（2026-12-07 17:40）
+
+`refs/apex-offsets-latest.txt` 的 `[DT_BaseAnimating]` 小节给出了动画字段的
+完整排布，可以直接用来缩小骨骼数组指针的搜索范围：
+
+```
+m_animNetworkFlags        = 0x968
+m_animAutoPlayBeginTime   = 0x96c
+m_animActive              = 0x970
+m_animCollisionEnabled    = 0x973
+m_animRelativeToGround... = 0x974
+m_animPlantingEnabled     = 0x975
+m_animRelativeData        = 0x978   <-- 驱动 ReadEntPos 的首选偏移就是它
+m_itemFlavorGUID          = 0xd44
+m_nSkin                   = 0xd50
+m_skinMod                 = 0xd54
+m_nBody                   = 0xd5c
+m_camoIndex               = 0xd60
+m_nForceBone              = 0xda0   <-- +0x48 = 0xDE8，落在下方未命名区
+m_bSequenceFinished       = 0xe04
+m_lockedAnimDeltaYaw      = 0xe08
+m_flModelScale            = 0xe10
+```
+
+两个推论：
+
+```
+① m_animRelativeData（0x978）是驱动 ReadEntPos 已经在用的偏移，对假人有效。
+   既然它叫「动画相对数据」，它很可能是一个结构体，除位置外还含骨骼相关指针。
+   但只有中间层，取坐标只是巧合命中前 3 个 float。
+
+② 0xDA0 之后到 0xE04 之间有 0x64 字节没有字段名。
+   UC 所说的 m_nForceBone + 0x48 = 0xDE8 正落在这个未命名区里。
+```
+
+因此搜索范围从「全堆」缩小到两小段：
+
+```
+entity + 0x960 ~ 0xA00     m_animRelativeData 结构
+entity + 0xD40 ~ 0xE20     m_nForceBone 周边未命名区
+```
+
+验证脚本 `probe_anim_fields.py`：把这两段里每个 qword 当指针，
+读目标前 6 个 0x30 步长条目，检查是否为矩阵数组（模长≈1、两两正交）。
+
+### 226.9 偏移表中没有骨骼数组字段
+
+全表 192 段 / 9070 行里，与骨骼直接相关的只有：
+
+```
+m_nForceBone = 0xda0                     实体字段
+BlendBonesMode / cl_SetupAllBones 等      控制台变量，不是内存偏移
+```
+
+**没有任何 m_pBoneArray / BoneMatrix 之类的字段。** 说明骨骼数组指针本身
+不在 RecvTable 导出的网络字段里（它是客户端运行时数据，不参与网络同步），
+所以只能靠指针探测或反查来找。
