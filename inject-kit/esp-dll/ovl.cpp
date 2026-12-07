@@ -262,6 +262,13 @@ static volatile LONG g_nadeLockValid = 0;
 static unsigned long long g_nadeLockInst = 0;
 static float g_nadeLockPitch = 0.0f;
 static volatile LONG g_nadeLockReach = 0;
+/* 全量实体位置表（不像绘制列表只含屏幕内的实体）：
+ * 手雷锁定后视角抬高，目标会移出画面，若还从绘制列表里找就会「目标消失」
+ * 导致抬角中断。这里由 DataThread 把所有敌方实体的世界坐标都记下来。 */
+struct EntPos { unsigned long long inst; float x, y, z; };
+static EntPos g_entPos[SHM_MAXENT];
+static volatile LONG g_entPosN = 0;
+static SRWLOCK g_entPosLock = SRWLOCK_INIT;
 
 static void Log(const char* fmt, ...)
 {
@@ -604,6 +611,24 @@ static DWORD WINAPI DataThread(LPVOID)
 
             unsigned cnt = snap.Count;
             if (cnt > SHM_MAXENT) cnt = SHM_MAXENT;
+
+            /* 先把所有敌方实体的世界坐标记进全量表（含屏幕外的），
+             * 供手雷锁定使用；绘制列表只含屏幕内的实体，不能用。 */
+            {
+                int pn = 0;
+                for (unsigned i = 0; i < cnt && pn < SHM_MAXENT; i++) {
+                    const SHM_ENT& e = snap.Ent[i];
+                    if (e.Kind != 0 || e.Hp <= 0) continue;
+                    g_entPos[pn].inst = e.Inst;
+                    g_entPos[pn].x = e.X;
+                    g_entPos[pn].y = e.Y;
+                    g_entPos[pn].z = e.Z;
+                    pn++;
+                }
+                AcquireSRWLockExclusive(&g_entPosLock);
+                InterlockedExchange(&g_entPosN, pn);
+                ReleaseSRWLockExclusive(&g_entPosLock);
+            }
 
             for (unsigned i = 0; i < cnt; i++) {
                 const SHM_ENT& e = snap.Ent[i];
@@ -1166,6 +1191,24 @@ static DWORD WINAPI NadeThread(LPVOID)
     int  conv = 0;
 
     while (g_running) {
+        /* 驱动推送频率（不受是否瞄准影响）：抬角速度 = 步长 × 这个频率 */
+        {
+            static LONG prevSeq = 0;
+            static DWORD lastMs = 0;
+            static int cnt = 0;
+            if (g_shm && !g_shmBad) {
+                LONG s = g_shm->Seq;
+                if (s != prevSeq) { cnt++; prevSeq = s; }
+            }
+            DWORD nowMs = GetTickCount();
+            if (lastMs == 0) lastMs = nowMs;
+            if (nowMs - lastMs >= 2000) {
+                Log("nade feed %.1f Hz", cnt * 1000.0 /
+                    (double)(nowMs - lastMs));
+                lastMs = nowMs;
+                cnt = 0;
+            }
+        }
         if (!g_nadeAuto || !g_nadePreview || !g_nadeTargetValid ||
             !g_shm || g_shmBad) {
             haveLast = false;
@@ -1196,6 +1239,22 @@ static DWORD WINAPI NadeThread(LPVOID)
         if (a & 1) { YieldProcessor(); continue; }
         float cur = g_shm->Ang[0];
         if (g_shm->Seq != a) continue;
+
+        /* 推送频率统计：抬角速度 = 每次注入步长 × 推送频率，
+         * 频率被骨骼扫描挤到几 Hz 时，看起来就是「抬不到目标角度」。 */
+        static LONG statSeq = 0, statCnt = 0;
+        static DWORD statMs = 0;
+        statCnt++;
+        {
+            DWORD nowMs = GetTickCount();
+            if (nowMs - statMs >= 2000) {
+                Log("nade feed %.1f Hz  cur=%.1f", statCnt * 1000.0 /
+                    (double)(nowMs - statMs), cur);
+                statMs = nowMs;
+                statCnt = 0;
+            }
+        }
+        statSeq = a;
 
         /* nonce 门控：只在驱动推送了新一帧视角后才注入一次。
          * 注意必须用 Seq —— 当前跑的驱动是 gen35，shm 里的 Tick 字段
@@ -1628,33 +1687,30 @@ static void DrawFrame()
                     }
                 }
 
-                /* 用锁定实体的当前坐标重算仰角（目标移动也能跟） */
+                /* 用锁定实体的当前坐标重算仰角（目标移出画面也照样能算） */
                 if (g_nadeLockValid) {
-                    const DrawCmd* tgt = nullptr;
-                    for (int i = 0; i < n; i++) {
-                        if (local[i].enemy &&
-                            local[i].inst == g_nadeLockInst) {
-                            tgt = &local[i];
+                    float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+                    bool tgtFound = false;
+                    AcquireSRWLockShared(&g_entPosLock);
+                    int en = g_entPosN;
+                    for (int i = 0; i < en; i++) {
+                        if (g_entPos[i].inst == g_nadeLockInst) {
+                            tx = g_entPos[i].x;
+                            ty = g_entPos[i].y;
+                            tz = g_entPos[i].z;
+                            tgtFound = true;
                             break;
                         }
                     }
-                    if (!tgt) {
+                    ReleaseSRWLockShared(&g_entPosLock);
+
+                    if (!tgtFound) {
                         InterlockedExchange(&g_nadeLockValid, 0);
                         InterlockedExchange(&g_nadeTargetValid, 0);
                     } else {
-                        float dx = tgt->wX - g_lastCam[0];
-                        float dy = tgt->wY - g_lastCam[1];
-                        float dz = tgt->wZ - g_lastCam[2];
-                        /* SkyNade 单解（文档 113.1，提交 2933832/8307ebb）：
-                         * 引信固定 t，速度分量被目标唯一确定，只有一组解
-                         *     A = D / t
-                         *     B = (dh + 0.5*g*t^2) / t
-                         *     reqV = hypot(A,B)      <- 命中所需初速
-                         *     theta = atan2(B, A)    <- 唯一仰角
-                         *     pitch = -theta
-                         * 命中误差（文档 113.2）：
-                         *     miss = (reqV - v0) * t * 0.01905  （米，正=偏近，负=飞过头）
-                         * 只要 v0 比实际速度大就会稳定飞过头，所以 v0 必须按实际标定。 */
+                        float dx = tx - g_lastCam[0];
+                        float dy = ty - g_lastCam[1];
+                        float dz = tz - g_lastCam[2];
                         float D = sqrtf(dx * dx + dy * dy) - g_nadeOffset;
                         if (D < 1.0f) D = 1.0f;
                         D *= g_nadeRangeScale;
@@ -1680,7 +1736,7 @@ static void DrawFrame()
                         sprintf_s(buf, "%s %.1fdeg %.1fm reqV=%.0f miss=%+.1fm",
                                   reach ? "AIM" : "OUT", pitch,
                                   D / 39.37f, reqV, missM);
-                        dl->AddText(ImVec2(tgt->x0, tgt->y0 - 30.0f),
+                        dl->AddText(ImVec2(30.0f, 150.0f),
                                     reach ? IM_COL32(120, 255, 140, 230)
                                           : IM_COL32(255, 110, 110, 220), buf);
                     }
