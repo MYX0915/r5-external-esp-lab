@@ -696,6 +696,16 @@ static DWORD WINAPI DataThread(LPVOID)
                 }
             }
 
+            /* 本地玩家队伍：真人的名字都叫 "player"，只能靠 team 区分敌我 */
+            LONG localTeam = -1;
+            for (unsigned i = 0; i < cnt; i++) {
+                if (snap.Ent[i].Inst == snap.LocalInst &&
+                    snap.Ent[i].Kind == 0 && snap.Ent[i].Hp > 0) {
+                    localTeam = snap.Ent[i].Team;
+                    break;
+                }
+            }
+
             for (unsigned i = 0; i < cnt; i++) {
                 const SHM_ENT& e = snap.Ent[i];
 
@@ -760,8 +770,16 @@ static DWORD WINAPI DataThread(LPVOID)
                 float distM = dist / 39.37f;
 
                 bool player = (e.Kind == 0);
-                if (player) { if (e.Hp <= 0 || distM > g_maxEnt) continue; }
-                else        { if (distM > g_maxLoot) continue; }
+                /* kind 2/3 是驱动没能分类的条目（对局里会混进大量这类垃圾，
+                 * 名字读到空、坐标重复），直接丢掉，避免画出一堆乱框 */
+                if (e.Kind == 2 || e.Kind == 3) continue;
+                if (player) {
+                    if (e.Hp <= 0 || distM > g_maxEnt) continue;
+                    /* 同队不画（本地队伍未知时先全当敌人） */
+                    if (localTeam >= 0 && e.Team == localTeam) continue;
+                } else {
+                    if (distM > g_maxLoot) continue;
+                }
 
                 // Synthetic AABB: project 8 world corners, take screen extents.
                 // Real m_vecMins/m_vecMaxs are unavailable (offsets stale in this
