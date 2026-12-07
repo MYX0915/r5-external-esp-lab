@@ -134,6 +134,7 @@ static bool  g_snap     = true;
 static int   g_snapMax  = 3;
 static bool  g_loot     = true;
 static bool  g_headDot  = true;
+static int   g_skeleton = 3;   // 0=off 1=spine 2=+arms 3=+legs  (F3 cycles)
 static bool  g_showMenu = false;
 static bool  g_debug    = false;
 
@@ -271,6 +272,63 @@ static bool W2S(const float cam[3], const float ang[3], float wx, float wy, floa
     ox = (sw / 2.0f) + nx * pr.fx;
     oy = (sh / 2.0f) - ny * pr.fx;            /* same scale on both axes */
     return true;
+}
+
+// ================= proportional skeleton =================
+// Real animated bone matrices are unreachable here (see the project log,
+// sections 222-223: the animation evaluator writes them into a short-lived
+// buffer and anti-cheat blocks attaching a debugger). Apex also replaced the
+// standard mstudiobone_t array with uint16 index tables, so the static bones
+// are not a plain array either.
+//
+// So the skeleton is synthesised from the projected box: joints are placed at
+// fixed fractions of the box, which keeps it correct for distance and for the
+// crouch/prone cases (the box shortens, the skeleton follows).
+static void DrawSkeleton(ImDrawList* dl, float x0, float y0, float x1, float y1,
+                         ImU32 col, int stage)
+{
+    float w = x1 - x0, h = y1 - y0;
+    if (w < 6.0f || h < 14.0f) return;
+
+    struct J { float fx, fy; };
+    const J head   = { 0.50f, 0.04f };
+    const J neck   = { 0.50f, 0.12f };
+    const J chest  = { 0.50f, 0.28f };
+    const J pelvis = { 0.50f, 0.52f };
+    const J lsho   = { 0.32f, 0.24f }, rsho = { 0.68f, 0.24f };
+    const J lelb   = { 0.26f, 0.38f }, relb = { 0.74f, 0.38f };
+    const J lhand  = { 0.24f, 0.50f }, rhand = { 0.76f, 0.50f };
+    const J lhip   = { 0.38f, 0.54f }, rhip = { 0.62f, 0.54f };
+    const J lknee  = { 0.37f, 0.76f }, rknee = { 0.63f, 0.76f };
+    const J lfoot  = { 0.36f, 0.98f }, rfoot = { 0.64f, 0.98f };
+
+    auto P = [&](const J& j) {
+        return ImVec2(x0 + j.fx * w, y0 + j.fy * h);
+    };
+    const float TH = 1.4f;
+
+    /* stage 1: spine */
+    dl->AddLine(P(head), P(neck), col, TH);
+    dl->AddLine(P(neck), P(chest), col, TH);
+    dl->AddLine(P(chest), P(pelvis), col, TH);
+    dl->AddCircleFilled(P(head), 2.5f, col);
+
+    if (stage >= 2) {
+        dl->AddLine(P(neck), P(lsho), col, TH);
+        dl->AddLine(P(lsho), P(lelb), col, TH);
+        dl->AddLine(P(lelb), P(lhand), col, TH);
+        dl->AddLine(P(neck), P(rsho), col, TH);
+        dl->AddLine(P(rsho), P(relb), col, TH);
+        dl->AddLine(P(relb), P(rhand), col, TH);
+    }
+    if (stage >= 3) {
+        dl->AddLine(P(pelvis), P(lhip), col, TH);
+        dl->AddLine(P(lhip), P(lknee), col, TH);
+        dl->AddLine(P(lknee), P(lfoot), col, TH);
+        dl->AddLine(P(pelvis), P(rhip), col, TH);
+        dl->AddLine(P(rhip), P(rknee), col, TH);
+        dl->AddLine(P(rknee), P(rfoot), col, TH);
+    }
 }
 
 static ImU32 HpColor(float frac)
@@ -686,6 +744,8 @@ static void DrawFrame()
             if (d.enemy) {
                 if (!g_enemyBox) continue;
                 dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), COL_ENEMY, 0.f, 0, g_thick);
+                if (g_skeleton > 0)
+                    DrawSkeleton(dl, x0, y0, x1, y1, COL_ENEMY, g_skeleton);
             } else {
                 if (!g_loot) continue;
                 ImU32 col = (d.kind == 1) ? COL_LOOT : COL_SUPPLY;
@@ -909,6 +969,13 @@ int main(int argc, char** argv)
             // position and camera together, so the true FOV can be solved exactly
             // instead of eyeballing screenshots.
             static bool prevF2 = false;
+            static bool prevF3 = false;
+            bool f3 = (GetAsyncKeyState(VK_F3) & 0x8000) != 0;
+            if (f3 && !prevF3) {
+                g_skeleton = (g_skeleton + 1) % 4;
+                Log("skeleton stage %d", g_skeleton);
+            }
+            prevF3 = f3;
             bool f2 = (GetAsyncKeyState(VK_F2) & 0x8000) != 0;
             if (f2 && !prevF2) {
                 POINT mp; GetCursorPos(&mp);

@@ -1,37 +1,27 @@
-﻿fix(ovl): W2S 改为相机基向量投影，框体终于对齐（fov=106.1）
+﻿feat(ovl): 世界空间骨架（三阶段），F3 循环切换
 
-问题
-  project 一整天都调不准：fov/offX/offY 三个参数互相耦合，
-  顾此失彼。根因是旧 W2S 用的是小角度近似：
+背景
+  真骨骼两条路都堵死（文档 222/223 节）：
+    动画骨骼矩阵 —— EAC 拦调试器，实体里无静态指针链
+    静态骨骼数组 —— Apex 用 uint16 索引表，不是 Source 的 mstudiobone_t
+                    全段扫 0x87000 字节，指向骨骼名的 32 位引用只有 4 处且无步长
 
-      tYaw = atan2(dy,dx) ; dYaw = tYaw - ang_yaw
-      ox = sw/2 + tan(dYaw) * fx
+做法
+  复用已经打通的 W2S：框是真实三维包围盒投影，骨架按框内比例绘制。
+  因为锚在三维位置上，所以远近自动缩放、穿墙可见、边缘正确裁剪。
 
-  tan(dYaw) 只在角度很小时成立，而且把 yaw 和 pitch 当成独立的一维量，
-  忽略了真实投影是三维点乘。offX/offY/entH 全是为了掩盖这个误差加的补丁。
+  DrawSkeleton(dl, x0,y0,x1,y1, col, stage)
+    stage 1  头 → 颈 → 胸 → 骨盆（脊柱）
+    stage 2  + 双臂（肩→肘→手）
+    stage 3  + 双腿（髋→膝→脚）
 
-改法
-  不再手搓，改用相机基向量。基向量由驱动已推送的视角角重建：
+  关节点比例：
+    head (0.50,0.04)  neck (0.50,0.12)  chest (0.50,0.28)  pelvis (0.50,0.52)
+    肩 (0.32/0.68,0.24)  肘 (0.26/0.74,0.38)  手 (0.24/0.76,0.50)
+    髋 (0.38/0.62,0.54)  膝 (0.37/0.63,0.76)  脚 (0.36/0.64,0.98)
 
-      forward = ( cos p cos y,  cos p sin y, -sin p )
-      right   = ( sin y,       -cos y,        0    )
-      up      = ( cos y sin p,  sin y sin p,  cos p )
-
-  这三个式子与游戏自身相机矩阵（模块 RVA 0x6376390）逐项对比，
-  角度误差 0.01 度、相机位置完全一致，所以 overlay 无需读取游戏内存。
-
-      vz = dot(rel, forward)                 若 <= 1 判定为背后
-      nx = dot(rel, right) / vz
-      ny = dot(rel, up)    / vz
-      ox = sw/2 + nx * scale
-      oy = sh/2 - ny * scale                 横纵同一个 scale
-
-参数
-  g_fovH 106.5 -> 106.1（由 YOLO 框做真值最小二乘拟合：scale_x=722 scale_y=713）
-  g_offX 0 -> 0
-  g_offY -32 -> 0       两个偏移不再需要
-  Proj::fy = Proj::fx   统一缩放
+热键
+  F3  阶段循环 0(关) → 1 → 2 → 3 → 0
 
 实测
-  训练场三个假人（18m / 7m / 15m）方框与人物边界完全贴合，
-  狙击线、头部圆点、队伍配色、距离标注全部正常。
+  训练场假人身上骨架完整绘制，参数 fov=106.1 entH=72 offX=0 offY=0。
