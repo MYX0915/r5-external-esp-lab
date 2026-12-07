@@ -22,7 +22,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 35
+#define BUILD_GEN 36
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -6523,7 +6523,18 @@ static VOID FeedPublish(PEPROCESS proc, U64 localInst,
         e->Hp = hp; e->Team = team;
         e->Kind = kind[i];
         RtlCopyMemory(e->Name, name[i], 24);
-        e->Pad[0] = 0; e->Pad[1] = 0;
+        /* Pad[0]/[1] were unused; carry the shield here so the overlay gets
+         * it on the same 100 Hz push as health (the user-mode bone feeder
+         * only manages ~18 Hz, which made the armour bar look laggy). */
+        {
+            INT32 sh = 0, shmax = 0;
+            MemRead(proc, ent[i] + 0x18CULL, &sh, 4);      /* m_shieldHealth */
+            MemRead(proc, ent[i] + 0x190ULL, &shmax, 4);   /* m_shieldHealthMax */
+            if (sh < 0) sh = 0;
+            if (shmax < 0) shmax = 0;
+            e->Pad[0] = (ULONG)sh;
+            e->Pad[1] = (ULONG)shmax;
+        }
         n++;
     }
     g_shm->Count = n;

@@ -33,7 +33,8 @@
 // ---------------- 共享内存布局（必须与 test/mdump.c 一致）----------------
 #define SHM_MAGIC_ 0x4853444DUL
 #define SHM_MAXENT  256
-#define SHM_VERSION 2
+#define SHM_VERSION 3   /* 驱动当前导出 ver=3（+0x4050 recoil block）；结构前 64 字节不变 */
+#define SKEL_NJ 15
 
 #pragma pack(push, 8)
 struct SHM_ENT {
@@ -43,7 +44,8 @@ struct SHM_ENT {
     int   Team;                // +0x18
     unsigned long Kind;        // +0x1C 0=玩家 1=物资 2=交互 3=其它
     char  Name[24];            // +0x20
-    unsigned long Pad[2];      // +0x38
+    unsigned long Shield;      // +0x38  m_shieldHealth   (gen>=36)
+    unsigned long ShieldMax;   // +0x3C  m_shieldHealthMax
 };
 struct SHM_HDR {
     volatile LONG Seq;         // +0x00
@@ -62,6 +64,31 @@ struct SHM_HDR {
 };
 #pragma pack(pop)
 
+// ---------------- 骨骼喂入区（skel_feed.py 写，本进程读）----------------
+// 为什么不让本进程自己去扫骨骼数组：本进程是外部进程，扫不了游戏堆。
+// 只读驱动常驻在 Python 侧，由它定位每实体自己的动画缓冲，这里只负责画。
+// 布局必须与 skel_feed.py 一致。
+#pragma pack(push, 4)
+struct SKEL_ENT {
+    unsigned long long Inst;      // +0
+    float P[SKEL_NJ * 3];         // +8   世界坐标关节
+    float HeadR;                  // +188 头部圆圈半径（世界单位）
+    int   Shield;                 // +192 当前护甲（entity+0x18C）
+    int   ShieldMax;              // +196 护甲上限（entity+0x190）
+    unsigned long Pad;            // +200
+};
+struct SKEL_HDR {
+    volatile LONG  Seq;           // +0  奇数=写入中
+    unsigned long  Magic;         // +4
+    unsigned long  Version;       // +8
+    unsigned long  Count;         // +12
+    unsigned long  Tick;          // +16
+    unsigned long  Rsv;           // +20
+};
+#pragma pack(pop)
+
+#define SKEL_MAXENT 32
+
 // ---------------- 视觉规范 ----------------
 #define COL_ENEMY   IM_COL32(255, 59, 59, 255)
 #define COL_TEAM    IM_COL32(74, 157, 255, 255)
@@ -70,10 +97,14 @@ struct SHM_HDR {
 #define COL_TRAP    IM_COL32(183, 148, 246, 255)
 #define COL_TEXT    IM_COL32(255, 255, 255, 255)
 #define COL_DEBUG   IM_COL32(0, 255, 180, 200)
+#define COL_BONE    IM_COL32(0, 255, 90, 255)   // 真实骨骼
+#define COL_BONE_DIM IM_COL32(0, 170, 70, 190)  // 比例骨架兜底（颜色更暗）
 
 #define ENT_HEIGHT  72.0f          // Apex 站立高度（世界单位）
 
 // ---------------- 线程间数据（数据线程写，渲染线程读）----------------
+#define SKEL_MAGIC_ 0x4C454B53UL          // 'SKEL'
+
 struct DrawCmd {
     float x0, y0, x1, y1;   // screen AABB rect (8-corner projection extents)
     float cx, cyHead;       // horizontal center / head point
@@ -86,6 +117,13 @@ struct DrawCmd {
     bool  enemy;
     char  name[24];
     float wX, wY, wZ;      // world position (for calibration)
+    bool  hasSkel;         // real joints projected below
+    unsigned long long inst;   // entity instance, matches the feed entry
+    int   shield;          // 当前护甲（喂入区提供）
+    int   shieldMax;
+    float skelX[SKEL_NJ];  // screen x of each real joint
+    float skelY[SKEL_NJ];  // screen y of each real joint
+    float headR;           // head circle radius in pixels
 };
 
 static DrawCmd      g_cmd[SHM_MAXENT];
@@ -108,6 +146,11 @@ static unsigned long           g_shmGen = 0;
 
 static HANDLE   g_map = nullptr;
 static SHM_HDR* g_shm = nullptr;
+
+// 骨骼喂入区
+static HANDLE    g_feedMap = nullptr;
+static SKEL_HDR* g_feed = nullptr;
+static SKEL_ENT  g_feedSnap[SKEL_MAXENT];
 
 static int g_w = 0, g_h = 0;
 
@@ -133,15 +176,17 @@ static bool  g_teamBox  = true;
 static bool  g_snap     = true;
 static int   g_snapMax  = 3;
 static bool  g_loot     = true;
-static bool  g_headDot  = true;
-static int   g_skeleton = 3;   // 0=off 1=spine 2=+arms 3=+legs  (F3 cycles)
+static bool  g_headDot  = false;  // 红色头部圆圈：已有真实头骨圆圈，默认关闭
+static bool  g_bones    = true;   // 真实骨骼（来自 skel_feed.py）
+static bool  g_bonesFallback = false; // 不再兜底：没有真实骨骼就不画
+static int   g_skeleton = 0;      // 比例骨架兜底 0=off 1=spine 2=+arms 3=+legs
 static bool  g_showMenu = false;
 static bool  g_debug    = false;
 
 static void Log(const char* fmt, ...)
 {
     FILE* f = nullptr;
-    fopen_s(&f, "C:\\ProgramData\\ovl_log.txt", "a");
+    fopen_s(&f, "C:\\ProgramData\\ovl_dbg.txt", "a");
     if (!f) return;
     va_list ap; va_start(ap, fmt);
     vfprintf(f, fmt, ap);
@@ -208,6 +253,61 @@ static void ShmRecheck()
         }
     }
     CloseHandle(cur);
+}
+
+// ---------------- 骨骼喂入区 ----------------
+// 命名段在跨进程时不可靠（本机实测 OpenFileMapping 拿不到），改用 %TEMP% 里
+// 的文件做背衬映射，两侧都能稳定打开。
+#define SKEL_FEED_FILE L"skel_feed.dat"
+
+static bool SkelOpen()
+{
+    if (g_feed) return true;
+    char dir[MAX_PATH] = { 0 };
+    char path[MAX_PATH * 2] = { 0 };
+    if (!GetTempPathA(MAX_PATH, dir)) return false;
+    sprintf_s(path, "%s%s", dir, "skel_feed.dat");
+    HANDLE hf = CreateFileA(path, GENERIC_READ,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                            OPEN_EXISTING, 0, nullptr);
+    if (hf == INVALID_HANDLE_VALUE) return false;
+    g_feedMap = CreateFileMappingA(hf, nullptr, PAGE_READONLY, 0,
+                                   (DWORD)(sizeof(SKEL_HDR) +
+                                           sizeof(SKEL_ENT) * SKEL_MAXENT),
+                                   nullptr);
+    CloseHandle(hf);
+    if (!g_feedMap) return false;
+    g_feed = (SKEL_HDR*)MapViewOfFile(g_feedMap, FILE_MAP_READ, 0, 0,
+                                      sizeof(SKEL_HDR) +
+                                      sizeof(SKEL_ENT) * SKEL_MAXENT);
+    if (!g_feed) { CloseHandle(g_feedMap); g_feedMap = nullptr; return false; }
+    if (g_feed->Magic != SKEL_MAGIC_) {
+        Log("skel feed magic mismatch 0x%lX", g_feed->Magic);
+        UnmapViewOfFile(g_feed);
+        g_feed = nullptr;
+        CloseHandle(g_feedMap);
+        g_feedMap = nullptr;
+        return false;
+    }
+    Log("skel feed ok version=%lu", g_feed->Version);
+    return true;
+}
+
+// 一致快照：Seq 为奇数时写入者正在改，重试即可
+static unsigned SkelSnapshot()
+{
+    if (!g_feed && !SkelOpen()) return 0;
+    const SKEL_ENT* ent = (const SKEL_ENT*)((const char*)g_feed +
+                                            sizeof(SKEL_HDR));
+    for (int t = 0; t < 4; t++) {
+        LONG a = g_feed->Seq;
+        if (a & 1) { YieldProcessor(); continue; }
+        unsigned cnt = g_feed->Count;
+        if (cnt > SKEL_MAXENT) cnt = SKEL_MAXENT;
+        memcpy(g_feedSnap, ent, sizeof(SKEL_ENT) * cnt);
+        if (g_feed->Seq == a) return cnt;
+    }
+    return 0;
 }
 
 // ---------------- 游戏窗口 ----------------
@@ -331,8 +431,52 @@ static void DrawSkeleton(ImDrawList* dl, float x0, float y0, float x1, float y1,
     }
 }
 
+// ================= 真实骨骼绘制 =================
+// 用户指定画法：9 条线 + 1 个头部圆圈，关节来自真实骨骼矩阵。
+// 关节顺序与 skel_feed.py 一致：
+//   0 头  1 颈  2 骨盆
+//   3/4/5   左肩 左肘 左腕      6/7/8   右肩 右肘 右腕
+//   9/10/11 左髋 左膝 左踝     12/13/14 右髋 右膝 右踝
+static const int SKEL_LINES[9][2] = {
+    { 1,  2},                  // 颈 -> 骨盆（躯干）
+    { 3,  4}, { 4,  5},        // 左大臂 / 左小臂
+    { 6,  7}, { 7,  8},        // 右大臂 / 右小臂
+    { 9, 10}, {10, 11},        // 左大腿 / 左小腿
+    {12, 13}, {13, 14},        // 右大腿 / 右小腿
+};
+
+static void DrawRealSkeleton(ImDrawList* dl, const DrawCmd& d, ImU32 col,
+                             float th)
+{
+    const float w = (float)g_w, h = (float)g_h;
+    const float bh = d.y1 - d.y0;
+    if (bh < 4.0f) return;
+
+    /* 一致性校验：正确的数组来自这具身体自己，投影后头应贴在框顶、
+     * 脚应贴在框底。错配的数组（道具、别的模型、旧缓冲）在这里被挡下，
+     * 否则会画出斜穿屏幕的乱线。 */
+    if (d.skelX[0] < -1e8f) return;
+    if (d.skelY[0] < d.y0 - 0.25f * bh || d.skelY[0] > d.y0 + 0.45f * bh)
+        return;
+    float feet = (d.skelY[11] > d.skelY[14]) ? d.skelY[11] : d.skelY[14];
+    if (feet < d.y1 - 0.45f * bh || feet > d.y1 + 0.25f * bh) return;
+
+    for (int i = 0; i < 9; i++) {
+        int a = SKEL_LINES[i][0], b = SKEL_LINES[i][1];
+        if (d.skelX[a] < -1e8f || d.skelX[b] < -1e8f) continue;
+        if (d.skelX[a] < -100.0f || d.skelX[a] > w + 100.0f) continue;
+        if (d.skelX[b] < -100.0f || d.skelX[b] > w + 100.0f) continue;
+        if (d.skelY[a] < -100.0f || d.skelY[a] > h + 100.0f) continue;
+        if (d.skelY[b] < -100.0f || d.skelY[b] > h + 100.0f) continue;
+        dl->AddLine(ImVec2(d.skelX[a], d.skelY[a]),
+                    ImVec2(d.skelX[b], d.skelY[b]), col, th);
+    }
+    dl->AddCircle(ImVec2(d.skelX[0], d.skelY[0]), d.headR, col, 16, th);
+}
+
 static ImU32 HpColor(float frac)
 {
+
     if (frac < 0.0f) frac = 0.0f;
     if (frac > 1.0f) frac = 1.0f;
     int r, g;
@@ -376,6 +520,7 @@ static DWORD WINAPI DataThread(LPVOID)
 
             unsigned cnt = snap.Count;
             if (cnt > SHM_MAXENT) cnt = SHM_MAXENT;
+            unsigned skN = SkelSnapshot();
 
             for (unsigned i = 0; i < cnt; i++) {
                 const SHM_ENT& e = snap.Ent[i];
@@ -437,6 +582,71 @@ static DWORD WINAPI DataThread(LPVOID)
                 c.wX = e.X; c.wY = e.Y; c.wZ = e.Z;
                 memcpy(c.name, e.Name, 24);
                 c.name[23] = 0;
+
+                /* 真实骨骼：喂入区里按实例地址取这具身体自己的关节 */
+                c.inst = (unsigned long long)e.Inst;
+                c.hasSkel = false;
+                c.headR = 8.0f;
+                /* 护甲直接取自驱动共享内存（与血量同一条 100Hz 推送），
+                 * 喂入区只在老驱动（gen<36，ShieldMax 恒为 0）时兜底 */
+                c.shield = (int)e.Shield;
+                c.shieldMax = (int)e.ShieldMax;
+
+                /* 喂入区里同一实体可能有多份候选骨架（yaw 相近的几份缓冲）。
+                 * 挑投影后「头贴框顶、脚贴框底、宽度不过分」误差最小的那份：
+                 * 这比只靠 yaw 匹配可靠得多，因为方框是由实体原点+身高推出来的
+                 * 已知正确量。 */
+                {
+                    float bestErr = 1e18f;
+                    for (unsigned s = 0; s < skN; s++) {
+                        const SKEL_ENT& fe = g_feedSnap[s];
+                        if (fe.Inst != (unsigned long long)e.Inst) continue;
+                        /* 老驱动（gen<36）不带护甲，用喂入区兜底 */
+                        if (c.shieldMax <= 0 && fe.ShieldMax > 0) {
+                            c.shield = fe.Shield;
+                            c.shieldMax = fe.ShieldMax;
+                        }
+                        if (fe.HeadR <= 0.0f) continue;
+                        float sx[SKEL_NJ], sy[SKEL_NJ];
+                        bool any = false;
+                        for (int j = 0; j < SKEL_NJ; j++) {
+                            float pj, qj;
+                            if (W2S(snap.Cam, snap.Ang, fe.P[j * 3],
+                                    fe.P[j * 3 + 1], fe.P[j * 3 + 2],
+                                    pr, sw, sh, pj, qj)) {
+                                sx[j] = pj; sy[j] = qj;
+                                any = true;
+                            } else {
+                                sx[j] = -1e9f; sy[j] = -1e9f;
+                            }
+                        }
+                        if (!any) continue;
+                        float feet = (sy[11] > sy[14]) ? sy[11] : sy[14];
+                        float err = fabsf(sy[0] - mny) + fabsf(feet - mxy);
+                        if (sx[0] < -1e8f) err += 1e6f;
+                        /* 只有真正贴合方框的候选才算数；全都不贴合说明这具身体
+                         * 此刻没有自己的骨骼缓冲，交给比例骨架兜底 */
+                        if (err > 0.55f * bh) continue;
+                        if (err < bestErr) {
+                            bestErr = err;
+                            for (int j = 0; j < SKEL_NJ; j++) {
+                                c.skelX[j] = sx[j];
+                                c.skelY[j] = sy[j];
+                            }
+                            float hx, hy, hx2, hy2;
+                            c.headR = 8.0f;
+                            if (W2S(snap.Cam, snap.Ang, fe.P[0], fe.P[1],
+                                    fe.P[2], pr, sw, sh, hx, hy) &&
+                                W2S(snap.Cam, snap.Ang, fe.P[0], fe.P[1],
+                                    fe.P[2] + fe.HeadR, pr, sw, sh, hx2, hy2)) {
+                                float rr = sqrtf((hx2 - hx) * (hx2 - hx) +
+                                                 (hy2 - hy) * (hy2 - hy));
+                                if (rr > 1.5f && rr < 60.0f) c.headR = rr;
+                            }
+                            c.hasSkel = true;
+                        }
+                    }
+                }
                 n++;
                 if (n >= SHM_MAXENT) break;
             }
@@ -456,9 +666,11 @@ static DWORD WINAPI DataThread(LPVOID)
                 snap.Ok, snap.Count, n, snap.Cam[0], snap.Cam[1], snap.Cam[2],
                 snap.Ang[0], snap.Ang[1], sw, sh);
             for (int q = 0; q < n && q < 3; q++) {
-                Log("  cmd[%d] box=(%.0f,%.0f)-(%.0f,%.0f) d=%.1f kind=%lu",
+                Log("  cmd[%d] box=(%.0f,%.0f)-(%.0f,%.0f) d=%.1f kind=%lu "
+                    "skel=%d shield=%d/%d",
                     q, g_cmd[q].x0, g_cmd[q].y0, g_cmd[q].x1, g_cmd[q].y1,
-                    g_cmd[q].distM, g_cmd[q].kind);
+                    g_cmd[q].distM, g_cmd[q].kind, (int)g_cmd[q].hasSkel,
+                    g_cmd[q].shield, g_cmd[q].shieldMax);
             }
         }
 
@@ -722,7 +934,10 @@ static void DrawFrame()
 
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
 
-    if (n > 0) {
+    /* 只在游戏位于前台时绘制：这是顶层窗口，否则会把方框画到浏览器/桌面上 */
+    bool fg = (g_game && GetForegroundWindow() == g_game);
+
+    if (n > 0 && fg) {
         // 1) 连线（最底层）
         if (g_snap) {
             int c = 0;
@@ -744,7 +959,13 @@ static void DrawFrame()
             if (d.enemy) {
                 if (!g_enemyBox) continue;
                 dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), COL_ENEMY, 0.f, 0, g_thick);
-                if (g_skeleton > 0)
+                if (d.hasSkel && g_bones)
+                    DrawRealSkeleton(dl, d, COL_BONE, 1.6f);
+                else if (g_bonesFallback)
+                    /* 这具身体此刻没有活体骨骼缓冲（堆里确实只存在 2 份）：
+                     * 用按方框比例生成的骨架兜底，颜色调暗以便区分 */
+                    DrawSkeleton(dl, x0, y0, x1, y1, COL_BONE_DIM, 3);
+                else if (g_skeleton > 0)
                     DrawSkeleton(dl, x0, y0, x1, y1, COL_ENEMY, g_skeleton);
             } else {
                 if (!g_loot) continue;
@@ -757,6 +978,23 @@ static void DrawFrame()
                 float frac = d.hp > 100 ? 1.0f : d.hp / 100.0f;
                 float barH = y1 - y0;
                 dl->AddRectFilled(ImVec2(x0 - 5.0f, y1 - barH * frac), ImVec2(x0 - 2.0f, y1), HpColor(frac));
+            }
+            /* 护甲条：与血条同构的竖向条，贴在方框右侧（满值向上填充） */
+            if (d.enemy && d.shieldMax > 0) {
+                float sfrac = (float)d.shield / (float)d.shieldMax;
+                if (sfrac < 0.0f) sfrac = 0.0f;
+                if (sfrac > 1.0f) sfrac = 1.0f;
+                float bh2 = y1 - y0;
+                float bx0 = x1 + 4.0f, bx1 = x1 + 7.0f;
+                /* 底槽：让空甲也能看出还有多少上限 */
+                dl->AddRectFilled(ImVec2(bx0, y0), ImVec2(bx1, y1),
+                                  IM_COL32(30, 40, 55, 160));
+                if (sfrac > 0.0f) {
+                    ImU32 sc = IM_COL32(90, 190, 255, 235);
+                    if (sfrac <= 0.34f) sc = IM_COL32(80, 150, 220, 235);
+                    dl->AddRectFilled(ImVec2(bx0, y1 - bh2 * sfrac),
+                                      ImVec2(bx1, y1), sc);
+                }
             }
             if (g_headDot && d.enemy && d.distM < 150.0f) {
                 float r = 10.0f + 6.0f * (1.0f - d.distM / 150.0f);
@@ -839,6 +1077,7 @@ static void DrawFrame()
         ImGui::Checkbox("连线", &g_snap);
         ImGui::SliderInt("连线数", &g_snapMax, 1, 10);
         ImGui::Checkbox("头部标记", &g_headDot);
+        ImGui::Checkbox("真实骨骼", &g_bones);
         ImGui::Checkbox("物资", &g_loot);
         ImGui::Checkbox("调试信息", &g_debug);
         ImGui::SliderFloat("FOV(水平)", &g_fovH, 60.0f, 140.0f, "%.0f");
@@ -871,7 +1110,7 @@ int main(int argc, char** argv)
             }
         }
     }
-    DeleteFileA("C:\\ProgramData\\ovl_log.txt");
+    DeleteFileA("C:\\ProgramData\\ovl_dbg.txt");
 
     for (int i = 1; i < argc; i++) {
         if (!_stricmp(argv[i], "-fov") && i + 1 < argc) g_fovH = (float)atof(argv[++i]);
