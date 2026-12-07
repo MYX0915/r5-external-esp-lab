@@ -15,6 +15,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mmsystem.h>
 #include <dwmapi.h>
 #include <d3d11.h>
 #include <dxgi.h>
@@ -29,6 +30,7 @@
 #pragma comment(lib, "Dwmapi.lib")
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "winmm.lib")
 
 // ---------------- 共享内存布局（必须与 test/mdump.c 一致）----------------
 #define SHM_MAGIC_ 0x4853444DUL
@@ -190,6 +192,17 @@ static const float NADE_V0    = 1330.0f;   /* 初速，单位/秒 */
 static const float NADE_G     = 785.0f;    /* 重力 */
 static const float NADE_FUSE  = 3.0f;      /* 引信时间 */
 static const float NADE_OFF   = 40.0f;     /* 出手点相对相机前移 */
+
+/* 闭环抬角（照搬 naim.c 的做法，但用 shm 推送的视角，不再需要 naim.exe）
+ *   diff = 目标 pitch - 当前 pitch
+ *   px   = diff * pxPerDeg，单次夹在 ±maxStep
+ *   SendInput 注入一次位移；|diff| <= 0.15 停止
+ *   pxPerDeg 用「上次注入量 / 实际变化」自校准（EMA 0.12） */
+static bool  g_nadeAuto   = true;
+static volatile LONG g_nadeTargetValid = 0;
+static volatile float g_nadeTargetPitch = 0.0f;
+static float g_pxPerDeg   = 18.2f;
+static float g_nadeMaxStep = 30.0f;
 
 static void Log(const char* fmt, ...)
 {
@@ -545,38 +558,10 @@ static void DrawNadePreview(ImDrawList* dl, const Proj& pr, int sw, int sh,
     }
 }
 
-/* ---- 高抛雷：把悬浮目标的解算仰角写进 naim.exe 的输入文件 ----
- * 与 nade-agent.ps1 完全同一套公式与文件格式：
- *     D = hypot(dx,dy) - LaunchOffset
- *     A = D/Fuse
- *     B = (dz + 0.5*G*Fuse^2)/Fuse
- *     reqV = hypot(A,B)     超过 V0 视为不可达
- *     pitch = -atan2(B,A)   （视角抬头为负）
- * 实际鼠标位移由 naim.exe 闭环完成，这里只提供目标角度。
- * 文件三行：pitch / pxPerDeg / maxStepPx；文件不存在 = 停止。 */
+/* ---- 高抛雷参数（与 nade-agent.ps1 / naim.c 完全一致）----
+ * 仰角解算与闭环抬角都已并入本进程，不再需要 naim.exe 与 sc_target.txt。
+ * 启动时顺手删掉遗留的目标文件，避免旧版 naim.exe 还在按老目标抬角。 */
 static const char* NADE_TARGET_FILE = "C:\\ProgramData\\sc_target.txt";
-static DWORD g_nadeFileTick = 0;
-static bool  g_nadeFileOn = false;
-
-static void NadePublishTarget(bool active, float pitchDeg, bool reach)
-{
-    if (!active || !reach) {
-        if (g_nadeFileOn) {
-            DeleteFileA(NADE_TARGET_FILE);
-            g_nadeFileOn = false;
-        }
-        return;
-    }
-    DWORD now = GetTickCount();
-    if (g_nadeFileOn && now - g_nadeFileTick < 60) return;
-    g_nadeFileTick = now;
-    FILE* f = nullptr;
-    fopen_s(&f, NADE_TARGET_FILE, "w");
-    if (!f) return;
-    fprintf(f, "%.4f\n%.4f\n%.4f\n", pitchDeg, 18.2, 30.0);
-    fclose(f);
-    g_nadeFileOn = true;
-}
 
 static ImU32 HpColor(float frac)
 {
@@ -782,6 +767,86 @@ static DWORD WINAPI DataThread(LPVOID)
         if (el < period) Sleep(period - el); else Sleep(1);
     }
     Log("data thread exit");
+    return 0;
+}
+
+// ================= 手雷抬角闭环线程 =================
+static void InjectMouseDy(int dy)
+{
+    INPUT in;
+    ZeroMemory(&in, sizeof(in));
+    in.type = INPUT_MOUSE;
+    in.mi.dx = 0;
+    in.mi.dy = dy;
+    in.mi.dwFlags = MOUSEEVENTF_MOVE;
+    SendInput(1, &in, sizeof(INPUT));
+}
+
+static DWORD WINAPI NadeThread(LPVOID)
+{
+    timeBeginPeriod(1);
+    Log("nade thread start");
+    int  lastPx = 0;
+    float lastPitch = 0.0f;
+    bool haveLast = false;
+    int  conv = 0;
+
+    while (g_running) {
+        if (!g_nadeAuto || !g_nadePreview || !g_nadeTargetValid ||
+            !g_shm || g_shmBad) {
+            haveLast = false;
+            Sleep(4);
+            continue;
+        }
+        if (GetForegroundWindow() != g_game) {
+            /* 失去前台立刻停手，避免把视角拖到别处 */
+            haveLast = false;
+            Sleep(4);
+            continue;
+        }
+
+        LONG a = g_shm->Seq;
+        if (a & 1) { YieldProcessor(); continue; }
+        float cur = g_shm->Ang[0];
+        if (g_shm->Seq != a) continue;
+
+        float target = g_nadeTargetPitch;
+
+        if (haveLast) {
+            float dp = cur - lastPitch;
+            if (fabsf(dp) > 0.02f && fabsf(dp) < 60.0f) {
+                float est = fabsf((float)lastPx) / fabsf(dp);
+                if (est > 1.0f && est < 500.0f)
+                    g_pxPerDeg = g_pxPerDeg * 0.88f + est * 0.12f;
+            }
+        }
+
+        float diff = target - cur;
+        if (fabsf(diff) <= 0.15f) {
+            haveLast = false;
+            if ((conv++ % 120) == 0)
+                Log("nade ON_TARGET pitch=%.2f target=%.2f", cur, target);
+            Sleep(1);
+            continue;
+        }
+
+        float px = diff * g_pxPerDeg;
+        if (px > g_nadeMaxStep) px = g_nadeMaxStep;
+        if (px < -g_nadeMaxStep) px = -g_nadeMaxStep;
+        int ip = (int)(px >= 0 ? px + 0.5f : px - 0.5f);
+        if (ip == 0) ip = (diff > 0) ? 1 : -1;
+
+        InjectMouseDy(ip);
+        lastPitch = cur;
+        lastPx = ip;
+        haveLast = true;
+        if ((conv++ % 60) == 0)
+            Log("nade MOVING pitch=%.2f target=%.2f diff=%.2f px=%d ppd=%.1f",
+                cur, target, diff, ip, g_pxPerDeg);
+        Sleep(1);
+    }
+    timeEndPeriod(1);
+    Log("nade thread exit");
     return 0;
 }
 
@@ -1040,9 +1105,9 @@ static void DrawFrame()
     /* 只在游戏位于前台时绘制：这是顶层窗口，否则会把方框画到浏览器/桌面上 */
     bool fg = (g_game && GetForegroundWindow() == g_game);
 
-    /* 游戏不在前台或功能关闭时，立刻撤掉手雷目标文件：
-     * naim.exe 读到文件就会持续抬角，不能让它留着过期的目标。 */
-    if (!fg || !g_nadePreview) NadePublishTarget(false, 0.0f, false);
+    /* 游戏不在前台或功能关闭时，立刻撤销手雷目标：
+     * 闭环线程会持续抬角，不能让它留着过期目标。 */
+    if (!fg || !g_nadePreview) InterlockedExchange(&g_nadeTargetValid, 0);
 
     if (n > 0 && fg) {
         // 1) 连线（最底层）
@@ -1178,11 +1243,17 @@ static void DrawFrame()
                         bool reach = (reqV <= NADE_V0 + 0.1f);
                         float pitch = -(float)(atan2(B, A) * 180.0 /
                                                3.14159265358979);
-                        NadePublishTarget(true, pitch, reach);
+                        /* 交给闭环线程：可达才设目标，否则撤销 */
+                        if (reach) {
+                            g_nadeTargetPitch = pitch;
+                            InterlockedExchange(&g_nadeTargetValid, 1);
+                        } else {
+                            InterlockedExchange(&g_nadeTargetValid, 0);
+                        }
                     }
                 } else {
-                    /* 光标离开方框：删掉目标文件，naim.exe 停止抬角 */
-                    NadePublishTarget(false, 0.0f, false);
+                    /* 准星离开方框：撤销目标，闭环线程立即停手 */
+                    InterlockedExchange(&g_nadeTargetValid, 0);
                 }
             }
         }
@@ -1247,6 +1318,7 @@ static void DrawFrame()
         ImGui::Checkbox("头部标记", &g_headDot);
         ImGui::Checkbox("真实骨骼", &g_bones);
         ImGui::Checkbox("高抛雷预览(悬浮)", &g_nadePreview);
+        ImGui::Checkbox("高抛雷自动抬角", &g_nadeAuto);
         ImGui::Checkbox("物资", &g_loot);
         ImGui::Checkbox("调试信息", &g_debug);
         ImGui::SliderFloat("FOV(水平)", &g_fovH, 60.0f, 140.0f, "%.0f");
@@ -1309,8 +1381,11 @@ int main(int argc, char** argv)
     SyncWindow();
 
     // 数据线程：独立于渲染，锁 60Hz
+    DeleteFileA(NADE_TARGET_FILE);   /* 旧版 naim 的输入文件，废弃 */
     HANDLE th = CreateThread(nullptr, 0, DataThread, nullptr, 0, nullptr);
+    HANDLE thNade = CreateThread(nullptr, 0, NadeThread, nullptr, 0, nullptr);
     if (!th) Log("data thread create failed");
+    if (!thNade) Log("nade thread create failed");
 
     Log("overlay running mode=%s fov=%.1f fps=%d", g_yoloMode ? "YOLO" : "MEMORY", g_fovH, g_fpsCap);
 
