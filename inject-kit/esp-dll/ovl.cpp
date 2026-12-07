@@ -1177,7 +1177,16 @@ static DWORD WINAPI NadeThread(LPVOID)
         LONG a = g_shm->Seq;
         if (a & 1) { YieldProcessor(); continue; }
         float cur = g_shm->Ang[0];
+        unsigned long long tick = (unsigned long long)g_shm->Tick;
         if (g_shm->Seq != a) continue;
+
+        /* 关键：只在「新的视角样本」到达时才注入一次。
+         * 驱动 100Hz 推送视角，若像之前那样每 1ms 就按同一份旧 pitch 注入，
+         * 一个视角周期内会重复注入十几次 × 30px，直接冲过头再抖回来。
+         * naim.c 用 nonce 做的正是这件事。 */
+        static unsigned long long lastTick = 0;
+        if (tick == lastTick) { Sleep(0); continue; }
+        lastTick = tick;
 
         float target = g_nadeTargetPitch;
 
