@@ -114,6 +114,16 @@ g32.TextOutW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
 g32.BitBlt.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
                        ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
                        ctypes.c_int, ctypes.c_int, wt.DWORD]
+g32.MoveToEx.restype = wt.BOOL
+g32.MoveToEx.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                         ctypes.c_void_p]
+g32.LineTo.restype = wt.BOOL
+g32.LineTo.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+g32.Ellipse.restype = wt.BOOL
+g32.Ellipse.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                        ctypes.c_int, ctypes.c_int]
+g32.CreatePen.restype = ctypes.c_void_p
+g32.CreatePen.argtypes = [ctypes.c_int, ctypes.c_int, wt.DWORD]
 g32.CreateFontW.restype = ctypes.c_void_p
 g32.CreateFontW.argtypes = [ctypes.c_int] * 5 + [wt.DWORD] * 8 + [wt.LPCWSTR]
 
@@ -347,6 +357,60 @@ class Detector(threading.Thread):
                 t_fps = now
 
 
+# Proportional skeleton: positions are fractions of the detection box.
+# These are the only joints we need; a real animated skeleton would come from
+# the model bone matrices, which are not reachable here (see the project log,
+# section 223).
+JOINTS = {
+    "head":   (0.50, 0.06),
+    "neck":   (0.50, 0.14),
+    "chest":  (0.50, 0.30),
+    "pelvis": (0.50, 0.52),
+    "l_sho":  (0.32, 0.26),
+    "r_sho":  (0.68, 0.26),
+    "l_elb":  (0.26, 0.40),
+    "r_elb":  (0.74, 0.40),
+    "l_hand": (0.24, 0.52),
+    "r_hand": (0.76, 0.52),
+    "l_hip":  (0.38, 0.54),
+    "r_hip":  (0.62, 0.54),
+    "l_knee": (0.37, 0.76),
+    "r_knee": (0.63, 0.76),
+    "l_foot": (0.36, 0.98),
+    "r_foot": (0.64, 0.98),
+}
+
+LINKS = {
+    1: [("head", "neck"), ("neck", "chest"), ("chest", "pelvis")],
+    2: [("neck", "l_sho"), ("l_sho", "l_elb"), ("l_elb", "l_hand"),
+        ("neck", "r_sho"), ("r_sho", "r_elb"), ("r_elb", "r_hand")],
+    3: [("pelvis", "l_hip"), ("l_hip", "l_knee"), ("l_knee", "l_foot"),
+        ("pelvis", "r_hip"), ("r_hip", "r_knee"), ("r_knee", "r_foot")],
+}
+
+
+def draw_skeleton(dc, x0, y0, x1, y1, stage):
+    """Draw a stick figure scaled into the detection box."""
+    w = x1 - x0
+    h = y1 - y0
+    if w < 6 or h < 12:
+        return
+    pts = {k: (int(x0 + fx * w), int(y0 + fy * h))
+           for k, (fx, fy) in JOINTS.items()}
+    links = list(LINKS[1])
+    if stage >= 2:
+        links += LINKS[2]
+    if stage >= 3:
+        links += LINKS[3]
+    for a, b in links:
+        pa, pb = pts[a], pts[b]
+        g32.MoveToEx(dc, pa[0], pa[1], None)
+        g32.LineTo(dc, pb[0], pb[1])
+    # head marker, useful when verifying the alignment
+    hx, hy = pts["head"]
+    g32.Ellipse(dc, hx - 3, hy - 3, hx + 4, hy + 4)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--conf", type=float, default=0.40)
@@ -357,6 +421,9 @@ def main():
     ap.add_argument("--model", default=None, help="override onnx path")
     ap.add_argument("--all-enemy", action="store_true",
                     help="draw every detection red, ignore the class")
+    ap.add_argument("--skeleton", type=int, default=0, metavar="N",
+                    help="draw a proportional skeleton inside each box: "
+                         "1=spine only, 2=+arms, 3=+legs")
     args = ap.parse_args()
 
     if dxcam is None:
@@ -439,6 +506,8 @@ def main():
     font = g32.CreateFontW(-16, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 0, 0, "Consolas")
     g32.SelectObject(mem_dc, font)
 
+    pen_enemy = g32.CreatePen(0, 2, rgb(255, 60, 60))
+    pen_team = g32.CreatePen(0, 2, rgb(90, 170, 255))
     br_clear = g32.CreateSolidBrush(COLORKEY)
     br_enemy = g32.CreateSolidBrush(rgb(255, 60, 60))    # red
     br_team = g32.CreateSolidBrush(rgb(90, 170, 255))    # blue
@@ -533,6 +602,12 @@ def main():
                 u32.FillRect(mem_dc, ctypes.byref(wt.RECT(x0, y1 - th, x1, y1)), br)
                 u32.FillRect(mem_dc, ctypes.byref(wt.RECT(x0, y0, x0 + th, y1)), br)
                 u32.FillRect(mem_dc, ctypes.byref(wt.RECT(x1 - th, y0, x1, y1)), br)
+                if args.skeleton > 0:
+                    old = g32.SelectObject(
+                        mem_dc, pen_enemy if cls == 0 else pen_team)
+                    g32.SetBkMode(mem_dc, TRANSPARENT)
+                    draw_skeleton(mem_dc, x0, y0, x1, y1, args.skeleton)
+                    g32.SelectObject(mem_dc, old)
                 prev_rects.append(wt.RECT(x0 - 1, y0 - 1, x1 + 1, y1 + 1))
 
             # Size the window to the boxes' bounding box. A full-screen
@@ -572,7 +647,8 @@ def main():
         pass
     finally:
         det.running = False
-        for b in (br_clear, br_enemy, br_team, font, bitmap):
+        for b in (br_clear, br_enemy, br_team, font, bitmap,
+                  pen_enemy, pen_team):
             g32.DeleteObject(b)
         g32.DeleteDC(mem_dc)
         u32.DestroyWindow(hwnd)

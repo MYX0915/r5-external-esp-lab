@@ -17587,3 +17587,321 @@ https://github.com/MYX0915/r5-external-esp-lab/pull/new/feature/esp-recoil-shake
 | YOLO ESP | `bin\yolo_esp.py` | 可用，15~25 fps |
 | 抖枪 | `shake.cmd` + `bin\apex_shake.py` | 可用，R=2 稳定 |
 | 压枪 | `recoil.cmd` + `bin\recoil.py` | 3x 定稿 0.053/0.055（叠加抖枪后不稳定，实际只保留抖枪） |
+
+---
+
+## 221. 仓库结构整理（2026-12-07 12:00）
+
+### 221.1 清理前的审计结果
+
+| 项目 | 数量 | 说明 |
+|---|---|---|
+| 被跟踪二进制 | 48 个 / 21.3 MB | 42 个 .sys 测试驱动、3 个 .bin、2 个 .dll、1 个 .zip |
+| 冗余源码 | 2 个 | `yolo_esp_fast.py`（实验分支，优化已并入 yolo_esp.py）<br>`esp_detector.py`（早期检测器，被 yolo_esp.py 取代） |
+| 重复 .py | 5 组 | `esp-dll/` 与 `bin/` 内容完全相同，靠手工复制同步 |
+| 脚本平铺 | 37 个 .cmd | 单层目录，活跃与废弃混在一起 |
+| 跟踪文件总数 | 1247 | — |
+
+### 221.2 执行的整理
+
+**① 二进制全部退出仓库**
+
+```
+48 个 .sys/.bin/.dll/.zip  →  git rm --cached + 移到 _archive_binaries/（已 gitignore）
+```
+
+移动而非直接删除，需要时还能取回；`_archive_binaries/` 不参与版本控制。
+
+**② 冗余源码删除**
+
+```
+inject-kit/esp-dll/esp_detector.py
+inject-kit/bin/yolo_esp_fast.py
+inject-kit/bin/esp_detector.py
+```
+
+**③ 方案 A：bin/ 下的 .py 副本全部移除**
+
+```
+esp-dll/ 是源码唯一位置
+bin/ 下 4 个 .py 副本删除，并加入 gitignore（inject-kit/bin/*.py）
+所有脚本改为直接引用 esp-dll/*.py
+```
+
+好处是改一处即生效，不再有「改了 esp-dll 忘了同步 bin」的问题。
+
+**④ 脚本按用途分类**
+
+```
+inject-kit/cmd/active/    7 个  当前使用的入口
+    recoil.cmd      压枪
+    shake.cmd       抖枪
+    yolo.cmd        YOLO ESP
+    menu.cmd        功能菜单
+    启动.cmd         管理员启动
+    build-sc.cmd    构建测试驱动
+    setup-admin.cmd 证书签名
+
+inject-kit/cmd/archive/  28 个  历史实验脚本
+    aimbot / inject-dll / ctx-* / hl-* / rui-* / sonar-* / nade-* 等
+
+删除 2 个   yolo-overlay.cmd、esp-overlay.cmd（旧 C++ overlay 方案已废弃）
+```
+
+**⑤ 路径改写**
+
+所有脚本原本用 `cd /d "%~dp0"` 把当前目录设为 inject-kit 根，移动后失效。
+统一改为：
+
+```bat
+cd /d "%~dp0..\.."
+set "ROOT=%~dp0..\..\"
+```
+
+根目录下的 `.ps1` 引用同步改为 `%~dp0..\..\xxx.ps1`
+（`menu.ps1` / `start-all.ps1` / `sign.ps1`）。
+
+### 221.3 整理过程中踩的坑
+
+用 PowerShell 做批量字符串替换时，写成：
+
+```powershell
+$fixes = @{
+  'file.cmd' = @(@('%~dp0sign.ps1', '%~dp0..\..\sign.ps1'))
+}
+foreach ($pair in $kv.Value) { $c.Replace($pair[0], $pair[1]) }
+```
+
+**哈希表赋值时 PowerShell 把嵌套数组展平了**，`$pair` 变成单个字符串，
+`$pair[0]` 取到的是字符 `%`、`$pair[1]` 是 `~`，
+结果把 `setup-admin.cmd` 和 `启动.cmd` 里所有 `%` 替换成了 `~`。
+
+发现后从 `git show HEAD:inject-kit/xxx.cmd` 恢复原文件，改用逐条
+`-replace [regex]::Escape(...)` 重新改写。
+
+教训：批量文本替换不要依赖嵌套数组的隐式解包，用显式的两个变量或直接写两条语句。
+
+### 221.4 整理后
+
+| 项目 | 整理前 | 整理后 |
+|---|---|---|
+| 跟踪文件 | 1247 | **1155** |
+| 跟踪二进制 | 48 | **0** |
+| 跟踪 bin/*.py | 4 | **0** |
+| inject-kit/*.cmd | 37（平铺） | **cmd/active 7 + cmd/archive 28** |
+| 冗余源码 | 2 | **0** |
+
+验证：7 个 active 脚本的 `%~dp0..\..\` 引用全部解析成功，
+`esp-dll/recoil.py` 与 `esp-dll/yolo_esp.py` 的 `--help` 均能正常启动。
+
+---
+
+## 222. studioHdr = 0xFD0 验证：结论正确，但两跳链路此前从未走通（2026-12-07 12:30）
+
+### 222.1 起因
+
+社区有人给出「最新骨骼偏移 `studioHdr = 0xFD0`」。
+查文档发现这个值在 11-22 就已确认，但 12-05 又用另一个偏移把它「证伪」了。
+重新核对后确认：**12-05 那次证伪的前提是错的**。
+
+### 222.2 两次失败的真实原因
+
+| 时间 | 做法 | 失败原因 |
+|---|---|---|
+| 11-22 | 在 studiohdr 里找 `IDST` 魔数（`0x54534448`） | **Apex 没有 IDST 魔数**，值为 `0x000D4182` / `0x00150082` 等随模型变化的 ID |
+| 12-05 | 读 `entity + 0x1000` | 该位置恒为 0，不是 studiohdr |
+| 12-05 | 在子对象里盲扫「40~700 的骨骼数量整数」 | 少了 `+0x08` 这一跳，层级找错 |
+
+### 222.3 正确的两跳链路
+
+```
+entity + 0xFD0  →  中间结构（每实体独立）
+         +0x08  →  studiohdr
+```
+
+中间结构的字段：
+
+```
+mid+0x00  实例序号/id（0x103 / 0x1845 / 0x197D / 0x1BD4 ...）
+mid+0x04  标志位（0 或 1）
+mid+0x08  studiohdr 指针          ← 关键的一跳
+mid+0x10  另一个指针（非骨骼）
+mid+0x18  另一个指针（非骨骼）
+```
+
+### 222.4 实测验证（三实体 + 重进图）
+
+```
+本地玩家 0x1A2B53CD0
+  +0xFD0 = 0x29387900  → +0x08 = 0x3AF665C0
+  魔数 0x000D4182   模型 'm/bloodhound_lgnd_v26_rework_w'
+
+假人 0x1A7F3AF30
+  +0xFD0 = 0x1A7F3CDC0 → +0x08 = 0x13D2A0E00
+  魔数 0x000D4082   模型 '/medium/dummie_medium_training'
+
+死亡箱 0x19D03F1F0
+  +0xFD0 = 0x1A2A86B90 → +0x08 = 0x13D52FB40
+  魔数 0x00150082   模型 'l/props/death_box/death_box_01'
+```
+
+退出训练场再重进后，本地玩家地址变为 `0x1A2B53CD0`，链路依然成立。
+
+**结论：`0xFD0` 是正确且稳定的，社区给的偏移没错。**
+
+### 222.5 骨骼名表位置
+
+studiohdr 内部是普通 C 字符串表，随模型不同偏移不同：
+
+```
+玩家模型    +0x142C  jx_c_delta
+            +0x145A  def_c_hip
+            +0x1464  def_c_spineA
+            +0x1472  def_c_spineB
+            +0x1480  def_c_spineC
+            +0x149C  def_c_neckA
+            +0x14C0  def_c_head
+            +0x14CC  def_l_clav
+            +0x14D8  def_l_shoulder
+            +0x1534  def_l_elbow
+            +0x155E  def_l_wrist
+            +0x159C  def_r_clav
+            +0x16A2  def_l_thigh
+            +0x16BA  def_l_knee
+            +0x16C6  def_l_ankle
+
+假人模型    +0x1334  flesh_dummie
+            +0x1370  def_c_hip
+            +0x137A  def_c_spineA
+            +0x13DA  def_c_head
+            ...
+```
+
+### 222.6 仍未找到：每实例的骨骼矩阵数组
+
+尝试过的方法与结果：
+
+| 方法 | 结果 |
+|---|---|
+| 扫实体 0x0~0x3000 的 203 个指针，探测目标是否 `IDST` | 0 命中（本来就没 IDST） |
+| 扫实体 0x0~0x4000 的 226 个指针，判断目标是否为 matrix3x4 且平移靠近实体 | 0 命中 |
+| 跟随 mid+0x10 / mid+0x18 | 都不是矩阵数组 |
+| 逐个试 57 个社区常见骨骼偏移 | 只有 0x300/0xDD0/0xE10/0x16A0 有指针，但矩阵平移离实体 11591 单位，不匹配 |
+
+**判断**：Apex 的动画骨骼矩阵可能在渲染侧结构里，无法从实体直接指针到达，
+需要顺着 `CModelRender` 一类的链路，或走静态分析定位骨骼读取函数。
+
+### 222.7 复现时必踩的坑：驱动 rdm 响应滞后一拍
+
+读 `rdm` 接口时，响应文件 `sc_rd.bin` 可能还是上一个请求的内容。
+现象：不同地址返回同一份数据（`0x1F7C` 返回的却是 `0x1F78` 的值，
+一度误判 `0xDD0` 与 `0xFD0` 指向同一地址）。
+
+正确做法：
+
+```python
+os.remove(RD)
+t0 = time.time()
+send(request)
+# 等待文件重新出现，且 mtime >= t0，再校验 RD01 魔数与段长
+```
+
+另外单段读取上限在 `0x4000` 左右，更大的请求会整体失败，必须分块。
+
+PowerShell 的坑：函数名 `RD` 会撞上内置别名 `rd`（Remove-Item），
+必须用 `Read-Mem` 这类不冲突的名字。
+
+### 222.8 当前状态
+
+```
+✅ entity + 0xFD0 → +0x08 → studiohdr：已确认，模型名/骨骼名可读
+✅ 骨骼名表位置：已定位（按模型不同）
+❌ 骨骼矩阵数组：未找到，需要静态分析或更深指针链
+```
+
+---
+
+## 223. 方案A（真实动画骨骼）不可行记录与 A2 评估（2026-12-07 12:45）
+
+### 223.1 方案A：逆向动画求值函数
+
+社区思路：定位 `CalcBoneTransforms` / `Studio_LookupBone`，在训练场实体上下硬件断点，
+捕获动画求值函数输出的临时骨骼矩阵缓冲区。
+
+**在本环境不可行，三条理由：**
+
+```
+① Apex 带 EAC，调试器附加会被拦截，无法下硬件断点
+② 交互式反汇编工具（IDA / Ghidra）无法在本流程中运行
+③ 骨骼矩阵是动画 tick 的临时缓冲区，不持久存放在 CPlayer 实体里，
+   因此不存在静态指针链
+```
+
+尝试过的绕行方案与结果：
+
+| 方法 | 结果 |
+|---|---|
+| 扫实体 0x0~0x3000 的 203 个指针，探测目标是否为 IDST | 0 命中（Apex 本就没有 IDST） |
+| 扫实体 0x0~0x4000 的 226 个指针，检查目标是否为 matrix3x4 且平移靠近实体 | 0 命中 |
+| 跟随 `0xFD0` 中间结构的 `+0x10` / `+0x18` | 都不是矩阵数组 |
+| 逐个试 57 个社区常见骨骼偏移 | 仅 4 个为有效指针，但矩阵平移离实体 11591 单位 |
+| 扫实体周围 ±128KB 堆区（判据：3x3 正交归一 + 平移靠近角色） | 0 命中 |
+
+**重启方案A 的前提**：必须拿到完整指针链
+`entity → ... → bone matrix array`。
+否则不再投入时间。
+
+### 223.2 方案A2（hitbox 缓存）同样有两个阻塞点
+
+很多社区"骨骼 ESP"实际是 hitbox 包围盒，链路为
+`entity → studiohdr → hitbox array`。
+
+但完整链路还缺两环：
+
+```
+① hitbox 的 mins/maxs 是模型本地 T-pose 坐标
+   要转成世界坐标，必须拿到绑定骨骼的变换矩阵
+   → 与方案A 同一个阻塞点
+   
+② 需要可用的 W2S 把世界坐标转屏幕
+   → 第 213 节已经实测失败（fov/offX/offY 三参数互相耦合，无法收敛）
+   → 这也正是当初放弃内存投影、转向 YOLO 的原因
+```
+
+所以 A2 并不能"绕开"问题，只是把同一个坑换了个位置。
+
+### 223.3 A2 的精度缺陷（若将来有条件实现，需一并记录）
+
+```
+1. hitbox 中心是碰撞盒几何中心，不是真实关节点
+   手肘、膝盖姿态无法精准识别，看不出持枪抬手细节
+2. 基于 T-pose 静态包围盒，大幅动画（弯腰、倒地）会有位置偏移
+   远距离尚可，近距离姿态有误差
+3. 与方案A 的真实动画骨骼必须分开记录，不要混为一谈
+```
+
+### 223.4 零成本替代：在 YOLO 框内按比例画骨架
+
+既然 YOLO 已经给出目标的精确屏幕包围框，可以直接在框内按人体比例画骨架：
+
+```
+head    框顶往下  8%    （头部中心约 6%）
+neck    ~12%
+chest   ~28%
+pelvis  ~52%
+knee    ~76%
+foot    ~100%
+肩宽 ≈ 框宽 × 0.35，髋宽 ≈ 框宽 × 0.28
+```
+
+特点：
+
+| | 内存骨骼 | YOLO 框内比例骨架 |
+|---|---|---|
+| 依赖 | 骨骼矩阵 + W2S | 无（YOLO 已给屏幕坐标） |
+| 穿墙 | 可以 | 不行（只能看到屏幕上的） |
+| 姿态识别 | 真实关节 | 固定比例，看不出抬枪 |
+| 帧率影响 | 每实体读若干矩阵 | 零 |
+| 实现成本 | 高（两个阻塞点） | 极低 |
+
+对"判断敌人站位、蹲伏、倒地距离"这类需求，1080p 下两者观感接近。

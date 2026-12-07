@@ -1,4 +1,0 @@
-@echo off
-call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
-cd /d "%~dp0"
-cl /nologo /O2 /W3 /utf-8 /Fe:bin\naim.exe /Fo:obj\ test\naim.c user32.lib winmm.lib
