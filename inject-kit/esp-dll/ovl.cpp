@@ -1745,6 +1745,9 @@ static void DrawFrame()
         ImGui::SliderFloat("射程系数", &g_nadeRangeScale, 0.60f, 1.20f, "%.3f");
         ImGui::SliderFloat("高度补偿", &g_nadeHeadUp, -100.0f, 150.0f,
                            "%.0f u");
+        ImGui::Text("热键: F8 v0-10  F9 v0+10  F10 g-10  F11 g+10");
+        ImGui::Text("当前: v0=%.0f g=%.0f t=%.2f", g_nadeV0, g_nadeG,
+                    g_nadeFuse);
         ImGui::Checkbox("物资", &g_loot);
         ImGui::Checkbox("调试信息", &g_debug);
         ImGui::SliderFloat("FOV(水平)", &g_fovH, 60.0f, 140.0f, "%.0f");
@@ -1864,6 +1867,33 @@ int main(int argc, char** argv)
         bool f1 = (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
         if (f1 && !prevF1) g_debug = !g_debug;
         prevF1 = f1;
+
+        /* 手雷参数微调热键（与 11-25 SkyNade 版一致，对局中可直接按）：
+         * F8 v0-10 / F9 v0+10 / F10 g-10 / F11 g+10 */
+        {
+            static bool p8 = false, p9 = false, p10 = false, p11 = false;
+            bool k8  = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+            bool k9  = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+            bool k10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+            bool k11 = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
+            if (k8 && !p8) {
+                g_nadeV0 -= 10.0f;
+                Log("nade v0=%.0f", g_nadeV0);
+            }
+            if (k9 && !p9) {
+                g_nadeV0 += 10.0f;
+                Log("nade v0=%.0f", g_nadeV0);
+            }
+            if (k10 && !p10) {
+                g_nadeG -= 10.0f;
+                Log("nade g=%.0f", g_nadeG);
+            }
+            if (k11 && !p11) {
+                g_nadeG += 10.0f;
+                Log("nade g=%.0f", g_nadeG);
+            }
+            p8 = k8; p9 = k9; p10 = k10; p11 = k11;
+        }
 
         // ---- 校准热键（全局生效，不需要 overlay 获得焦点）----
         {
