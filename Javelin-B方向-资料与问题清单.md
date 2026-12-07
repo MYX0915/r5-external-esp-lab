@@ -18551,3 +18551,123 @@ W2S          相机矩阵基向量，fovX=106.1，误差 ±2 像素
 狙击线/头点/距离/队伍配色/战利品框   全部正常
 驱动只读     ro=1 wrblk=0 wrok=0（从未写游戏内存）
 ```
+
+---
+
+## 228. 实体朝向解决：entity + 0x390 = m_localAngles（2026-12-08）
+
+### 228.1 先排除的三个候选
+
+按「DT 表里最接近姿态的旋转源」逐个验证，全部失败：
+
+```
+entity + 0x978        m_animRelativeData            0x80 字节全为 0
+entity + 0x978 + 0x50 m_animEntityToRefRotation     四元数为 (0,0,0,0)
+entity + 0x978 + 0x18 m_animInitialRot              同样为 0
+entity + 0x978 + 0x34 m_animInitialCorrectRot       同样为 0
+entity + 0x20C        m_playerAnimStationaryGoalFeetYaw   全 0
+entity + 0x228        m_playerAnimPrevFrameSequenceMotionYaw 全 0
+entity + 0xE08        m_lockedAnimDeltaYaw          全 0
+```
+
+本地玩家和四个假人全部为 0，说明 DT_AnimRelativeData 在本构建中
+对这些实体不填充（它只用于脚本化模型实体）。
+
+顺带纠正此前的一个误判：驱动的 `ReadEntPos` 依次尝试
+`{0x978, 0x7830, 0x376C}`，因为 0x978 为 0，实际一直落在后面的偏移上。
+之前「0x978 是 ReadEntPos 在工作偏移」的说法不成立。
+
+### 228.2 角度字段的归属
+
+```
+entity + 0x1F84   (0.903, -3.327, -0.044)   与驱动 ang=(0.91,-3.33) 精确一致
+entity + 0x25C8   (0.715, -3.410, 0)        驱动 m_viewangle 确认值
+```
+
+两者都只对本地玩家有效，假人全部为 0 —— 属于 DT_LocalPlayerExclusive。
+
+### 228.3 有效字段：m_localAngles @ 0x390
+
+偏移表里 `m_localAngles = 0x390` 在十余个类小节中重复出现
+（L94/147/311/429/523/576/674/703/746/791/810），说明是基类字段。
+
+实测（读 3 个 float）：
+
+```
+local         (0.000, 359.297, 0.000)
+npc_dummie 1  (0.000, 179.121, 0.000)
+npc_dummie 2  (0.000, 214.189, 0.000)
+npc_dummie 3  (0.000, 143.701, 0.000)
+npc_dummie 4  (0.000, 135.000, 0.000)
+```
+
+特征：
+
+```
+① 每个实体的 yaw 都不同，符合「各自朝向不同」
+② pitch 和 roll 均为 0，符合站立角色
+③ 本地玩家 yaw 359.3°（≈ -0.7°）与相机角 -3.4° 接近但不等
+   合理：身体朝向（body yaw）不等于视角朝向（view yaw），视角可自由偏转
+```
+
+结论：**`entity + 0x390` 的第 2 个 float 就是实体身体朝向的 yaw，
+对所有实体有效。**
+
+### 228.4 用于骨架摆正
+
+```python
+yaw = radians(read_float(entity + 0x390 + 4))
+cy, sy = cos(yaw), sin(yaw)
+
+for bone in bones:
+    bx, by, bz = bone_translation
+    rx = bx*cy - by*sy
+    ry = bx*sy + by*cy
+    world = (entity_x + rx,
+             entity_y + ry,
+             entity_z + (bz - min_z))     # min_z = 骨骼最低点，做脚部锚定
+```
+
+绕 Z 轴旋转（Apex 是 Z 轴向上），加上脚部锚定。
+
+### 228.5 实测效果
+
+用 `0x2733CFC0`（101 根，span=(80,70,114)）加朝向旋转后投影：
+
+```
+npc_dummie        x 823..1059   y 375..757   101/101 点全在屏幕内
+npc_dummie        x 307.. 478   y 294..472
+npc_dummie        x 1383..1500  y 311..477
+```
+
+截图中三个假人身上都出现了人形点阵，且各自朝向不同。
+
+### 228.6 骨骼候选的挑选标准（修正版）
+
+此前用「动态/静态」做判据是错的 —— 训练场假人站定不动，
+它们的活体骨骼矩阵每帧本来就相同。正确判据：
+
+```
+① 行向量模长 ≈ 1，两两正交（旋转矩阵）
+② 连续 40 条以上
+③ 平移包围盒最长边 55~140，最短边 ≥ 25（人形比例）
+④ X/Z 比值：站姿约 0.7，T-pose 约 1.0（可用来区分姿势类型）
+```
+
+本会话通过该标准的候选：
+
+```
+0x2733CFC0  n=101  span=( 80, 70,114)  X/Z=0.70  站姿   ★实际使用
+0x36CFA6CC  n=104  span=(102,124,115)  X/Z=0.89  偏T-pose
+0x36CF4C10  n= 97  span=( 87,120, 91)  X/Z=0.96  T-pose
+0x29685440  n= 69  span=( 28, 27, 63)  X/Z=0.44  可能是道具模型
+```
+
+### 228.7 仍未解决
+
+```
+① 每实体独立骨骼数组：目前所有实体共用同一份，姿势相同
+   需按投影落点距离做候选匹配，或继续追指针链
+② 骨骼父子关系：只有散点，画连线需要父索引表
+   （studiohdr 的 uint16 表，或静态 bind pose 数组附近的父索引数组）
+```
