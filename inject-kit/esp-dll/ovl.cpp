@@ -246,10 +246,10 @@ static bool  g_boneScan   = true;   /* 内置骨骼扫描开关 */
  * 默认值取自 11-25 的 SkyNade 实测标定（提交 2933832 / 8307ebb）：
  *   引信 4.0s、重力≈734、命中初速≈1490（先设 1550 实测飞过头 4.2m 后修正）。
  * 旧版用的 1330/785/3.0 是另一套脚本的参数，套上来必然飞过头。 */
-static float g_nadeV0        = 1490.0f;   /* 实际出手速度（命中所需 reqV 基准） */
-static float g_nadeFuse      = 4.0f;      /* 引信秒数 */
-static float g_nadeG         = 734.0f;    /* 重力 */
-static float g_nadeOffset    = 0.0f;      /* 出手点前移 */
+static float g_nadeV0        = 1330.0f;   /* 实际出手速度（命中所需 reqV 基准） */
+static float g_nadeFuse      = 3.0f;      /* 引信秒数 */
+static float g_nadeG         = 785.0f;    /* 重力 */
+static float g_nadeOffset    = 40.0f;      /* 出手点前移 */
 static float g_nadeRangeScale = 1.0f;     /* 射程系数 */
 static float g_nadeHeadUp    = 0.0f;      /* 目标高度补偿 */
 static float g_nadeAhead     = 0.8f;      /* 命中点前移（米）：落点偏近时加大 */
@@ -613,6 +613,23 @@ static DWORD WINAPI DataThread(LPVOID)
 
             unsigned cnt = snap.Count;
             if (cnt > SHM_MAXENT) cnt = SHM_MAXENT;
+
+            /* 每 5 秒把 shm 里的实体原样打一遍（名字/kind/hp/距离），
+             * 用来确认「侧边假人」到底有没有被驱动发布、被分类成什么。 */
+            {
+                static DWORD lastDump = 0;
+                DWORD dn = GetTickCount();
+                if (dn - lastDump > 5000) {
+                    lastDump = dn;
+                    Log("shm dump cnt=%u", cnt);
+                    for (unsigned i = 0; i < cnt && i < 12; i++) {
+                        const SHM_ENT& e = snap.Ent[i];
+                        Log("  [%u] kind=%lu hp=%ld team=%ld inst=0x%llX "
+                            "pos=(%.0f,%.0f,%.0f) name=%s", i, e.Kind, e.Hp,
+                            e.Team, e.Inst, e.X, e.Y, e.Z, e.Name);
+                    }
+                }
+            }
 
             /* 先把所有敌方实体的世界坐标记进全量表（含屏幕外的），
              * 供手雷锁定使用；绘制列表只含屏幕内的实体，不能用。 */
@@ -1736,6 +1753,40 @@ static void DrawFrame()
                                 InterlockedExchange(&g_nadeLockValid, 1);
                                 Log("nade LOCK(bearing) inst=0x%llX off=%.1f",
                                     pick, bestD);
+                            } else {
+                                /* 没锁上：把「最近的那个」打出来，看是被哪个
+                                 * 门槛挡住（方位角 ±12 / 俯仰 ±35 / 距离） */
+                                static DWORD lastMiss = 0;
+                                DWORD mt = GetTickCount();
+                                if (mt - lastMiss > 1000) {
+                                    lastMiss = mt;
+                                    float mnOff = 1e9f, mnElev = 0.0f;
+                                    float mnDist = 0.0f;
+                                    unsigned long long mnInst = 0;
+                                    AcquireSRWLockShared(&g_entPosLock);
+                                    for (int i = 0; i < g_entPosN; i++) {
+                                        float dx2 = g_entPos[i].x - g_lastCam[0];
+                                        float dy2 = g_entPos[i].y - g_lastCam[1];
+                                        float dz2 = g_entPos[i].z - g_lastCam[2];
+                                        float hd2 = sqrtf(dx2 * dx2 + dy2 * dy2);
+                                        if (hd2 < 1.0f) continue;
+                                        float brg2 = atan2f(dy2, dx2) *
+                                                     57.29578f;
+                                        float off2 = fmodf(brg2 -
+                                                           g_lastAng[1] + 540.0f,
+                                                           360.0f) - 180.0f;
+                                        if (fabsf(off2) < fabsf(mnOff)) {
+                                            mnOff = off2;
+                                            mnElev = atan2f(dz2, hd2) * 57.29578f;
+                                            mnDist = hd2 / 39.37f;
+                                            mnInst = g_entPos[i].inst;
+                                        }
+                                    }
+                                    ReleaseSRWLockShared(&g_entPosLock);
+                                    Log("nade no-lock: nearest inst=0x%llX "
+                                        "off=%.1f elev=%.1f dist=%.1fm",
+                                        mnInst, mnOff, mnElev, mnDist);
+                                }
                             }
                         }
                     }
@@ -1780,7 +1831,7 @@ static void DrawFrame()
                         float A = D / T;
                         float B = (dz + 0.5f * g_nadeG * T * T) / T;
                         float reqV = sqrtf(A * A + B * B);
-                        bool reach = (reqV <= g_nadeV0 + 0.1f);
+                        bool reach = (reqV <= g_nadeV0 * 1.06f);
                         float pitch = -(float)(atan2(B, A) * 180.0 /
                                                3.14159265358979);
                         float missM = (reqV - g_nadeV0) * T * 0.01905f;
