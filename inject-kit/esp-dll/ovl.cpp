@@ -134,6 +134,48 @@ static SRWLOCK      g_cmdLock  = SRWLOCK_INIT;
 static volatile LONG g_dataFrames = 0;
 static float        g_lastCam[3] = { 0, 0, 0 };
 static float        g_lastAng[3] = { 0, 0, 0 };
+// ================= 内置喂骨器（移植 skel_feed.py，不再需要外部 Python）=================
+// 走驱动 rdm：一次请求最多 128 段，可同时携带「扫描块 + 每实体 yaw/护甲 + 候选数组」，
+// 因此每帧只有一次往返（驱动轮询 8ms，实测 45Hz 左右）。
+#define BONE_STEPS     0x30
+#define BONE_NB        46
+#define BONE_JOINTS    15
+#define BONE_CHUNK     0x40000
+#define BONE_MAXARR    16
+#define BONE_MAXPLAYER 16
+
+static const unsigned long long kScanWin[2][2] = {
+    { 0x28000000ULL, 0x2C000000ULL },
+    { 0x46000000ULL, 0x4A000000ULL },
+};
+// 关节索引（相对矩阵段起点 + 对齐偏移）
+static const int kJointIdx[BONE_JOINTS] = {
+    12, 11, 4,          // 头 颈 髋
+    14, 16, 18,         // 左肩 左肘 左腕
+    21, 23, 25,         // 右肩 右肘 右腕
+    27, 28, 29,         // 左大腿 左膝 左踝
+    30, 31, 32          // 右大腿 右膝 右踝
+};
+
+struct BoneArrInfo { unsigned long long addr; float yaw; };
+struct BoneOut {
+    unsigned long long inst;
+    bool  valid;
+    float p[BONE_JOINTS][3];
+    float radius;
+    int   shield;
+    int   shieldMax;
+};
+
+static BoneArrInfo g_boneArr[BONE_MAXARR];
+static volatile LONG g_boneArrN = 0;
+static unsigned long long g_scanAddr = kScanWin[0][0];
+static int   g_scanWin = 0;
+static BoneOut g_boneOut[BONE_MAXPLAYER];
+static volatile LONG g_boneOutN = 0;
+static SRWLOCK g_boneLock = SRWLOCK_INIT;
+static volatile LONG g_boneFrames = 0;
+
 static volatile LONG g_running = 1;
 
 // ---------------- 全局 ----------------
@@ -608,7 +650,6 @@ static DWORD WINAPI DataThread(LPVOID)
 
             unsigned cnt = snap.Count;
             if (cnt > SHM_MAXENT) cnt = SHM_MAXENT;
-            unsigned skN = SkelSnapshot();
 
             for (unsigned i = 0; i < cnt; i++) {
                 const SHM_ENT& e = snap.Ent[i];
@@ -680,53 +721,53 @@ static DWORD WINAPI DataThread(LPVOID)
                 c.shield = (int)e.Shield;
                 c.shieldMax = (int)e.ShieldMax;
 
-                /* 喂入区里同一实体可能有多份候选骨架（yaw 相近的几份缓冲）。
-                 * 挑投影后「头贴框顶、脚贴框底、宽度不过分」误差最小的那份：
-                 * 这比只靠 yaw 匹配可靠得多，因为方框是由实体原点+身高推出来的
-                 * 已知正确量。 */
+                /* 内置喂骨器：按实例地址取这具身体的关节（世界坐标），
+                 * 再投影并按「头贴框顶、脚贴框底」校验，误差过大就不画。 */
                 {
-                    float bestErr = 1e18f;
-                    for (unsigned s = 0; s < skN; s++) {
-                        const SKEL_ENT& fe = g_feedSnap[s];
-                        if (fe.Inst != (unsigned long long)e.Inst) continue;
-                        /* 老驱动（gen<36）不带护甲，用喂入区兜底 */
-                        if (c.shieldMax <= 0 && fe.ShieldMax > 0) {
-                            c.shield = fe.Shield;
-                            c.shieldMax = fe.ShieldMax;
-                        }
-                        if (fe.HeadR <= 0.0f) continue;
+                    BoneOut bo;
+                    bool have = false, found = false;
+                    AcquireSRWLockShared(&g_boneLock);
+                    int bn = g_boneOutN;
+                    for (int s = 0; s < bn; s++) {
+                        if (g_boneOut[s].inst != (unsigned long long)e.Inst)
+                            continue;
+                        bo = g_boneOut[s];
+                        found = true;
+                        have = bo.valid;
+                        break;
+                    }
+                    ReleaseSRWLockShared(&g_boneLock);
+                    /* 老驱动（gen<36）shm 里没有护甲，用内置读到的值兜底 */
+                    if (found && c.shieldMax <= 0 && bo.shieldMax > 0) {
+                        c.shield = bo.shield;
+                        c.shieldMax = bo.shieldMax;
+                    }
+
+                    if (have) {
                         float sx[SKEL_NJ], sy[SKEL_NJ];
                         bool any = false;
                         for (int j = 0; j < SKEL_NJ; j++) {
                             float pj, qj;
-                            if (W2S(snap.Cam, snap.Ang, fe.P[j * 3],
-                                    fe.P[j * 3 + 1], fe.P[j * 3 + 2],
-                                    pr, sw, sh, pj, qj)) {
-                                sx[j] = pj; sy[j] = qj;
-                                any = true;
+                            if (W2S(snap.Cam, snap.Ang, bo.p[j][0], bo.p[j][1],
+                                    bo.p[j][2], pr, sw, sh, pj, qj)) {
+                                sx[j] = pj; sy[j] = qj; any = true;
                             } else {
                                 sx[j] = -1e9f; sy[j] = -1e9f;
                             }
                         }
-                        if (!any) continue;
                         float feet = (sy[11] > sy[14]) ? sy[11] : sy[14];
                         float err = fabsf(sy[0] - mny) + fabsf(feet - mxy);
                         if (sx[0] < -1e8f) err += 1e6f;
-                        /* 只有真正贴合方框的候选才算数；全都不贴合说明这具身体
-                         * 此刻没有自己的骨骼缓冲，交给比例骨架兜底 */
-                        if (err > 0.55f * bh) continue;
-                        if (err < bestErr) {
-                            bestErr = err;
+                        if (any && err <= 0.55f * bh) {
                             for (int j = 0; j < SKEL_NJ; j++) {
-                                c.skelX[j] = sx[j];
-                                c.skelY[j] = sy[j];
+                                c.skelX[j] = sx[j]; c.skelY[j] = sy[j];
                             }
-                            float hx, hy, hx2, hy2;
                             c.headR = 8.0f;
-                            if (W2S(snap.Cam, snap.Ang, fe.P[0], fe.P[1],
-                                    fe.P[2], pr, sw, sh, hx, hy) &&
-                                W2S(snap.Cam, snap.Ang, fe.P[0], fe.P[1],
-                                    fe.P[2] + fe.HeadR, pr, sw, sh, hx2, hy2)) {
+                            float hx, hy, hx2, hy2;
+                            if (W2S(snap.Cam, snap.Ang, bo.p[0][0], bo.p[0][1],
+                                    bo.p[0][2], pr, sw, sh, hx, hy) &&
+                                W2S(snap.Cam, snap.Ang, bo.p[0][0], bo.p[0][1],
+                                    bo.p[0][2] + bo.radius, pr, sw, sh, hx2, hy2)) {
                                 float rr = sqrtf((hx2 - hx) * (hx2 - hx) +
                                                  (hy2 - hy) * (hy2 - hy));
                                 if (rr > 1.5f && rr < 60.0f) c.headR = rr;
@@ -770,7 +811,378 @@ static DWORD WINAPI DataThread(LPVOID)
     return 0;
 }
 
-// ================= 手雷抬角闭环线程 =================
+static bool MatOK(const float* f)
+{
+    for (int r = 0; r < 3; r++) {
+        const float* v = f + r * 4;
+        float n = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        if (n < 0.85f || n > 1.15f) return false;
+    }
+    const float* r0 = f + 0;
+    const float* r1 = f + 4;
+    const float* r2 = f + 8;
+    float d01 = r0[0] * r1[0] + r0[1] * r1[1] + r0[2] * r1[2];
+    float d02 = r0[0] * r2[0] + r0[1] * r2[1] + r0[2] * r2[2];
+    float d12 = r1[0] * r2[0] + r1[1] * r2[1] + r1[2] * r2[2];
+    return fabsf(d01) < 0.2f && fabsf(d02) < 0.2f && fabsf(d12) < 0.2f;
+}
+
+static int FitShift(const float m[BONE_NB][12])
+{
+    int spread = 0;
+    for (int i = 0; i < BONE_NB; i++) {
+        float x = m[i][3], y = m[i][7], z = m[i][11];
+        if (x * x + y * y + z * z > 9.0f) spread++;
+    }
+    if (spread < 25) return -99;      /* 零填充块只有 0~4 根 */
+    int best = -1, bestS = -99;
+    for (int s = -4; s <= 4; s++) {
+        if (s + 32 >= BONE_NB) continue;
+        int score = 0;
+        if (fabsf(m[s][11]) <= 3.0f) score++;
+        if (m[s + 12][11] > m[s + 11][11] && m[s + 11][11] > m[s + 4][11])
+            score += 2;
+        if (m[s + 27][11] > m[s + 28][11] && m[s + 28][11] > m[s + 29][11])
+            score += 2;
+        if (m[s + 30][11] > m[s + 31][11] && m[s + 31][11] > m[s + 32][11])
+            score += 2;
+        float span = m[s + 12][11] - m[s + 29][11];
+        if (span >= 30.0f && span <= 80.0f) score++;
+        if (score > best) { best = score; bestS = s; }
+    }
+    return (best >= 6) ? bestS : -99;
+}
+
+static float SegLen(const float m[BONE_NB][12], int s, int a, int b)
+{
+    float dx = m[s + a][3] - m[s + b][3];
+    float dy = m[s + a][7] - m[s + b][7];
+    float dz = m[s + a][11] - m[s + b][11];
+    return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
+static bool SkelSane(const float m[BONE_NB][12], int s)
+{
+    if (s < 0 || s + 32 >= BONE_NB) return false;
+    float head = m[s + 12][11], neck = m[s + 11][11], hip = m[s + 4][11];
+    float la = m[s + 29][11], ra = m[s + 32][11];
+    if (head < 35.0f || head > 70.0f) return false;
+    if (!(head > neck && neck > hip)) return false;
+    if (la < 0.0f || la > 10.0f || ra < 0.0f || ra > 10.0f) return false;
+    if (fabsf(la - ra) > 6.0f) return false;
+    if (SegLen(m, s, 12, 11) < 3.0f || SegLen(m, s, 12, 11) > 22.0f)
+        return false;
+    if (SegLen(m, s, 27, 28) < 12.0f || SegLen(m, s, 27, 28) > 30.0f)
+        return false;
+    if (SegLen(m, s, 28, 29) < 12.0f || SegLen(m, s, 28, 29) > 30.0f)
+        return false;
+    if (SegLen(m, s, 30, 31) < 12.0f || SegLen(m, s, 30, 31) > 30.0f)
+        return false;
+    if (SegLen(m, s, 31, 32) < 12.0f || SegLen(m, s, 31, 32) > 30.0f)
+        return false;
+    return true;
+}
+
+static float YawOf(const float m[BONE_NB][12], int s)
+{
+    const float* f = m[s + 12];
+    float x = f[4], z = f[6];
+    if (fabsf(x) < 1e-6f && fabsf(z) < 1e-6f) {
+        f = m[s + 4];
+        x = f[4]; z = f[6];
+    }
+    float a = atan2f(z, x) * 180.0f / 3.14159265f;
+    if (a < 0.0f) a += 360.0f;
+    return a;
+}
+
+static const unsigned long long kReqMagic = 0x31304452ULL;   /* 'RD01' */
+
+/* 批量读驱动：一次请求里塞多段，返回每段是否读到 */
+static bool DrvBatch(const unsigned long long* addrs, const unsigned* lens,
+                     int n, BYTE* const* outs, unsigned* got)
+{
+    if (n <= 0 || n > 128) return false;
+    char req[8192];
+    int w = sprintf_s(req, "rdm %d", n);
+    for (int i = 0; i < n; i++)
+        w += sprintf_s(req + w, sizeof(req) - w, " %llX %u", addrs[i], lens[i]);
+    strcat_s(req, "\r\n");
+
+    for (int attempt = 0; attempt < 40; attempt++) {
+        HANDLE h = CreateFileA("C:\\ProgramData\\sc_req.tmp", GENERIC_WRITE,
+                               0, nullptr, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) { Sleep(2); continue; }
+        DWORD wr = 0;
+        WriteFile(h, req, (DWORD)strlen(req), &wr, nullptr);
+        CloseHandle(h);
+        if (!MoveFileExA("C:\\ProgramData\\sc_req.tmp",
+                         "C:\\ProgramData\\sc_req.txt",
+                         MOVEFILE_REPLACE_EXISTING)) {
+            Sleep(2);
+            continue;
+        }
+        break;
+    }
+
+    for (int t = 0; t < 300; t++) {
+        HANDLE r = CreateFileA("C:\\ProgramData\\sc_rd.bin", GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (r == INVALID_HANDLE_VALUE) { Sleep(1); continue; }
+        DWORD sz = GetFileSize(r, nullptr);
+        if (sz < 8) { CloseHandle(r); Sleep(1); continue; }
+        BYTE* buf = (BYTE*)malloc(sz);
+        DWORD rd = 0;
+        if (buf) ReadFile(r, buf, sz, &rd, nullptr);
+        CloseHandle(r);
+        if (!buf) return false;
+        unsigned magic = 0, cnt = 0;
+        if (rd >= 8) { memcpy(&magic, buf, 4); memcpy(&cnt, buf + 4, 4); }
+        if (magic == (unsigned)kReqMagic && (int)cnt == n) {
+            size_t pos = 8;
+            bool ok = true;
+            for (int i = 0; i < n; i++) {
+                if (pos + 4 > rd) { ok = false; break; }
+                unsigned seg = 0;
+                memcpy(&seg, buf + pos, 4);
+                pos += 4;
+                if (pos + seg > rd) { ok = false; break; }
+                got[i] = seg;
+                if (seg && outs[i] && seg <= lens[i])
+                    memcpy(outs[i], buf + pos, seg);
+                pos += seg;
+            }
+            free(buf);
+            if (ok) return true;
+        } else {
+            free(buf);
+        }
+        Sleep(1);
+    }
+    return false;
+}
+/* 扫描一块内存，找出其中的骨骼数组（连续段 + 对齐偏移 + 几何自检） */
+static void ScanBlock(const BYTE* buf, unsigned len, unsigned long long base)
+{
+    int n = (int)(len / BONE_STEPS);
+    if (n <= 0) return;
+    static char ok[8192];
+    if (n > (int)sizeof(ok)) n = (int)sizeof(ok);
+    for (int i = 0; i < n; i++)
+        ok[i] = MatOK((const float*)(buf + (size_t)i * BONE_STEPS)) ? 1 : 0;
+
+    int i = 0;
+    while (i < n) {
+        if (!ok[i]) { i++; continue; }
+        int j = i;
+        while (j < n && ok[j]) j++;
+        if (j - i >= BONE_NB) {
+            for (int k = 0; k + BONE_NB <= j - i; k++) {
+                static float m[BONE_NB][12];
+                memcpy(m, buf + (size_t)(i + k) * BONE_STEPS, sizeof(m));
+                int s = FitShift(m);
+                if (s == -99) continue;
+                if (!SkelSane(m, s)) break;
+                float y = YawOf(m, s);
+                if (y == y) {
+                    unsigned long long addr = base +
+                        (unsigned long long)(i + k + s) * BONE_STEPS;
+                    LONG cnt = g_boneArrN;
+                    bool dup = false;
+                    for (int q = 0; q < cnt && q < BONE_MAXARR; q++)
+                        if (g_boneArr[q].addr == addr) { dup = true; break; }
+                    if (!dup && cnt < BONE_MAXARR) {
+                        g_boneArr[cnt].addr = addr;
+                        g_boneArr[cnt].yaw = y;
+                        InterlockedIncrement(&g_boneArrN);
+                    }
+                }
+                break;
+            }
+        }
+        i = j;
+    }
+}
+
+/* 内置喂骨器线程：每轮一次驱动往返，携带扫描块 + yaw + 护甲 + 候选数组 */
+static DWORD WINAPI BoneThread(LPVOID)
+{
+    Log("bone thread start");
+    BYTE* chunk = (BYTE*)malloc(BONE_CHUNK);
+    if (!chunk) return 0;
+    static BYTE arrBuf[4][BONE_STEPS * BONE_NB];
+    static unsigned long long pendArr[4] = { 0, 0, 0, 0 };
+    static unsigned long long pendEnt[4] = { 0, 0, 0, 0 };
+    static int pendN = 0;
+    static BYTE yawBuf[BONE_MAXPLAYER][16];
+    static BYTE shBuf[BONE_MAXPLAYER][8];
+
+    while (g_running) {
+        unsigned long long eInst[BONE_MAXPLAYER];
+        float eX[BONE_MAXPLAYER], eY[BONE_MAXPLAYER], eZ[BONE_MAXPLAYER];
+        int ne = 0;
+        if (g_shm && !g_shmBad) {
+            LONG s0 = g_shm->Seq;
+            if (!(s0 & 1)) {
+                unsigned cnt = g_shm->Count;
+                if (cnt > SHM_MAXENT) cnt = SHM_MAXENT;
+                for (unsigned i = 0; i < cnt && ne < BONE_MAXPLAYER; i++) {
+                    const SHM_ENT& e = g_shm->Ent[i];
+                    if (e.Kind != 0 || e.Hp <= 0) continue;
+                    eInst[ne] = e.Inst; eX[ne] = e.X; eY[ne] = e.Y;
+                    eZ[ne] = e.Z; ne++;
+                }
+            }
+        }
+        if (ne == 0) { Sleep(50); continue; }
+
+        unsigned long long addrs[1 + 2 * BONE_MAXPLAYER + 4];
+        unsigned lens[1 + 2 * BONE_MAXPLAYER + 4];
+        BYTE* outs[1 + 2 * BONE_MAXPLAYER + 4];
+        unsigned got[1 + 2 * BONE_MAXPLAYER + 4];
+        int nop = 0;
+
+        unsigned long long lo = kScanWin[g_scanWin][0];
+        unsigned long long hi = kScanWin[g_scanWin][1];
+        if (g_scanAddr + BONE_CHUNK > hi) {
+            g_scanWin = (g_scanWin + 1) % 2;
+            g_scanAddr = kScanWin[g_scanWin][0];
+            lo = kScanWin[g_scanWin][0];
+            hi = kScanWin[g_scanWin][1];
+        }
+        unsigned clen = (unsigned)(hi - g_scanAddr);
+        if (clen > BONE_CHUNK) clen = BONE_CHUNK;
+        if (clen < 0x2000) { Sleep(5); continue; }
+        addrs[nop] = g_scanAddr; lens[nop] = clen; outs[nop] = chunk; nop++;
+
+        for (int i = 0; i < ne; i++) {
+            addrs[nop] = eInst[i] + 0x390; lens[nop] = 12;
+            outs[nop] = yawBuf[i]; nop++;
+            addrs[nop] = eInst[i] + 0x18C; lens[nop] = 8;
+            outs[nop] = shBuf[i]; nop++;
+        }
+        int base = nop;
+        for (int i = 0; i < pendN; i++) {
+            addrs[nop] = pendArr[i]; lens[nop] = BONE_STEPS * BONE_NB;
+            outs[nop] = arrBuf[i]; nop++;
+        }
+
+        if (!DrvBatch(addrs, lens, nop, outs, got)) { Sleep(20); continue; }
+
+        ScanBlock(chunk, got[0], addrs[0]);
+        g_scanAddr += (clen > 0x2000 ? clen - 0x2000 : clen);
+
+        float eyaw[BONE_MAXPLAYER];
+        for (int i = 0; i < ne; i++) {
+            eyaw[i] = -1.0f;
+            if (got[1 + i * 2] >= 12) {
+                float v[3];
+                memcpy(v, yawBuf[i], 12);
+                if (v[1] == v[1] && fabsf(v[1]) < 1e4f) eyaw[i] = v[1];
+            }
+        }
+
+        /* 上一轮的匹配：把读到的数组算成关节 */
+        BoneOut out[BONE_MAXPLAYER];
+        int no = 0;
+
+        /* 先给每具身体发一条（护甲与骨骼独立）：没有骨骼也要有护甲 */
+        for (int i = 0; i < ne && no < BONE_MAXPLAYER; i++) {
+            BoneOut& o = out[no++];
+            o.inst = eInst[i];
+            o.valid = false;
+            o.radius = 0.0f;
+            o.shield = 0;
+            o.shieldMax = 0;
+            if (got[2 + i * 2] >= 8) memcpy(&o.shield, shBuf[i], 8);
+        }
+
+        for (int k = 0; k < pendN; k++) {
+            if (!got[base + k] || got[base + k] < BONE_STEPS * BONE_NB)
+                continue;
+            const float (*m)[12] = (const float(*)[12])arrBuf[k];
+            int s = FitShift(m);
+            if (s == -99 || !SkelSane(m, s)) continue;
+            int ei = -1, oi = -1;
+            for (int i = 0; i < ne; i++)
+                if (eInst[i] == pendEnt[k]) { ei = i; break; }
+            for (int i = 0; i < no; i++)
+                if (out[i].inst == pendEnt[k]) { oi = i; break; }
+            if (ei < 0 || oi < 0) continue;
+            BoneOut& o = out[oi];
+            o.valid = true;
+            for (int j = 0; j < BONE_JOINTS; j++) {
+                int idx = s + kJointIdx[j];
+                o.p[j][0] = eX[ei] + m[idx][3];
+                o.p[j][1] = eY[ei] + m[idx][7];
+                o.p[j][2] = eZ[ei] + m[idx][11];
+            }
+            float headz = m[s + kJointIdx[0]][11];
+            float topz = headz;
+            for (int i = 0; i < BONE_NB; i++)
+                if (m[i][11] > topz) topz = m[i][11];
+            float rr2 = topz - headz;
+            if (rr2 < 3.0f) rr2 = 3.0f;
+            if (rr2 > 9.0f) rr2 = 9.0f;
+            o.radius = rr2;
+        }
+        if (pendN > 0 || no > 0) {
+            AcquireSRWLockExclusive(&g_boneLock);
+            memcpy(g_boneOut, out, sizeof(BoneOut) * no);
+            InterlockedExchange(&g_boneOutN, no);
+            ReleaseSRWLockExclusive(&g_boneLock);
+        }
+
+        /* 本轮重新匹配：yaw 最近且 1:1 */
+        {
+            LONG cnt = g_boneArrN;
+            char usedE[BONE_MAXPLAYER] = { 0 };
+            char usedA[BONE_MAXARR] = { 0 };
+            int pn = 0;
+            for (int round = 0; round < 4 && pn < 4; round++) {
+                float bestD = 1e9f; int bi = -1, bj = -1;
+                for (int i = 0; i < ne; i++) {
+                    if (usedE[i] || eyaw[i] < 0.0f) continue;
+                    for (int j = 0; j < cnt && j < BONE_MAXARR; j++) {
+                        if (usedA[j]) continue;
+                        float d = fabsf(fmodf(g_boneArr[j].yaw - eyaw[i] + 540.0f,
+                                              360.0f) - 180.0f);
+                        if (d < bestD) { bestD = d; bi = i; bj = j; }
+                    }
+                }
+                if (bi < 0 || bestD > 8.0f) break;
+                usedE[bi] = 1; usedA[bj] = 1;
+                pendArr[pn] = g_boneArr[bj].addr;
+                pendEnt[pn] = eInst[bi];
+                pn++;
+            }
+            pendN = pn;
+        }
+
+        InterlockedIncrement(&g_boneFrames);
+        {
+            static DWORD lastHb = 0;
+            DWORD now = GetTickCount();
+            if (now - lastHb > 3000) {
+                lastHb = now;
+                Log("bone arr=%ld pend=%d scan=0x%llX win=%d out=%d "
+                    "i0=0x%llX v=%d sh=%d/%d",
+                    g_boneArrN, pendN, g_scanAddr, g_scanWin, no,
+                    no > 0 ? out[0].inst : 0ULL,
+                    no > 0 ? (int)out[0].valid : -1,
+                    no > 0 ? out[0].shield : -1,
+                    no > 0 ? out[0].shieldMax : -1);
+            }
+        }
+        Sleep(1);
+    }
+    free(chunk);
+    Log("bone thread exit");
+    return 0;
+}
+
 static void InjectMouseDy(int dy)
 {
     INPUT in;
@@ -801,6 +1213,19 @@ static DWORD WINAPI NadeThread(LPVOID)
         if (GetForegroundWindow() != g_game) {
             /* 失去前台立刻停手，避免把视角拖到别处 */
             haveLast = false;
+            Sleep(4);
+            continue;
+        }
+
+        /* 与 nade-agent.cmd 一致：必须按住 Shift + 左键才抬角，
+         * 松开立即停止（naim.c 里的门控同样是 0x10 + 0x01）。 */
+        bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+        bool lmb   = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+        if (!(shift && lmb)) {
+            if (haveLast) {
+                Log("nade RELEASE");
+                haveLast = false;
+            }
             Sleep(4);
             continue;
         }
@@ -1383,6 +1808,8 @@ int main(int argc, char** argv)
     // 数据线程：独立于渲染，锁 60Hz
     DeleteFileA(NADE_TARGET_FILE);   /* 旧版 naim 的输入文件，废弃 */
     HANDLE th = CreateThread(nullptr, 0, DataThread, nullptr, 0, nullptr);
+    HANDLE thBone = CreateThread(nullptr, 0, BoneThread, nullptr, 0, nullptr);
+    if (!thBone) Log("bone thread create failed");
     HANDLE thNade = CreateThread(nullptr, 0, NadeThread, nullptr, 0, nullptr);
     if (!th) Log("data thread create failed");
     if (!thNade) Log("nade thread create failed");
