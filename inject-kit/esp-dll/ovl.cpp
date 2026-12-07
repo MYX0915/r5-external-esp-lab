@@ -1682,30 +1682,62 @@ static void DrawFrame()
             } else {                long cvx = g_w / 2;
                 long cvy = g_h / 2;
 
-                /* 还没锁定就先按准星选一个 */
+                /* 还没锁定就先选一个目标 */
                 if (!g_nadeLockValid) {
+                    /* 选目标：优先「准星压在敌方方框内」，否则退化为「方位角最近」。
+                     * 后者用的是全量实体坐标（g_entPos），不依赖是否被绘制——
+                     * 这就是原版「取自己和对方坐标来算」的做法，
+                     * 靶场里那些没显示方框/没被绘制的假人也能锁到。 */
                     int best = -1;
-                    float bestArea = 1e18f;
-                    for (int i = 0; i < n; i++) {
-                        const DrawCmd& d = local[i];
-                        if (!d.enemy) continue;
-                        if (cvx < d.x0 || cvx > d.x1) continue;
-                        if (cvy < d.y0 || cvy > d.y1) continue;
-                        float area = (d.x1 - d.x0) * (d.y1 - d.y0);
-                        if (area < bestArea) { bestArea = area; best = i; }
-                    }
-                    if (best < 0) {
-                        static DWORD lastNoT = 0;
-                        DWORD nT = GetTickCount();
-                        if (nT - lastNoT > 1000) {
-                            lastNoT = nT;
-                            Log("nade keys held, crosshair not on an enemy box");
+                    {
+                        float bestArea = 1e18f;
+                        for (int i = 0; i < n; i++) {
+                            const DrawCmd& d = local[i];
+                            if (!d.enemy) continue;
+                            if (cvx < d.x0 || cvx > d.x1) continue;
+                            if (cvy < d.y0 || cvy > d.y1) continue;
+                            float area = (d.x1 - d.x0) * (d.y1 - d.y0);
+                            if (area < bestArea) { bestArea = area; best = i; }
                         }
-                    }
-                    if (best >= 0) {
-                        g_nadeLockInst = local[best].inst;
-                        InterlockedExchange(&g_nadeLockValid, 1);
-                        Log("nade LOCK inst=0x%llX", g_nadeLockInst);
+                        if (best >= 0) {
+                            g_nadeLockInst = local[best].inst;
+                            InterlockedExchange(&g_nadeLockValid, 1);
+                            Log("nade LOCK(box) inst=0x%llX", g_nadeLockInst);
+                        } else {
+                            /* 方位角 + 俯仰角最近的全量实体 */
+                            float bestD = 1e9f;
+                            unsigned long long pick = 0;
+                            AcquireSRWLockShared(&g_entPosLock);
+                            int en = g_entPosN;
+                            for (int i = 0; i < en; i++) {
+                                float dx = g_entPos[i].x - g_lastCam[0];
+                                float dy = g_entPos[i].y - g_lastCam[1];
+                                float dz = g_entPos[i].z - g_lastCam[2];
+                                float hd = sqrtf(dx * dx + dy * dy);
+                                if (hd < 100.0f) continue;
+                                float brg = atan2f(dy, dx) * 180.0f /
+                                            3.14159265f;
+                                float off = fmodf(brg -
+                                                  g_lastAng[1] + 540.0f,
+                                                  360.0f) - 180.0f;
+                                if (fabsf(off) > 12.0f) continue;
+                                float elev = atan2f(dz, hd) * 180.0f /
+                                             3.14159265f;
+                                if (fabsf(elev) > 35.0f) continue;
+                                float d2 = fabsf(off) + fabsf(elev) * 0.3f;
+                                if (d2 < bestD) {
+                                    bestD = d2;
+                                    pick = g_entPos[i].inst;
+                                }
+                            }
+                            ReleaseSRWLockShared(&g_entPosLock);
+                            if (pick) {
+                                g_nadeLockInst = pick;
+                                InterlockedExchange(&g_nadeLockValid, 1);
+                                Log("nade LOCK(bearing) inst=0x%llX off=%.1f",
+                                    pick, bestD);
+                            }
+                        }
                     }
                 }
 
@@ -1727,6 +1759,13 @@ static void DrawFrame()
                     ReleaseSRWLockShared(&g_entPosLock);
 
                     if (!tgtFound) {
+                        static DWORD lastLost = 0;
+                        DWORD lt = GetTickCount();
+                        if (lt - lastLost > 1000) {
+                            lastLost = lt;
+                            Log("nade lock lost: inst=0x%llX not in g_entPos "
+                                "(n=%ld)", g_nadeLockInst, g_entPosN);
+                        }
                         InterlockedExchange(&g_nadeLockValid, 0);
                         InterlockedExchange(&g_nadeTargetValid, 0);
                     } else {
@@ -1745,6 +1784,17 @@ static void DrawFrame()
                         float pitch = -(float)(atan2(B, A) * 180.0 /
                                                3.14159265358979);
                         float missM = (reqV - g_nadeV0) * T * 0.01905f;
+                        {
+                            static DWORD lastS = 0;
+                            DWORD st = GetTickCount();
+                            if (st - lastS > 1000) {
+                                lastS = st;
+                                Log("nade solve D=%.0fu(%.1fm) dz=%.0f "
+                                    "reqV=%.0f reach=%d pitch=%.1f miss=%.2f",
+                                    D, D / 39.37f, dz, reqV, (int)reach,
+                                    pitch, missM);
+                            }
+                        }
 
                         g_nadeLockPitch = pitch;
                         InterlockedExchange(&g_nadeLockReach, reach ? 1 : 0);
