@@ -18249,3 +18249,126 @@ scanptr 0x<target>
    堆分配顺序随对象创建销毁和碎片乱序，换局/角色进出场景就错位，
    只能作为肉眼调试的临时手段，不做正式实现
 ```
+
+---
+
+## 226. 外部资料核对：骨骼读取的正确写法（2026-12-07 17:35）
+
+### 226.1 来源
+
+```
+https://github.com/TheRealJoelmatic/apex-matic
+  C++ / 2549 KB / 75 文件 / 最后更新 2026-07-26
+  GameVersion v3.0.77.28（比本项目构建新）
+  含 modules/features/bones.h、offsets.h
+
+https://kytech.cloud/blog/reverse-engineering-apex-legends
+  Season 25 逆向流程文章，含 VP 矩阵与实体表结构
+```
+
+### 226.2 apex-matic 的骨骼读取代码（关键）
+
+```cpp
+inline Vector3D GetEntityBasePosition(uintptr_t pEntityBase)
+{
+    return Read<Vector3D>(pEntityBase + OFF_LOCAL_ORIGIN);
+}
+
+inline Vector3D GetEntityBonePosition(uintptr_t pEntityBase, uint32_t dwBoneId)
+{
+    uintptr_t pBone = Read<uintptr_t>(pEntityBase + OFF_BONES);
+    Matrix3x4 matBonePosition = Read<Matrix3x4>(pBone + (dwBoneId * 0x30));
+    Vector3D vecBonePosition = { matBonePosition.matrix[0][3],
+                                 matBonePosition.matrix[1][3],
+                                 matBonePosition.matrix[2][3] };
+    return GetEntityBasePosition(pEntityBase).Add(vecBonePosition);
+}
+```
+
+三个结论：
+
+```
+① 骨骼矩阵数组的指针直接在实体结构体里（偏移 OFF_BONES）
+② 矩阵步长 0x30，平移分量在 matrix[0][3] / [1][3] / [2][3] = +0x0C/+0x1C/+0x2C
+③ 世界坐标 = 实体原点 + 骨骼矩阵平移   ← 与第 225 节实验得出的
+   「脚部锚定放置」完全一致，模型空间即相对实体原点的偏移
+```
+
+### 226.3 对应偏移（v3.0.77.28）
+
+```cpp
+constexpr long OFF_BONES        = 0x0db0 + 0x48;   // = 0xDF8，骨骼数组指针
+constexpr long OFF_LOCAL_ORIGIN = 0x017c;          // m_vecAbsOrigin
+constexpr long OFF_STUDIOHDR    = 0x1000;          // CBaseAnimating!m_pStudioHdr
+constexpr long OFF_HEALTH       = 0x0328;          // m_iHealth
+constexpr long OFF_TEAM_NUMBER  = 0x0338;          // m_iTeamNum
+constexpr long OFF_VIEW_ANGLES  = 0x2534 - 0x14;   // = 0x2520
+constexpr long OFF_PUNCH_ANGLES = 0x2438;          // m_vecPunchWeapon_Angle
+constexpr long OFF_ENTITY_LIST  = 0x1f15ec8;
+constexpr long OFF_VIEWMATRIX   = 0x11a350;
+constexpr long OFF_LIFE_STATE   = 0x0690;
+constexpr long OFF_ZOOMING      = 0x1be1;
+constexpr long OFF_SQUAD_ID     = 0x0344;
+```
+
+### 226.4 与本项目历史尝试的对照
+
+`OFF_BONES` 三个来源给出的值都不同：
+
+```
+UC 帖子（本项目第 211 节试过）     m_nForceBone 0xDB8 -> 骨骼数组 0xE00
+本项目偏移表 refs/apex-offsets     m_nForceBone 0xDA0 -> 推测 0xDE8
+apex-matic v3.0.77.28              m_nForceBone 0xDB0 -> 骨骼数组 0xDF8  ★
+```
+
+**0xDF8 从未试过。** 第 211 节的结论「m_nForceBone 已漂移、骨骼不可达」
+是基于 0xDB8 得出的，需要按 0xDF8 重新验证。
+
+同理 `OFF_STUDIOHDR` 也存在两个值：
+
+```
+本项目实测并验证过    entity + 0xFD0 -> mid, mid + 0x08 = studiohdr   （第 222 节）
+apex-matic            entity + 0x1000 -> model, model + 0x08 = studiohdr
+```
+
+两者可能指向不同的对象（一个是 CStudioHdr 包装，一个是别的），
+不影响 0xFD0 的结果，但 0x1000 值得对着看一眼。
+
+### 226.5 hitbox 到骨骼的映射（uint16 压缩偏移）
+
+apex-matic 的 `GetBonePositionByHitBox` 与 UC 帖子的写法一致：
+
+```cpp
+uint64_t Model      = Read<uint64_t>(pEntityBase + OFF_STUDIOHDR);
+uint64_t StudioHdr  = Read<uint64_t>(Model + 0x8);
+uint16_t HitboxCache= Read<uint16_t>(StudioHdr + 0x34);
+uint64_t HitBoxsArray = StudioHdr + ((HitboxCache & 0xFFFE) << (4 * (HitboxCache & 1)));
+uint16_t IndexCache = Read<uint16_t>(HitBoxsArray + 0x4);
+int HitboxIndex     = ((IndexCache & 0xFFFE) << (4 * (IndexCache & 1)));
+uint16_t Bone       = Read<uint16_t>(HitBoxsArray + HitboxIndex + (ID * 0x20));
+```
+
+即：`offset = (value & 0xFFFE) << (4 * (value & 1))` 这个压缩编码规则，
+在两份独立资料里都出现，可作为解析 studiohdr 各子表的通用规则。
+
+### 226.6 kytech 文章里不适用于本构建的部分
+
+```
+VP 矩阵 module+0x2B0C1000     超出模块范围，读不到
+m_vecViewAngles 0x2470        读出 (-0.437,0.728,0.528)，不是角度
+m_iHealth 0x328 / Team 0x44C  与本项目定位到的字段不符
+```
+
+结论：kytech 是 S25 构建，具体偏移一律不可移植；只有
+「RTTI 找类 → 局部玩家 → 实体表 → 逐字段」这套方法论有价值。
+
+### 226.7 下一步
+
+```
+① 映射 gen=35（含 scanptr），已完成
+② 开游戏进训练场，验证 entity + 0xDF8 是否为骨骼数组指针
+   若是：直接拿到 实体 -> 骨骼数组，第 225 节的 scanptr 反查可以不做
+   若否：再用 scanptr 反查骨骼数组的拥有者
+③ 验证通过后，按 世界 = 实体原点 + 矩阵平移 计算骨骼世界坐标
+④ 从 studiohdr 的 uint16 表解析父子关系，画连线
+```
