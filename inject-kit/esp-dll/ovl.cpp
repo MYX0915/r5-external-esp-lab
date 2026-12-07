@@ -240,7 +240,8 @@ static const float NADE_OFF   = 40.0f;     /* 出手点相对相机前移 */
  *   px   = diff * pxPerDeg，单次夹在 ±maxStep
  *   SendInput 注入一次位移；|diff| <= 0.15 停止
  *   pxPerDeg 用「上次注入量 / 实际变化」自校准（EMA 0.12） */
-static bool  g_nadeAuto   = true;
+static bool  g_nadeAuto   = true;   /* 内置抬角：用 shm 实时实体坐标，默认开启 */
+static bool  g_boneScan   = true;   /* 内置骨骼扫描开关 */
 /* 可在 INSERT 菜单里实时标定的物理量。
  * 默认值取自 11-25 的 SkyNade 实测标定（提交 2933832 / 8307ebb）：
  *   引信 4.0s、重力≈734、命中初速≈1490（先设 1550 实测飞过头 4.2m 后修正）。
@@ -1143,11 +1144,31 @@ static DWORD WINAPI BoneThread(LPVOID)
         InterlockedIncrement(&g_boneFrames);
         /* 扫描节流：每个请求都是 256KB 的堆拷贝，跑满会把驱动推送线程挤住，
          * 直接表现就是手雷抬角卡顿（实测推送掉到 0~1Hz）。
-         * 瞄准期间（Shift+左键）完全暂停扫描，保证 100Hz 推送不被打断。 */
+         * 瞄准期间（Shift+左键）完全暂停扫描，保证 125Hz 推送不被打断。
+         * 另外：如果外部 nade-agent/naim 在跑（naim_status.txt 持续刷新），
+         * 也把扫描放到很慢，避免和它的 findteam/feed 请求抢驱动。 */
         {
             bool aiming = ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) &&
                           ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
-            Sleep(aiming ? 120 : 60);
+            bool agentRunning = false;
+            {
+                WIN32_FILE_ATTRIBUTE_DATA fa;
+                if (GetFileAttributesExA("C:\\ProgramData\\naim_status.txt",
+                                         GetFileExInfoStandard, &fa)) {
+                    LARGE_INTEGER t, now;
+                    t.LowPart = fa.ftLastWriteTime.dwLowDateTime;
+                    t.HighPart = (LONG)fa.ftLastWriteTime.dwHighDateTime;
+                    GetSystemTimeAsFileTime((FILETIME*)&now);
+                    unsigned long long age = (unsigned long long)
+                        (now.QuadPart - t.QuadPart) / 10000000ULL;
+                    if (age < 5ULL) agentRunning = true;
+                }
+            }
+            DWORD wait = 60;
+            if (!g_boneScan) wait = 400;
+            else if (aiming) wait = 200;
+            else if (agentRunning) wait = 200;
+            Sleep(wait);
         }
         {
             static DWORD lastHb = 0;
@@ -1806,6 +1827,9 @@ static void DrawFrame()
         ImGui::Checkbox("真实骨骼", &g_bones);
         ImGui::Checkbox("高抛雷预览(悬浮)", &g_nadePreview);
         ImGui::Checkbox("高抛雷自动抬角", &g_nadeAuto);
+        ImGui::Checkbox("内置骨骼扫描", &g_boneScan);
+        ImGui::TextDisabled("瞄准建议交给 nade-agent.cmd（原版流程），");
+        ImGui::TextDisabled("两边同时开会互相抢驱动，表现为卡顿");
         ImGui::Text("手雷参数（按当前版本标定）");
         ImGui::SliderFloat("v0", &g_nadeV0, 900.0f, 1800.0f, "%.0f");
         ImGui::SliderFloat("引信", &g_nadeFuse, 2.5f, 5.0f, "%.2f s");
