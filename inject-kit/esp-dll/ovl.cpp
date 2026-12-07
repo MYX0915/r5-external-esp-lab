@@ -1628,22 +1628,34 @@ static void DrawFrame()
                         float dx = tgt->wX - g_lastCam[0];
                         float dy = tgt->wY - g_lastCam[1];
                         float dz = tgt->wZ - g_lastCam[2];
-                        /* 解算：fuse（引信到期瞬间落地）。
-                         * 参数可在 INSERT 菜单里实时调，方便按当前版本标定：
-                         *   v0/fuse/offset 决定解算本身，rangeScale 直接缩放射程
-                         *   （游戏投掷速度是固定的，reqV<v0 时水平分量偏大会扔过头，
-                         *    把 rangeScale 调小即可把落点拉回来）。 */
+                        /* 角度反解：保证「引信到期那一刻，水平距离正好等于 D」。
+                         *
+                         * 旧的 fuse 解算用的是 atan2(B,A)，它算的是方向，
+                         * 隐含假设出手速度等于 reqV；而游戏出手速度是固定值 v0，
+                         * 于是水平分量偏大 v0/reqV 倍 -> 落点超过目标（飞过头顶）。
+                         *
+                         * 现在直接按固定速度反解：
+                         *     cos(theta) = D / (v0 * T)      -> theta = acos(...)
+                         *     pitch      = -theta
+                         * 水平落点因此永远准确；剩余误差只体现在高度上：
+                         *     hEnd = v0*sin(theta)*T - 0.5*g*T^2 - dz
+                         * hEnd≈0 表示正好在目标头顶爆炸，也就是 v0 标定正确。 */
                         float D = sqrtf(dx * dx + dy * dy) - g_nadeOffset;
                         if (D < 1.0f) D = 1.0f;
                         D *= g_nadeRangeScale;
-                        float dzAdj = dz + g_nadeHeadUp;
-                        float A = D / g_nadeFuse;
-                        float B = (dzAdj + 0.5f * NADE_G * g_nadeFuse * g_nadeFuse)
-                                  / g_nadeFuse;
-                        float reqV = sqrtf(A * A + B * B);
-                        bool reach = (reqV <= g_nadeV0 + 0.1f);
-                        float pitch = -(float)(atan2(B, A) * 180.0 /
-                                               3.14159265358979);
+                        float T = g_nadeFuse;
+                        float reach = (D <= g_nadeV0 * T);
+                        float theta = 3.14159265f * 0.5f;
+                        if (reach) {
+                            float c = D / (g_nadeV0 * T);
+                            if (c > 1.0f) c = 1.0f;
+                            if (c < -1.0f) c = -1.0f;
+                            theta = acosf(c);
+                        }
+                        float pitch = -(theta * 180.0f / 3.14159265f);
+                        float hEnd = g_nadeV0 * sinf(theta) * T -
+                                     0.5f * NADE_G * T * T - dz;
+
                         g_nadeLockPitch = pitch;
                         InterlockedExchange(&g_nadeLockReach, reach ? 1 : 0);
                         if (reach) {
@@ -1654,9 +1666,9 @@ static void DrawFrame()
                         }
 
                         char buf[96];
-                        sprintf_s(buf, "%s %.1fdeg %.1fm reqV=%.0f",
-                                  reach ? "FUSE" : "OUT", pitch,
-                                  D / 39.37f, reqV);
+                        sprintf_s(buf, "%s %.1fdeg %.1fm  h=%+.1fm",
+                                  reach ? "AIM" : "OUT", pitch,
+                                  D / 39.37f, hEnd / 39.37f);
                         dl->AddText(ImVec2(tgt->x0, tgt->y0 - 30.0f),
                                     reach ? IM_COL32(120, 255, 140, 230)
                                           : IM_COL32(255, 110, 110, 220), buf);
