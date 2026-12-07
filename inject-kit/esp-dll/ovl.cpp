@@ -214,7 +214,9 @@ static float g_offX     = 0.0f;   /* no longer needed */    // 解算结果：FO
 static float g_halfW    = 16.0f;   // synthetic AABB half width (world units)
 static float g_offY     = 0.0f;   /* no longer needed */    // 解算结果    // 屏幕纵向偏移像素 热键 PgUp/PgDn
 static float g_boxWR    = 0.45f;   // 方框宽高比 热键 [ ]
-static int   g_fpsCap   = 144;   /* 边框跟随：默认拉到 144（驱动推送 125Hz） */
+static int   g_fpsCap   = 144;
+/* 敌方边框/骨骼的提前量（秒）：补偿客户端插值造成的「慢半拍」 */
+static float g_lead = 0.15f;   /* 敌方边框提前量：坐标只有 2~3Hz，用它外推追上画面 */   /* 边框跟随：默认拉到 144（驱动推送 125Hz） */
 static bool  g_enemyBox = true;
 static bool  g_teamBox  = true;
 static bool  g_snap     = true;
@@ -649,9 +651,111 @@ static DWORD WINAPI DataThread(LPVOID)
                 ReleaseSRWLockExclusive(&g_entPosLock);
             }
 
+            /* 位置更新频率统计：确认「边框跟不上移动目标」到底是
+             * 驱动给的坐标更新慢，还是渲染慢。 */
+            {
+                static float prevX[SHM_MAXENT], prevY[SHM_MAXENT],
+                             prevZ[SHM_MAXENT];
+                static unsigned char havePrev[SHM_MAXENT] = { 0 };
+                static DWORD statMs2 = 0;
+                static int changes = 0;
+                static int maxPerEnt = 0;
+                static int entMaxIdx = -1;
+                static int perEnt[SHM_MAXENT] = { 0 };
+                int n2 = (int)cnt;
+                for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
+                    const SHM_ENT& e = snap.Ent[i];
+                    if (havePrev[i]) {
+                        float dx3 = e.X - prevX[i];
+                        float dy3 = e.Y - prevY[i];
+                        float dz3 = e.Z - prevZ[i];
+                        if (dx3 * dx3 + dy3 * dy3 + dz3 * dz3 > 0.01f) {
+                            changes++;
+                            perEnt[i]++;
+                        }
+                    }
+                    prevX[i] = e.X; prevY[i] = e.Y; prevZ[i] = e.Z;
+                    havePrev[i] = 1;
+                }
+                DWORD now2 = GetTickCount();
+                if (statMs2 == 0) statMs2 = now2;
+                if (now2 - statMs2 >= 2000) {
+                    double secs = (now2 - statMs2) / 1000.0;
+                    maxPerEnt = 0; entMaxIdx = -1;
+                    for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
+                        if (perEnt[i] > maxPerEnt) {
+                            maxPerEnt = perEnt[i];
+                            entMaxIdx = i;
+                        }
+                        perEnt[i] = 0;
+                    }
+                    Log("pos update %.1f Hz total, moving ent #%d %.1f Hz",
+                        changes / secs, entMaxIdx, maxPerEnt / secs);
+                    changes = 0;
+                    statMs2 = now2;
+                }
+            }
+
             for (unsigned i = 0; i < cnt; i++) {
                 const SHM_ENT& e = snap.Ent[i];
-                float dx = e.X - snap.Cam[0], dy = e.Y - snap.Cam[1], dz = e.Z - snap.Cam[2];
+
+                /* 提前量补偿：Apex 客户端渲染的位置比实体 m_vecOrigin 超前约
+                 * 100ms（插值），直接画 origin 会「慢半拍」。这里用相邻两帧的
+                 * 位移算出速度，再把绘制点前推 lead 秒，正好追上画面。 */
+                float ex = e.X, ey = e.Y, ez = e.Z;
+                {
+                    static struct { unsigned long long inst; float x, y, z;
+                                    float vx, vy, vz; DWORD t; bool init; }
+                        vel[SHM_MAXENT] = {};
+                    static int velNext = 0;
+                    DWORD nowMs = GetTickCount();
+                    int slot = -1;
+                    for (int k = 0; k < SHM_MAXENT; k++) {
+                        if (vel[k].init && vel[k].inst == e.Inst) {
+                            slot = k;
+                            break;
+                        }
+                    }
+                    if (slot < 0) {
+                        slot = velNext;
+                        velNext = (velNext + 1) % SHM_MAXENT;
+                        vel[slot].inst = e.Inst;
+                        vel[slot].x = e.X;
+                        vel[slot].y = e.Y;
+                        vel[slot].z = e.Z;
+                        vel[slot].vx = vel[slot].vy = vel[slot].vz = 0.0f;
+                        vel[slot].t = nowMs;
+                        vel[slot].init = true;
+                    } else {
+                        float dts = (nowMs - vel[slot].t) / 1000.0f;
+                        float ddx = e.X - vel[slot].x;
+                        float ddy = e.Y - vel[slot].y;
+                        float ddz = e.Z - vel[slot].z;
+                        if (dts > 0.004f &&
+                            (ddx * ddx + ddy * ddy + ddz * ddz) > 0.0004f) {
+                            /* 只在新位置出现时更新速度（坐标本身更新较慢），
+                             * 用 EMA 平滑，避免抖动 */
+                            float nvx = ddx / dts, nvy = ddy / dts,
+                                  nvz = ddz / dts;
+                            vel[slot].vx = vel[slot].vx * 0.4f + nvx * 0.6f;
+                            vel[slot].vy = vel[slot].vy * 0.4f + nvy * 0.6f;
+                            vel[slot].vz = vel[slot].vz * 0.4f + nvz * 0.6f;
+                            vel[slot].x = e.X;
+                            vel[slot].y = e.Y;
+                            vel[slot].z = e.Z;
+                            vel[slot].t = nowMs;
+                        }
+                    }
+                    if (e.Kind == 0 && g_lead > 0.0f) {
+                        ex += vel[slot].vx * g_lead;
+                        ey += vel[slot].vy * g_lead;
+                        ez += vel[slot].vz * g_lead;
+                    }
+                }
+
+                float dx = ex - snap.Cam[0], dy = ey - snap.Cam[1],
+                      dz = ez - snap.Cam[2];
+
                 float dist = sqrtf(dx * dx + dy * dy + dz * dz);
                 float distM = dist / 39.37f;
 
@@ -668,9 +772,9 @@ static DWORD WINAPI DataThread(LPVOID)
                 float px[8], py[8];
                 int g2 = 0;
                 for (int ci = 0; ci < 8; ci++) {
-                    float wx = e.X + ((ci & 1) ? hw : -hw);
-                    float wy = e.Y + ((ci & 2) ? hw : -hw);
-                    float wz = e.Z + ((ci & 4) ? g_entH : 0.0f);
+                    float wx = ex + ((ci & 1) ? hw : -hw);
+                    float wy = ey + ((ci & 2) ? hw : -hw);
+                    float wz = ez + ((ci & 4) ? g_entH : 0.0f);
                     if (W2S(snap.Cam, snap.Ang, wx, wy, wz, pr, sw, sh, px[g2], py[g2])) {
                         px[g2] += g_offX; py[g2] += g_offY;
                         g2++;
@@ -697,7 +801,7 @@ static DWORD WINAPI DataThread(LPVOID)
                     if (W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z, pr, sw, sh, fx2, fy2)) {
                         c.feetX = fx2 + g_offX; c.feetY = fy2 + g_offY;
                     } else { c.feetX = -1; c.feetY = -1; }
-                    if (W2S(snap.Cam, snap.Ang, e.X, e.Y, e.Z + g_entH, pr, sw, sh, hx2, hy2)) {
+                    if (W2S(snap.Cam, snap.Ang, ex, ey, ez + g_entH, pr, sw, sh, hx2, hy2)) {
                         c.headX = hx2 + g_offX; c.headY = hy2 + g_offY;
                     } else { c.headX = -1; c.headY = -1; }
                 }
@@ -706,7 +810,7 @@ static DWORD WINAPI DataThread(LPVOID)
                 c.distM = distM;
                 c.hp = e.Hp; c.team = e.Team; c.kind = e.Kind;
                 c.enemy = player;
-                c.wX = e.X; c.wY = e.Y; c.wZ = e.Z;
+                c.wX = ex; c.wY = ey; c.wZ = ez;
                 memcpy(c.name, e.Name, 24);
                 c.name[23] = 0;
 
@@ -1953,6 +2057,7 @@ static void DrawFrame()
         ImGui::SliderFloat("物资距离", &g_maxLoot, 20.0f, 300.0f, "%.0fm");
         ImGui::SliderFloat("线宽", &g_thick, 0.5f, 4.0f, "%.1f");
         ImGui::SliderInt("帧率上限", &g_fpsCap, 30, 240);
+        ImGui::SliderFloat("提前量(秒)", &g_lead, 0.0f, 0.60f, "%.3f");
         ImGui::Separator();
         ImGui::Text("INSERT 菜单  F1 调试  END 退出");
         ImGui::End();

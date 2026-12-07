@@ -1,0 +1,58 @@
+                const SHM_ENT& e = snap.Ent[i];
+
+                /* 提前量补偿：Apex 客户端渲染的位置比实体 m_vecOrigin 超前约
+                 * 100ms（插值），直接画 origin 会「慢半拍」。这里用相邻两帧的
+                 * 位移算出速度，再把绘制点前推 lead 秒，正好追上画面。 */
+                float ex = e.X, ey = e.Y, ez = e.Z;
+                {
+                    static struct { unsigned long long inst; float x, y, z;
+                                    float vx, vy, vz; DWORD t; bool init; }
+                        vel[SHM_MAXENT] = {};
+                    static int velNext = 0;
+                    DWORD nowMs = GetTickCount();
+                    int slot = -1;
+                    for (int k = 0; k < SHM_MAXENT; k++) {
+                        if (vel[k].init && vel[k].inst == e.Inst) {
+                            slot = k;
+                            break;
+                        }
+                    }
+                    if (slot < 0) {
+                        slot = velNext;
+                        velNext = (velNext + 1) % SHM_MAXENT;
+                        vel[slot].inst = e.Inst;
+                        vel[slot].x = e.X;
+                        vel[slot].y = e.Y;
+                        vel[slot].z = e.Z;
+                        vel[slot].vx = vel[slot].vy = vel[slot].vz = 0.0f;
+                        vel[slot].t = nowMs;
+                        vel[slot].init = true;
+                    } else {
+                        float dts = (nowMs - vel[slot].t) / 1000.0f;
+                        float ddx = e.X - vel[slot].x;
+                        float ddy = e.Y - vel[slot].y;
+                        float ddz = e.Z - vel[slot].z;
+                        if (dts > 0.004f &&
+                            (ddx * ddx + ddy * ddy + ddz * ddz) > 0.0004f) {
+                            /* 只在新位置出现时更新速度（坐标本身更新较慢），
+                             * 用 EMA 平滑，避免抖动 */
+                            float nvx = ddx / dts, nvy = ddy / dts,
+                                  nvz = ddz / dts;
+                            vel[slot].vx = vel[slot].vx * 0.4f + nvx * 0.6f;
+                            vel[slot].vy = vel[slot].vy * 0.4f + nvy * 0.6f;
+                            vel[slot].vz = vel[slot].vz * 0.4f + nvz * 0.6f;
+                            vel[slot].x = e.X;
+                            vel[slot].y = e.Y;
+                            vel[slot].z = e.Z;
+                            vel[slot].t = nowMs;
+                        }
+                    }
+                    if (player && g_lead > 0.0f) {
+                        ex += vel[slot].vx * g_lead;
+                        ey += vel[slot].vy * g_lead;
+                        ez += vel[slot].vz * g_lead;
+                    }
+                }
+
+                float dx = ex - snap.Cam[0], dy = ey - snap.Cam[1],
+                      dz = ez - snap.Cam[2];
