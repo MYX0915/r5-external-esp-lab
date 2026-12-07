@@ -252,6 +252,7 @@ static float g_nadeG         = 734.0f;    /* 重力 */
 static float g_nadeOffset    = 0.0f;      /* 出手点前移 */
 static float g_nadeRangeScale = 1.0f;     /* 射程系数 */
 static float g_nadeHeadUp    = 0.0f;      /* 目标高度补偿 */
+static float g_nadeAhead     = 0.8f;      /* 命中点前移（米）：落点偏近时加大 */
 static volatile LONG g_nadeTargetValid = 0;
 static volatile float g_nadeTargetPitch = 0.0f;
 static float g_pxPerDeg   = 18.2f;
@@ -1733,6 +1734,7 @@ static void DrawFrame()
                         float dy = ty - g_lastCam[1];
                         float dz = tz - g_lastCam[2];
                         float D = sqrtf(dx * dx + dy * dy) - g_nadeOffset;
+                        D += g_nadeAhead * 39.37f;   /* 前移：落点偏近时加大 */
                         if (D < 1.0f) D = 1.0f;
                         D *= g_nadeRangeScale;
                         float T = g_nadeFuse;
@@ -1838,6 +1840,7 @@ static void DrawFrame()
         ImGui::SliderFloat("射程系数", &g_nadeRangeScale, 0.60f, 1.20f, "%.3f");
         ImGui::SliderFloat("高度补偿", &g_nadeHeadUp, -100.0f, 150.0f,
                            "%.0f u");
+        ImGui::SliderFloat("命中点前移", &g_nadeAhead, -3.0f, 5.0f, "%.2f m");
         ImGui::Text("热键: F8 v0-10  F9 v0+10  F10 g-10  F11 g+10");
         ImGui::Text("当前: v0=%.0f g=%.0f t=%.2f", g_nadeV0, g_nadeG,
                     g_nadeFuse);
@@ -1986,6 +1989,20 @@ int main(int argc, char** argv)
                 Log("nade g=%.0f", g_nadeG);
             }
             p8 = k8; p9 = k9; p10 = k10; p11 = k11;
+
+            /* F6 / F7：命中点前移 -0.2m / +0.2m（落点偏近就按 F7） */
+            static bool p6 = false, p7 = false;
+            bool k6 = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
+            bool k7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+            if (k6 && !p6) {
+                g_nadeAhead -= 0.2f;
+                Log("nade ahead=%.2f m", g_nadeAhead);
+            }
+            if (k7 && !p7) {
+                g_nadeAhead += 0.2f;
+                Log("nade ahead=%.2f m", g_nadeAhead);
+            }
+            p6 = k6; p7 = k7;
         }
 
         // ---- 校准热键（全局生效，不需要 overlay 获得焦点）----
