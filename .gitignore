@@ -45,3 +45,13 @@ obj/build/
 inject-kit/bin/*.exe
 inject-kit/dist/
 inject-kit/share_shake/
+# 二进制与归档
+*.sys
+*.bin
+*.dll
+refs/**/*.zip
+refs/**/*.vpk
+refs/**/*.ooz
+refs/**/*.body
+_archive_binaries/
+inject-kit/bin/*.py

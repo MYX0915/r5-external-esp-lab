@@ -17587,3 +17587,109 @@ https://github.com/MYX0915/r5-external-esp-lab/pull/new/feature/esp-recoil-shake
 | YOLO ESP | `bin\yolo_esp.py` | 可用，15~25 fps |
 | 抖枪 | `shake.cmd` + `bin\apex_shake.py` | 可用，R=2 稳定 |
 | 压枪 | `recoil.cmd` + `bin\recoil.py` | 3x 定稿 0.053/0.055（叠加抖枪后不稳定，实际只保留抖枪） |
+
+---
+
+## 221. 仓库结构整理（2026-12-07 12:00）
+
+### 221.1 清理前的审计结果
+
+| 项目 | 数量 | 说明 |
+|---|---|---|
+| 被跟踪二进制 | 48 个 / 21.3 MB | 42 个 .sys 测试驱动、3 个 .bin、2 个 .dll、1 个 .zip |
+| 冗余源码 | 2 个 | `yolo_esp_fast.py`（实验分支，优化已并入 yolo_esp.py）<br>`esp_detector.py`（早期检测器，被 yolo_esp.py 取代） |
+| 重复 .py | 5 组 | `esp-dll/` 与 `bin/` 内容完全相同，靠手工复制同步 |
+| 脚本平铺 | 37 个 .cmd | 单层目录，活跃与废弃混在一起 |
+| 跟踪文件总数 | 1247 | — |
+
+### 221.2 执行的整理
+
+**① 二进制全部退出仓库**
+
+```
+48 个 .sys/.bin/.dll/.zip  →  git rm --cached + 移到 _archive_binaries/（已 gitignore）
+```
+
+移动而非直接删除，需要时还能取回；`_archive_binaries/` 不参与版本控制。
+
+**② 冗余源码删除**
+
+```
+inject-kit/esp-dll/esp_detector.py
+inject-kit/bin/yolo_esp_fast.py
+inject-kit/bin/esp_detector.py
+```
+
+**③ 方案 A：bin/ 下的 .py 副本全部移除**
+
+```
+esp-dll/ 是源码唯一位置
+bin/ 下 4 个 .py 副本删除，并加入 gitignore（inject-kit/bin/*.py）
+所有脚本改为直接引用 esp-dll/*.py
+```
+
+好处是改一处即生效，不再有「改了 esp-dll 忘了同步 bin」的问题。
+
+**④ 脚本按用途分类**
+
+```
+inject-kit/cmd/active/    7 个  当前使用的入口
+    recoil.cmd      压枪
+    shake.cmd       抖枪
+    yolo.cmd        YOLO ESP
+    menu.cmd        功能菜单
+    启动.cmd         管理员启动
+    build-sc.cmd    构建测试驱动
+    setup-admin.cmd 证书签名
+
+inject-kit/cmd/archive/  28 个  历史实验脚本
+    aimbot / inject-dll / ctx-* / hl-* / rui-* / sonar-* / nade-* 等
+
+删除 2 个   yolo-overlay.cmd、esp-overlay.cmd（旧 C++ overlay 方案已废弃）
+```
+
+**⑤ 路径改写**
+
+所有脚本原本用 `cd /d "%~dp0"` 把当前目录设为 inject-kit 根，移动后失效。
+统一改为：
+
+```bat
+cd /d "%~dp0..\.."
+set "ROOT=%~dp0..\..\"
+```
+
+根目录下的 `.ps1` 引用同步改为 `%~dp0..\..\xxx.ps1`
+（`menu.ps1` / `start-all.ps1` / `sign.ps1`）。
+
+### 221.3 整理过程中踩的坑
+
+用 PowerShell 做批量字符串替换时，写成：
+
+```powershell
+$fixes = @{
+  'file.cmd' = @(@('%~dp0sign.ps1', '%~dp0..\..\sign.ps1'))
+}
+foreach ($pair in $kv.Value) { $c.Replace($pair[0], $pair[1]) }
+```
+
+**哈希表赋值时 PowerShell 把嵌套数组展平了**，`$pair` 变成单个字符串，
+`$pair[0]` 取到的是字符 `%`、`$pair[1]` 是 `~`，
+结果把 `setup-admin.cmd` 和 `启动.cmd` 里所有 `%` 替换成了 `~`。
+
+发现后从 `git show HEAD:inject-kit/xxx.cmd` 恢复原文件，改用逐条
+`-replace [regex]::Escape(...)` 重新改写。
+
+教训：批量文本替换不要依赖嵌套数组的隐式解包，用显式的两个变量或直接写两条语句。
+
+### 221.4 整理后
+
+| 项目 | 整理前 | 整理后 |
+|---|---|---|
+| 跟踪文件 | 1247 | **1155** |
+| 跟踪二进制 | 48 | **0** |
+| 跟踪 bin/*.py | 4 | **0** |
+| inject-kit/*.cmd | 37（平铺） | **cmd/active 7 + cmd/archive 28** |
+| 冗余源码 | 2 | **0** |
+
+验证：7 个 active 脚本的 `%~dp0..\..\` 引用全部解析成功，
+`esp-dll/recoil.py` 与 `esp-dll/yolo_esp.py` 的 `--help` 均能正常启动。
