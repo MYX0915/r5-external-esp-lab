@@ -18258,8 +18258,12 @@ scanptr 0x<target>
 
 ```
 https://github.com/TheRealJoelmatic/apex-matic
-  C++ / 2549 KB / 75 文件 / 最后更新 2026-07-26
-  GameVersion v3.0.77.28（比本项目构建新）
+  C++ / 2549 KB / 75 文件
+  代码最后更新 2024-11-28（pushed_at），距今约两年
+  注意：GitHub 的 updated_at 显示 2026-07-26，那是元数据变动
+        （star/wiki），不是代码更新，不要被它误导
+  GameVersion v3.0.77.28（比本项目构建旧约两年）
+  star 数 4，fork 数 0
   含 modules/features/bones.h、offsets.h
 
 https://kytech.cloud/blog/reverse-engineering-apex-legends
@@ -18321,8 +18325,25 @@ UC 帖子（本项目第 211 节试过）     m_nForceBone 0xDB8 -> 骨骼数组
 apex-matic v3.0.77.28              m_nForceBone 0xDB0 -> 骨骼数组 0xDF8  ★
 ```
 
-**0xDF8 从未试过。** 第 211 节的结论「m_nForceBone 已漂移、骨骼不可达」
-是基于 0xDB8 得出的，需要按 0xDF8 重新验证。
+**0xDF8 与 0xDE8 都从未试过。**
+
+按可信度排序，应优先试本项目自己的偏移表：
+
+`
+① 本项目 refs/apex-offsets-latest.txt   m_nForceBone 0xDA0 -> 0xDE8
+   最可信：第 102.2 节用 6 个字段交叉验证过（EntityList /
+   highlightSetting / m_scriptName / camera_origin / studioHdr /
+   m_viewangle 全部与本构建实测一致）
+
+② apex-matic（2024-11）                  m_nForceBone 0xDB0 -> 0xDF8
+   两年前的构建，偏移可能已漂移
+
+③ UC 帖子                                m_nForceBone 0xDB8 -> 0xE00
+   第 211 节实测失败，已排除
+`
+
+第 211 节「m_nForceBone 已漂移、骨骼不可达」的结论基于 0xDB8，
+需按 0xDE8 与 0xDF8 重新验证后才能定论。
 
 同理 `OFF_STUDIOHDR` 也存在两个值：
 
