@@ -1717,8 +1717,9 @@ static void DrawFrame()
     }
 
     if (g_showMenu) {
-        ImGui::SetNextWindowSize(ImVec2(340, 400), ImGuiCond_FirstUseEver);
-        ImGui::Begin("mdump ESP", &g_showMenu);
+                ImGui::SetNextWindowSize(ImVec2(340, 400), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(340, 520), ImGuiCond_FirstUseEver);
+    ImGui::Begin("mdump ESP", &g_showMenu);
         ImGui::Checkbox("敌人", &g_enemyBox);
         ImGui::Checkbox("连线", &g_snap);
         ImGui::SliderInt("连线数", &g_snapMax, 1, 10);
@@ -1784,6 +1785,32 @@ int main(int argc, char** argv)
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::StyleColorsDark();
+
+    /* 中文字形：ImGui 自带字体只有 ASCII，菜单里写中文会显示成乱码。
+     * 依顺序尝试系统里的 CJK 字体，优先微软雅黑，其次黑体/宋体。 */
+    {
+        const char* cjkFonts[] = {
+            "C:\\Windows\\Fonts\\msyh.ttc",     /* 微软雅黑 */
+            "C:\\Windows\\Fonts\\msyhl.ttc",
+            "C:\\Windows\\Fonts\\simhei.ttf",   /* 黑体 */
+            "C:\\Windows\\Fonts\\simsun.ttc",   /* 宋体 */
+            "C:\\Windows\\Fonts\\Deng.ttf",     /* 等线 */
+        };
+        ImFontConfig cfg;
+        cfg.OversampleH = 1;
+        cfg.OversampleV = 1;
+        cfg.FontNo = 0;
+        for (const char* path : cjkFonts) {
+            if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) continue;
+            ImFont* f = io.Fonts->AddFontFromFileTTF(
+                path, 18.0f, &cfg, io.Fonts->GetGlyphRangesChineseFull());
+            if (f) { Log("font loaded: %s", path); break; }
+        }
+        if (io.Fonts->Fonts.Size == 0) {
+            io.Fonts->AddFontDefault();
+            Log("font: fallback to default (no CJK font found)");
+        }
+    }
     if (!ImGui_ImplWin32_Init(g_win)) { Log("ImGui_ImplWin32_Init failed"); return 1; }
     if (!ImGui_ImplDX11_Init(g_dev, g_ctx)) { Log("ImGui_ImplDX11_Init failed"); return 1; }
 
