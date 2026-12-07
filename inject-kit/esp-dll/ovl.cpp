@@ -214,7 +214,7 @@ static float g_offX     = 0.0f;   /* no longer needed */    // 解算结果：FO
 static float g_halfW    = 16.0f;   // synthetic AABB half width (world units)
 static float g_offY     = 0.0f;   /* no longer needed */    // 解算结果    // 屏幕纵向偏移像素 热键 PgUp/PgDn
 static float g_boxWR    = 0.45f;   // 方框宽高比 热键 [ ]
-static int   g_fpsCap   = 60;
+static int   g_fpsCap   = 144;   /* 边框跟随：默认拉到 144（驱动推送 125Hz） */
 static bool  g_enemyBox = true;
 static bool  g_teamBox  = true;
 static bool  g_snap     = true;
@@ -802,7 +802,8 @@ static DWORD WINAPI DataThread(LPVOID)
         }
 
         DWORD el = GetTickCount() - t0;
-        DWORD period = (g_fpsCap > 0) ? (1000 / g_fpsCap) : 16;
+        /* 数据线程独立于渲染上限：至少 200Hz 取数，边框才跟得上移动目标 */
+            DWORD period = (g_fpsCap >= 120) ? 4 : ((g_fpsCap > 0) ? (1000 / g_fpsCap) : 16);
         if (el < period) Sleep(period - el); else Sleep(1);
     }
     Log("data thread exit");
@@ -1951,7 +1952,7 @@ static void DrawFrame()
         ImGui::SliderFloat("玩家距离", &g_maxEnt, 50.0f, 500.0f, "%.0fm");
         ImGui::SliderFloat("物资距离", &g_maxLoot, 20.0f, 300.0f, "%.0fm");
         ImGui::SliderFloat("线宽", &g_thick, 0.5f, 4.0f, "%.1f");
-        ImGui::SliderInt("帧率上限", &g_fpsCap, 30, 144);
+        ImGui::SliderInt("帧率上限", &g_fpsCap, 30, 240);
         ImGui::Separator();
         ImGui::Text("INSERT 菜单  F1 调试  END 退出");
         ImGui::End();
@@ -2205,6 +2206,24 @@ int main(int argc, char** argv)
 
         SyncWindow();
         DrawFrame();
+
+        /* 实际渲染帧率（边框跟随速度的上限） */
+        {
+            static LARGE_INTEGER lastQ = { 0 };
+            static int frames = 0;
+            LARGE_INTEGER q, f2;
+            QueryPerformanceFrequency(&f2);
+            QueryPerformanceCounter(&q);
+            frames++;
+            if (lastQ.QuadPart == 0) lastQ = q;
+            double dtSec = (double)(q.QuadPart - lastQ.QuadPart) /
+                           (double)f2.QuadPart;
+            if (dtSec >= 3.0) {
+                Log("render fps=%.1f", frames / dtSec);
+                lastQ = q;
+                frames = 0;
+            }
+        }
 
         // 渲染锁帧：把本帧剩余时间睡掉，避免全速 while 抢 CPU
         if (g_fpsCap > 0) {
