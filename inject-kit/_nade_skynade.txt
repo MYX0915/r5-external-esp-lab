@@ -1,0 +1,41 @@
+                        float dx = tgt->wX - g_lastCam[0];
+                        float dy = tgt->wY - g_lastCam[1];
+                        float dz = tgt->wZ - g_lastCam[2];
+                        /* SkyNade 单解（文档 113.1，提交 2933832/8307ebb）：
+                         * 引信固定 t，速度分量被目标唯一确定，只有一组解
+                         *     A = D / t
+                         *     B = (dh + 0.5*g*t^2) / t
+                         *     reqV = hypot(A,B)      <- 命中所需初速
+                         *     theta = atan2(B, A)    <- 唯一仰角
+                         *     pitch = -theta
+                         * 命中误差（文档 113.2）：
+                         *     miss = (reqV - v0) * t * 0.01905  （米，正=偏近，负=飞过头）
+                         * 只要 v0 比实际速度大就会稳定飞过头，所以 v0 必须按实际标定。 */
+                        float D = sqrtf(dx * dx + dy * dy) - g_nadeOffset;
+                        if (D < 1.0f) D = 1.0f;
+                        D *= g_nadeRangeScale;
+                        float T = g_nadeFuse;
+                        float A = D / T;
+                        float B = (dz + 0.5f * g_nadeG * T * T) / T;
+                        float reqV = sqrtf(A * A + B * B);
+                        bool reach = (reqV <= g_nadeV0 + 0.1f);
+                        float pitch = -(float)(atan2(B, A) * 180.0 /
+                                               3.14159265358979);
+                        float missM = (reqV - g_nadeV0) * T * 0.01905f;
+
+                        g_nadeLockPitch = pitch;
+                        InterlockedExchange(&g_nadeLockReach, reach ? 1 : 0);
+                        if (reach) {
+                            g_nadeTargetPitch = pitch;
+                            InterlockedExchange(&g_nadeTargetValid, 1);
+                        } else {
+                            InterlockedExchange(&g_nadeTargetValid, 0);
+                        }
+
+                        char buf[112];
+                        sprintf_s(buf, "%s %.1fdeg %.1fm reqV=%.0f miss=%+.1fm",
+                                  reach ? "AIM" : "OUT", pitch,
+                                  D / 39.37f, reqV, missM);
+                        dl->AddText(ImVec2(tgt->x0, tgt->y0 - 30.0f),
+                                    reach ? IM_COL32(120, 255, 140, 230)
+                                          : IM_COL32(255, 110, 110, 220), buf);

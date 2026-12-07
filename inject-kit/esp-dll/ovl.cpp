@@ -241,12 +241,16 @@ static const float NADE_OFF   = 40.0f;     /* 出手点相对相机前移 */
  *   SendInput 注入一次位移；|diff| <= 0.15 停止
  *   pxPerDeg 用「上次注入量 / 实际变化」自校准（EMA 0.12） */
 static bool  g_nadeAuto   = true;
-/* 可在 INSERT 菜单里实时标定的物理量（游戏投掷速度固定，需按当前版本微调） */
-static float g_nadeV0        = 1330.0f;   /* 解算用初速上限 */
-static float g_nadeFuse      = 3.0f;      /* 引信秒数 */
-static float g_nadeOffset    = 0.0f;      /* 出手点前移（旧版 40，b9bfa0d 为 0） */
-static float g_nadeRangeScale = 1.0f;     /* 射程系数：<1 拉近落点 */
-static float g_nadeHeadUp    = 0.0f;      /* 目标高度补偿：加到 dz 上，正值抬高落点 */
+/* 可在 INSERT 菜单里实时标定的物理量。
+ * 默认值取自 11-25 的 SkyNade 实测标定（提交 2933832 / 8307ebb）：
+ *   引信 4.0s、重力≈734、命中初速≈1490（先设 1550 实测飞过头 4.2m 后修正）。
+ * 旧版用的 1330/785/3.0 是另一套脚本的参数，套上来必然飞过头。 */
+static float g_nadeV0        = 1490.0f;   /* 实际出手速度（命中所需 reqV 基准） */
+static float g_nadeFuse      = 4.0f;      /* 引信秒数 */
+static float g_nadeG         = 734.0f;    /* 重力 */
+static float g_nadeOffset    = 0.0f;      /* 出手点前移 */
+static float g_nadeRangeScale = 1.0f;     /* 射程系数 */
+static float g_nadeHeadUp    = 0.0f;      /* 目标高度补偿 */
 static volatile LONG g_nadeTargetValid = 0;
 static volatile float g_nadeTargetPitch = 0.0f;
 static float g_pxPerDeg   = 18.2f;
@@ -1628,33 +1632,27 @@ static void DrawFrame()
                         float dx = tgt->wX - g_lastCam[0];
                         float dy = tgt->wY - g_lastCam[1];
                         float dz = tgt->wZ - g_lastCam[2];
-                        /* 角度反解：保证「引信到期那一刻，水平距离正好等于 D」。
-                         *
-                         * 旧的 fuse 解算用的是 atan2(B,A)，它算的是方向，
-                         * 隐含假设出手速度等于 reqV；而游戏出手速度是固定值 v0，
-                         * 于是水平分量偏大 v0/reqV 倍 -> 落点超过目标（飞过头顶）。
-                         *
-                         * 现在直接按固定速度反解：
-                         *     cos(theta) = D / (v0 * T)      -> theta = acos(...)
-                         *     pitch      = -theta
-                         * 水平落点因此永远准确；剩余误差只体现在高度上：
-                         *     hEnd = v0*sin(theta)*T - 0.5*g*T^2 - dz
-                         * hEnd≈0 表示正好在目标头顶爆炸，也就是 v0 标定正确。 */
+                        /* SkyNade 单解（文档 113.1，提交 2933832/8307ebb）：
+                         * 引信固定 t，速度分量被目标唯一确定，只有一组解
+                         *     A = D / t
+                         *     B = (dh + 0.5*g*t^2) / t
+                         *     reqV = hypot(A,B)      <- 命中所需初速
+                         *     theta = atan2(B, A)    <- 唯一仰角
+                         *     pitch = -theta
+                         * 命中误差（文档 113.2）：
+                         *     miss = (reqV - v0) * t * 0.01905  （米，正=偏近，负=飞过头）
+                         * 只要 v0 比实际速度大就会稳定飞过头，所以 v0 必须按实际标定。 */
                         float D = sqrtf(dx * dx + dy * dy) - g_nadeOffset;
                         if (D < 1.0f) D = 1.0f;
                         D *= g_nadeRangeScale;
                         float T = g_nadeFuse;
-                        float reach = (D <= g_nadeV0 * T);
-                        float theta = 3.14159265f * 0.5f;
-                        if (reach) {
-                            float c = D / (g_nadeV0 * T);
-                            if (c > 1.0f) c = 1.0f;
-                            if (c < -1.0f) c = -1.0f;
-                            theta = acosf(c);
-                        }
-                        float pitch = -(theta * 180.0f / 3.14159265f);
-                        float hEnd = g_nadeV0 * sinf(theta) * T -
-                                     0.5f * NADE_G * T * T - dz;
+                        float A = D / T;
+                        float B = (dz + 0.5f * g_nadeG * T * T) / T;
+                        float reqV = sqrtf(A * A + B * B);
+                        bool reach = (reqV <= g_nadeV0 + 0.1f);
+                        float pitch = -(float)(atan2(B, A) * 180.0 /
+                                               3.14159265358979);
+                        float missM = (reqV - g_nadeV0) * T * 0.01905f;
 
                         g_nadeLockPitch = pitch;
                         InterlockedExchange(&g_nadeLockReach, reach ? 1 : 0);
@@ -1665,10 +1663,10 @@ static void DrawFrame()
                             InterlockedExchange(&g_nadeTargetValid, 0);
                         }
 
-                        char buf[96];
-                        sprintf_s(buf, "%s %.1fdeg %.1fm  h=%+.1fm",
+                        char buf[112];
+                        sprintf_s(buf, "%s %.1fdeg %.1fm reqV=%.0f miss=%+.1fm",
                                   reach ? "AIM" : "OUT", pitch,
-                                  D / 39.37f, hEnd / 39.37f);
+                                  D / 39.37f, reqV, missM);
                         dl->AddText(ImVec2(tgt->x0, tgt->y0 - 30.0f),
                                     reach ? IM_COL32(120, 255, 140, 230)
                                           : IM_COL32(255, 110, 110, 220), buf);
@@ -1740,8 +1738,9 @@ static void DrawFrame()
         ImGui::Checkbox("高抛雷预览(悬浮)", &g_nadePreview);
         ImGui::Checkbox("高抛雷自动抬角", &g_nadeAuto);
         ImGui::Text("手雷参数（按当前版本标定）");
-        ImGui::SliderFloat("v0", &g_nadeV0, 900.0f, 1600.0f, "%.0f");
-        ImGui::SliderFloat("引信", &g_nadeFuse, 1.5f, 4.5f, "%.2f s");
+        ImGui::SliderFloat("v0", &g_nadeV0, 900.0f, 1800.0f, "%.0f");
+        ImGui::SliderFloat("引信", &g_nadeFuse, 2.5f, 5.0f, "%.2f s");
+        ImGui::SliderFloat("重力", &g_nadeG, 600.0f, 900.0f, "%.0f");
         ImGui::SliderFloat("出手偏移", &g_nadeOffset, 0.0f, 120.0f, "%.0f u");
         ImGui::SliderFloat("射程系数", &g_nadeRangeScale, 0.60f, 1.20f, "%.3f");
         ImGui::SliderFloat("高度补偿", &g_nadeHeadUp, -100.0f, 150.0f,
