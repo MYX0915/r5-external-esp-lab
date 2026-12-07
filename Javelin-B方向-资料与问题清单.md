@@ -18796,3 +18796,132 @@ stick_figure.py      MST + 剪枝（同上，未采用）
 · 每次进图骨骼地址会变，必须重新 scanmat
 · dxcam 反复抓 1920x1080 会加重游戏负担，验证时用单帧 + JPEG
 ```
+
+---
+
+## 230. 实时骨骼 Overlay 上线与当前卡点（2026-12-08 22:25）
+
+### 230.1 已打通：透明分层窗口 + 实时绘制
+
+从离线脚本（截图 → 画 → 存 JPEG）升级为游戏内实时渲染。过程中解决了四个
+只在实时场景才暴露的问题：
+
+```
+① 没有消息泵
+   主循环只有 InvalidateRect，没有 PeekMessage/DispatchMessage
+   → WM_PAINT 从不派发 → 绘制函数一次没被调用
+   日志表现：frame#0 恒为 0
+
+② 进程没有 DPI 感知
+   GetClientRect 返回 1536x864（1920x1080 的 80%）
+   → 窗口只覆盖屏幕左上角，坐标系整体错位
+   修法：SetProcessDpiAwareness(2)，失败则退回 SetProcessDPIAware()
+
+③ FillRect 在 user32 不在 gdi32
+   写成 g32.FillRect 直接 AttributeError
+
+④ 画笔/画刷句柄被截断
+   CreateSolidBrush/CreatePen 的 restype 是 c_void_p，返回 Python int
+   没有 argtypes 时传给后续 API 会被截成 32 位
+   → 必须声明 argtypes，或传 ctypes.c_void_p(br)
+```
+
+验证证据：`bonesp4.jpg` 中可见黄色火柴人正常显示在游戏画面上。
+
+### 230.2 窗口创建要点（可复用）
+
+```python
+# 分层窗口必须用分层样式 + 色键
+hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST,
+                       cls, title, WS_POPUP, x, y, w, h, ...)
+SetLayeredWindowAttributes(hwnd, COLORKEY, 0, LWA_COLORKEY)   # 洋红抠透明
+
+# 每帧重新置顶，否则会被游戏 swapchain 盖住
+SetWindowPos(hwnd, HWND_TOPMOST, 0,0,0,0, SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE)
+InvalidateRect(hwnd, None, False)
+
+# 主循环必须抽消息
+while PeekMessageW(byref(msg), None, 0, 0, PM_REMOVE):
+    TranslateMessage(byref(msg)); DispatchMessageW(byref(msg))
+```
+
+### 230.3 当前卡点：换关节坐标来源后不可见
+
+```
+固定比例关节版本（旧）   screen 可见 ✓   （bonesp4.jpg）
+真实骨骼关节版本（新）   日志 lines=30~150，screen 不可见 ✗
+```
+
+两次运行使用完全相同的窗口代码、GDI 调用、置顶逻辑，只改了关节坐标的来源，
+结果从可见变成不可见 → 问题在关节坐标本身，不在窗口。
+
+下一步的定位方法（下次开场直接做）：
+
+```
+① 在 draw_frame 里打印第一个实体的 9 个关节屏幕坐标
+   全是 None / (0,0) → 关节选取或投影有问题
+   坐标正常但看不到   → GDI 画笔或颜色有问题
+② 附加检查：打印 min/max 屏幕坐标，确认是否全部落在 0..1920 之外
+```
+
+### 230.4 关节选取逻辑（stick9.py，待验证）
+
+用户要求：9 条线 + 1 个头部圆圈
+
+```
+躯干      1  颈 → 骨盆
+大臂      2  肩 → 肘
+小臂      2  肘 → 手
+大腿      2  髋 → 膝
+小腿      2  膝 → 脚
+头部      1 个圆圈
+```
+
+从真实骨骼点中按几何规则选取（不是包围盒固定比例）：
+
+```
+head     Z 最高点
+neck     高位带内最靠近身体中轴的点
+pelvis   中位带内最接近质心的点
+feet     低位带内最低的两个点，按横向轴分左右
+hands    中高位带内横向最远的两个点
+elbows   (肩, 手) 中点最近的骨骼
+knees    (髋, 脚) 连线上 55% 处最近的骨骼
+shoulders 高位带内左右两侧横向最远的点
+```
+
+已实现于 `stick9.py:pick_joints()`，`bone_esp.py` 已引用。
+
+### 230.5 文件清单（本轮新增）
+
+```
+stick9.py         9 线火柴人关节选取 + 完整 overlay（待定位不可见问题）
+bone_esp2.py      MST 全骨骼版本（41 条边，跟随姿势，同样不可见）
+bone_esp.py       最初的固定比例版本（可见，已改为引用 stick9 的关节）
+axis_test.py      六种轴映射的屏幕展开量对比
+diag_stick.py     逐阶段诊断（模型空间 → 旋转 → 世界 → 屏幕）
+```
+
+### 230.6 交接给下次会话的完整状态
+
+```
+驱动       gen=35，含 scanmat / scanptr
+模块基址   从 kmaplog 的 feed scan 行解析 mb=0x...
+骨骼地址   scanmat 50 扫，每次进图都变（临时缓冲区）
+          当前可用值 0x2733CFC0（101~140 根，模长精确 1.0000）
+实体原点   entity + 0x376C
+实体朝向   entity + 0x390 的第 2 个 float（yaw，角度制）
+相机矩阵   模块 + 0x6376390，64 字节，camera-to-world
+           right=col0  up=col1  forward=col2（实际取反）  pos=col3
+W2S        scale = (W/2)/tan(fovX/2)，fovX = 106.1，误差 ±2 像素
+骨骼缩放   72.0 / (骨骼 Z 跨度)  ≈ 0.64~0.69
+yaw 补偿   +90°（仅对部分朝向正确，但已是当前最好结果）
+```
+
+优先级排序：
+
+```
+① 定位 overlay 不可见问题（打印关节屏幕坐标，1~2 轮）
+② 修正 yaw 旋转公式（用两个不同朝向的样本求解）
+③ 每实体独立骨骼数组（投影落点距离匹配）
+```
