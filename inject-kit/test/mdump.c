@@ -23,7 +23,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 41
+#define BUILD_GEN 43
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -2400,7 +2400,9 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                 K("[mdump] req: read/deleted failed\n");
             }
         }
-        SleepMs(8);
+        /* 轮询间隔 8ms -> 1ms：单次往返从 8~16ms 降到 1~3ms。
+         * 纯参数调整，不新增任何内核对象，风险最低。 */
+        SleepMs(1);
         if ((++hb % 600) == 0) K("[mdump] req loop alive\n");
     }
 }
@@ -7470,6 +7472,8 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
             }
         }
     }
+    /* 需要 shellcode 版本 3（-scv 3 -drvn）才会构造真正的 DRIVER_OBJECT，
+     * 版本 1/2 下 DriverExtension 为空，IoCreateDevice 会在 +0x30 处访问违例。 */
     MdDevCreate(D);
     ShmInit();
     DeclareGen();
