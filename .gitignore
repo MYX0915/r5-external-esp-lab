@@ -55,3 +55,5 @@ refs/**/*.ooz
 refs/**/*.body
 _archive_binaries/
 inject-kit/bin/*.py
+
+inject-kit/tools/
