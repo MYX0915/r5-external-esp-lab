@@ -286,7 +286,7 @@ struct ArenaPos {
 static ArenaPos g_arenaPos[SHM_MAXENT];
 static int      g_arenaNext = 0;
 static volatile LONG g_arenaHits = 0;
-static bool     g_arenaOn = false;   /* 本版 build 实测没有 arena 槽指针，默认关；菜单可开 */
+static bool     g_arenaOn = true;    /* 渲染层实时坐标 *(ent+0xF88)+0xA0（实测 34Hz+） */
 static SRWLOCK  g_arenaLock = SRWLOCK_INIT;
 
 static void Log(const char* fmt, ...)
@@ -666,65 +666,85 @@ static DWORD WINAPI DataThread(LPVOID)
                 ReleaseSRWLockExclusive(&g_entPosLock);
             }
 
-            /* 位置更新频率统计：确认「边框跟不上移动目标」到底是
-             * 驱动给的坐标更新慢，还是渲染慢。 */
-            {
-                static float prevX[SHM_MAXENT], prevY[SHM_MAXENT],
-                             prevZ[SHM_MAXENT];
-                static unsigned char havePrev[SHM_MAXENT] = { 0 };
-                static DWORD statMs2 = 0;
-                static int changes = 0;
-                static int maxPerEnt = 0;
-                static int entMaxIdx = -1;
-                static int perEnt[SHM_MAXENT] = { 0 };
-                static float travelPerEnt[SHM_MAXENT] = { 0 };
-                int n2 = (int)cnt;
-                for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
-                    const SHM_ENT& e = snap.Ent[i];
-                    /* 只统计真实玩家：kind=2/3 的垃圾条目 inst 常为 0x100000000，
-                     * 速度能报到几十万 u/s，会把统计全带偏 */
-                    if (e.Kind != 0 || e.Hp <= 0) { havePrev[i] = 0; continue; }
-                    if (havePrev[i]) {
-                        float dx3 = e.X - prevX[i];
-                        float dy3 = e.Y - prevY[i];
-                        float dz3 = e.Z - prevZ[i];
-                        if (dx3 * dx3 + dy3 * dy3 + dz3 * dz3 > 0.01f) {
-                            changes++;
-                            perEnt[i]++;
-                            travelPerEnt[i] += sqrtf(dx3 * dx3 + dy3 * dy3 +
-                                                     dz3 * dz3);
-                        }
-                    }
-                    prevX[i] = e.X; prevY[i] = e.Y; prevZ[i] = e.Z;
-                    havePrev[i] = 1;
-                }
-                DWORD now2 = GetTickCount();
-                if (statMs2 == 0) statMs2 = now2;
-                if (now2 - statMs2 >= 2000) {
-                    double secs = (now2 - statMs2) / 1000.0;
-                    Log("pos update %.1f Hz total | top3 movers:", changes / secs);
-                    for (int rank = 0; rank < 3; rank++) {
-                        int bi = -1, bv = 0;
-                        for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
-                            if (perEnt[i] > bv) { bv = perEnt[i]; bi = i; }
-                        }
-                        if (bi < 0 || bv == 0) break;
-                        /* 该实体的瞬时速度 = 本窗口累计位移 / 时间 */
-                        float speed = travelPerEnt[bi] / (float)secs;
-                        Log("   #%d inst=0x%llX  %.1f Hz  speed=%.0f u/s  name=%s",
-                            bi, snap.Ent[bi].Inst, bv / secs, speed,
-                            snap.Ent[bi].Name);
-                        perEnt[bi] = 0;
-                        travelPerEnt[bi] = 0.0f;
-                    }
+                /* 位置更新率统计：必须按 Inst 比对，不能按下标。
+                 * 驱动每轮重新枚举实体，snap.Ent[i] 的 i 可能指向不同实体，
+                 * 按下标比会得到「11554 u/s」这种不可能的位移。 */
+                {
+                    struct StatEnt {
+                        unsigned long long inst;
+                        float px, py, pz;
+                        int   changes;
+                        float travel;
+                    };
+                    static StatEnt st[SHM_MAXENT];
+                    static int stN = 0;
+                    static DWORD statMs3 = 0;
+                    float totalHz = 0.0f;
+                    int totalChanges = 0;
+
+                    DWORD nowMs = GetTickCount();
+                    if (statMs3 == 0) statMs3 = nowMs;
+
+                    int n2 = (int)cnt;
                     for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
-                        perEnt[i] = 0;
-                        travelPerEnt[i] = 0.0f;
+                        const SHM_ENT& e = snap.Ent[i];
+                        if (e.Kind != 0 || e.Hp <= 0) continue;
+
+                        int slot = -1;
+                        for (int k = 0; k < stN; k++) {
+                            if (st[k].inst == e.Inst) { slot = k; break; }
+                        }
+                        if (slot < 0) {
+                            if (stN >= SHM_MAXENT) continue;
+                            slot = stN++;
+                            st[slot].inst = e.Inst;
+                            st[slot].px = e.X;
+                            st[slot].py = e.Y;
+                            st[slot].pz = e.Z;
+                            st[slot].changes = 0;
+                            st[slot].travel = 0.0f;
+                            continue;
+                        }
+                        float dx3 = e.X - st[slot].px;
+                        float dy3 = e.Y - st[slot].py;
+                        float dz3 = e.Z - st[slot].pz;
+                        if (dx3 * dx3 + dy3 * dy3 + dz3 * dz3 > 0.01f) {
+                            st[slot].changes++;
+                            st[slot].travel += sqrtf(dx3 * dx3 + dy3 * dy3 +
+                                                     dz3 * dz3);
+                            st[slot].px = e.X;
+                            st[slot].py = e.Y;
+                            st[slot].pz = e.Z;
+                        }
                     }
-                    changes = 0;
-                    statMs2 = now2;
+
+                    if (nowMs - statMs3 >= 2000) {
+                        double secs = (nowMs - statMs3) / 1000.0;
+                        /* 先按变化次数排序，输出前 3 */
+                        for (int rank = 0; rank < 3; rank++) {
+                            int bi = -1, bv = 0;
+                            for (int k = 0; k < stN; k++) {
+                                if (st[k].changes > bv) { bv = st[k].changes; bi = k; }
+                            }
+                            if (bi < 0) break;
+                            if (rank == 0)
+                                Log("pos update | top3 (by Inst):");
+                            Log("   inst=0x%llX  %.1f Hz  avg_speed=%.0f u/s",
+                                st[bi].inst, bv / secs,
+                                st[bi].travel / (float)secs);
+                            st[bi].changes = 0;
+                            st[bi].travel = 0.0f;
+                        }
+                        for (int k = 0; k < stN; k++) {
+                            totalChanges += st[k].changes;
+                            st[k].changes = 0;
+                            st[k].travel = 0.0f;
+                        }
+                        totalHz = (float)(totalChanges / secs);
+                        Log("   (total %.1f Hz, tracked %d players)", totalHz, stN);
+                        statMs3 = nowMs;
+                    }
                 }
-            }
 
             /* 本地玩家队伍：真人的名字都叫 "player"，只能靠 team 区分敌我 */
             LONG localTeam = -1;
@@ -1214,18 +1234,16 @@ static DWORD WINAPI BoneThread(LPVOID)
         }
         if (ne == 0) { Sleep(50); continue; }
 
-        /* ---- 权威坐标：*(ent + 0x170) 是本实体在共享 Vector3 arena 里的槽地址 ----
-         * 来源：KDU 项目 2026-12-11 实测（apex_esp_repaired.c 注释）
-         *   lp+0x170 = 0x00002A0E80001F54 -> arena 0x2A0E80001000, slot 327
-         *   lp+0x178 = 0x00002A0E80031F54 -> 另一块 arena（相距 0x30000 = 16384x12）
-         * 关键：该地址只保证 4 字节对齐（q & 0xF != 0），不能用堆指针判据，
-         *       要按「页内偏移 % 12 == 0」校验。
-         * 意义：0xF88+0x140/0x190 那批是渲染副本（不被绘制就不写），
-         *       所以墙后/未渲染目标会冻结；arena 与可见性无关，是实时源。
+        /* ---- 渲染层实时坐标：*(ent + 0xF88) + 0xA0 是 3x4 矩阵 ----
+         * 实测（2026-12-11 实战，35Hz 采样）：
+         *   mat  变化 102/106 次 = 34Hz（采样上限），3 秒移动 815 单位 ≈ 7m/s
+         *   +0x7830 同一窗口 0 次变化
+         * 矩阵布局：3x4，平移在 +0x0C / +0x1C / +0x2C
+         * 这正是 KDU 项目文档里的 mat:0xF88:0xA0（他们 run A 的主源）。
          * 读不到就退回 shm 坐标，绝不外推。 */
         if (g_arenaOn && ne > 0) {
             BYTE  pbuf[BONE_MAXPLAYER][8];
-            BYTE  vbuf[BONE_MAXPLAYER][12];
+            BYTE  vbuf[BONE_MAXPLAYER][48];
             unsigned long long pa[BONE_MAXPLAYER];
             unsigned la[BONE_MAXPLAYER];
             unsigned long long va[BONE_MAXPLAYER];
@@ -1235,8 +1253,11 @@ static DWORD WINAPI BoneThread(LPVOID)
             unsigned go1[BONE_MAXPLAYER], go2[BONE_MAXPLAYER];
             int ea[BONE_MAXPLAYER];
             int np = 0, nv = 0;
+
             for (int i = 0; i < ne; i++) {
-                pa[np] = eInst[i] + 0x170; la[np] = 8; po[np] = pbuf[i];
+                pa[np] = eInst[i] + 0xF88;
+                la[np] = 8;
+                po[np] = pbuf[i];
                 np++;
             }
             if (DrvBatch(pa, la, np, po, go1)) {
@@ -1244,31 +1265,36 @@ static DWORD WINAPI BoneThread(LPVOID)
                     if (go1[i] < 8) continue;
                     unsigned long long q;
                     memcpy(&q, pbuf[i], 8);
-                    if (q <= 0x100000000ULL || q >= 0x0000800000000000ULL)
-                        continue;
-                    if (q & 0x3) continue;              /* 4 字节对齐 */
-                    if ((q & 0xFFF) % 12) continue;     /* 12 字节步长的槽 */
-                    va[nv] = q; lo[nv] = 12; vo[nv] = vbuf[i];
+                    if (q <= 0x10000ULL || q >= 0x0000800000000000ULL) continue;
+                    if (q & 3) continue;
+                    va[nv] = q + 0xA0;
+                    lo[nv] = 48;
+                    vo[nv] = vbuf[i];
                     ea[nv] = i;
                     nv++;
                 }
                 if (nv > 0 && DrvBatch(va, lo, nv, vo, go2)) {
-                    DWORD nowA = GetTickCount();
+                    DWORD nowR = GetTickCount();
                     AcquireSRWLockExclusive(&g_arenaLock);
                     for (int k = 0; k < nv; k++) {
-                        if (go2[k] < 12) continue;
-                        float f[3];
-                        memcpy(f, vbuf[ea[k]], 12);
-                        if (!(f[0] == f[0] && f[1] == f[1] && f[2] == f[2]))
+                        if (go2[k] < 48) continue;
+                        float f[12];
+                        memcpy(f, vbuf[ea[k]], 48);
+                        /* 3x4：三行要像旋转，平移在 3/7/11 */
+                        float n0 = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+                        float n1 = sqrtf(f[4] * f[4] + f[5] * f[5] + f[6] * f[6]);
+                        if (n0 < 0.85f || n0 > 1.15f || n1 < 0.85f || n1 > 1.15f)
                             continue;
-                        if (fabsf(f[0]) > 60000.0f || fabsf(f[1]) > 60000.0f ||
-                            fabsf(f[2]) > 6000.0f) continue;
-                        if (fabsf(f[0]) < 1.0f && fabsf(f[1]) < 1.0f) continue;
+                        float x = f[3], y = f[7], z = f[11];
+                        if (!(x == x && y == y && z == z)) continue;
+                        if (fabsf(x) > 40000.0f || fabsf(y) > 40000.0f ||
+                            fabsf(z) > 8000.0f) continue;
+                        if (fabsf(x) < 1.0f && fabsf(y) < 1.0f) continue;
                         int slot = -1;
-                        for (int s = 0; s < SHM_MAXENT; s++) {
-                            if (g_arenaPos[s].valid &&
-                                g_arenaPos[s].inst == eInst[ea[k]]) {
-                                slot = s;
+                        for (int s2 = 0; s2 < SHM_MAXENT; s2++) {
+                            if (g_arenaPos[s2].valid &&
+                                g_arenaPos[s2].inst == eInst[ea[k]]) {
+                                slot = s2;
                                 break;
                             }
                         }
@@ -1277,10 +1303,10 @@ static DWORD WINAPI BoneThread(LPVOID)
                             g_arenaNext = (g_arenaNext + 1) % SHM_MAXENT;
                         }
                         g_arenaPos[slot].inst = eInst[ea[k]];
-                        g_arenaPos[slot].x = f[0];
-                        g_arenaPos[slot].y = f[1];
-                        g_arenaPos[slot].z = f[2];
-                        g_arenaPos[slot].tMs = nowA;
+                        g_arenaPos[slot].x = x;
+                        g_arenaPos[slot].y = y;
+                        g_arenaPos[slot].z = z;
+                        g_arenaPos[slot].tMs = nowR;
                         g_arenaPos[slot].valid = 1;
                         InterlockedIncrement(&g_arenaHits);
                     }
@@ -1288,7 +1314,6 @@ static DWORD WINAPI BoneThread(LPVOID)
                 }
             }
         }
-
         unsigned long long addrs[1 + 2 * BONE_MAXPLAYER + 4];
         unsigned lens[1 + 2 * BONE_MAXPLAYER + 4];
         BYTE* outs[1 + 2 * BONE_MAXPLAYER + 4];

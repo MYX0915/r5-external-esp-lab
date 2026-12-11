@@ -22,7 +22,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 37
+#define BUILD_GEN 39
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -720,6 +720,7 @@ static VOID WriteEntAddrList(void)
 static VOID ClassPass(PEPROCESS proc, U64 arrVa, PUCHAR buf, U64 wantVt, BOOLEAN census);
 static VOID SigScan(PEPROCESS proc, U64 arrVa, PUCHAR buf, ULONG reqId);
 static VOID DumpBones(PEPROCESS proc, U64 inst, PUCHAR buf);
+static VOID PaTest(PEPROCESS proc, U64 va);
 static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len);
 static NTSTATUS MemWrite(PEPROCESS proc, U64 va, PVOID src, SIZE_T len);
 static VOID GlowTick(PEPROCESS proc);
@@ -2041,6 +2042,19 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 K("[mdump] readonly report written\n");
                             }
                         }
+                        else if (PrefixIs(p, le, "pa")) {
+                            const UCHAR* qp = p + 2;
+                            U64 va = 0;
+                            while (qp < le && *qp == ' ') qp++;
+                            while (qp < le) {
+                                int hi = HexNibInj(*qp);
+                                if (hi < 0) break;
+                                va = (va << 4) | (U64)hi;
+                                qp++;
+                            }
+                            if (va) PaTest(proc, va);
+                            else K("[mdump] pa: usage pa <hexva>\n");
+                        }
                         else if (PrefixIs(p, le, "findlocal")) {
                             FindLocal(proc, modBaseForNpc + RVA_ENTITY_ARRAY);
                         }
@@ -2677,6 +2691,55 @@ static U64 TargetDtb(PEPROCESS proc)
     return g_dtbVal;
 }
 
+/* ================= 页表步进诊断（命令：pa <hexVa>）=================
+ * 逐级打印 PML4E / PDPTE / PDE / PTE 与最终 PA，用来定位
+ * 「arena 页读不到」到底是 DTB 错、某级不存在，还是物理读失败。
+ */
+static VOID PaTest(PEPROCESS proc, U64 va)
+{
+    U64 dtb = TargetDtb(proc);
+    U64 e, table, pa = 0;
+    BOOLEAN ok;
+
+    KF("[pa] va=0x%llX dtb=0x%llX copy=%p\n", va, dtb, (PVOID)g_mmCopyMemoryX);
+    if (!dtb) { K("[pa] dtb=0 -> EPROCESS+0x28 不是 DirectoryTableBase\n"); return; }
+
+    table = dtb & PTE_PFN_MASK;
+    e = PageTableEntry(table, (ULONG)((va >> 39) & 0x1FF));
+    KF("[pa] pml4e=0x%llX (base tab 0x%llX idx %lu)\n", e, table,
+       (ULONG)((va >> 39) & 0x1FF));
+    if (!(e & 1)) { K("[pa] PML4E 不存在\n"); return; }
+
+    table = e & PTE_PFN_MASK;
+    e = PageTableEntry(table, (ULONG)((va >> 30) & 0x1FF));
+    KF("[pa] pdpte=0x%llX\n", e);
+    if (!(e & 1)) { K("[pa] PDPTE 不存在\n"); return; }
+    if (e & 0x80) { K("[pa] 1GB 大页\n"); }
+    table = e & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 21) & 0x1FF));
+    KF("[pa] pde=0x%llX\n", e);
+    if (!(e & 1)) { K("[pa] PDE 不存在\n"); return; }
+    if (e & 0x80) { K("[pa] 2MB 大页\n"); }
+    table = e & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 12) & 0x1FF));
+    KF("[pa] pte=0x%llX\n", e);
+    if (!(e & 1)) { K("[pa] PTE 不存在（这页没映射）\n"); return; }
+
+    ok = VaToPa(va, &pa);
+    KF("[pa] VaToPa ok=%d pa=0x%llX\n", (int)ok, pa);
+    if (ok) {
+        UCHAR b[16];
+        RtlZeroMemory(b, sizeof(b));
+        if (PhysReadBytes(pa, b, sizeof(b)))
+            KF("[pa] phys read OK: %02X %02X %02X %02X %02X %02X %02X %02X\n",
+               b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+        else
+            K("[pa] phys read FAIL（物理读失败）\n");
+    }
+}
+
 static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len)
 {
     SIZE_T done = 0;
@@ -2691,7 +2754,11 @@ static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len)
         g_mmCopyMemoryX = ResolveMmCopyMemory();
         K("[mdump] MmCopyMemory resolved\n");
     }
-    if (g_mmCopyMemoryX && TargetDtb(proc) && MemReadPhys(va, dst, len))
+    /* 只对小读走物理兜底：
+     * 大块扫描（骨骼 256KB、dump）落到未映射区时，每 4KB 都要走一次四级页表，
+     * 比直接失败慢几十倍（实测 2MB 读从毫秒级掉到秒级）。 */
+    if (len <= 0x2000 &&
+        g_mmCopyMemoryX && TargetDtb(proc) && MemReadPhys(va, dst, len))
         return STATUS_SUCCESS;
     return st;
 }

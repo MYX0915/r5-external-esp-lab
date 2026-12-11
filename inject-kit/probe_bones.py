@@ -29,7 +29,7 @@ def send(cmd):
                 f.write(cmd)
             os.replace(REQ_TMP, REQ)
             return
-        except PermissionError as ex:
+        except (PermissionError, FileNotFoundError) as ex:
             last = ex
             time.sleep(0.01)
     raise last if last else OSError("send failed")
