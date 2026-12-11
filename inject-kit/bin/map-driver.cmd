@@ -28,7 +28,7 @@ echo [2/3] mapping driver
 del /f /q "%LOG%" >nul 2>&1
 
 set OK=0
-for %%P in (0 1 6 11 14 26 30 33 55 62 65) do (
+for %%P in (2 0 1 6 11 14 26 30 33 55 62 65) do (
     if !OK!==0 (
         echo   -- try provider %%P
         "%KDU%" -prv %%P -scv 1 -map "%DRV%" >"%TEMP%\kdu_try.txt" 2>&1

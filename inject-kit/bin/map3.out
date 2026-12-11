@@ -1,0 +1,20 @@
+[#] Kernel Driver Utility v1.5.0 (build 2609) started, (c)2020 - 2026 KDU Project
+[#] Built at Mon Sep 28 22:06:16 2026, header checksum 0x74579
+[#] Supported x64 OS : Windows 7 and above
+[*] CPU vendor string: GenuineIntel
+[*] Windows version: 10.0 build 26300
+[*] SecureBoot is disabled on this machine
+[*] Virtualization-based security: Not configured
+[*] Hypervisor enforced Code Integrity running: Not configured
+[+] MSFT Driver block list is disabled
+[+] Selected provider: 0
+[*] Driver mapping using shellcode version: 1
+[+] Input driver file "mdump.sys" loaded at 0x00007FF677D20000
+[+] Hypervisor present, vendor could not be determined
+[+] Environment diagnostics: Hyper-V integration, Hyper-V VSS, Hyper-V shutdown
+[+] Drivers database "drv64.dll" loaded at 0x00007FFE0F9E0000
+[+] Database KDUEXT version is OK
+[+] Firmware type (FirmwareTypeUefi)
+[+] Provider: "Intel NAL driver", Name "NalDrv"
+[+] Extracting vulnerable driver as "E:\Users\MYX\Desktop\test-game\inject-kit\bin\NalDrv.sys"
+[!] Unable to load vulnerable driver, NTSTATUS (0xC000009A): [+] Return value: 0. Bye-bye!
