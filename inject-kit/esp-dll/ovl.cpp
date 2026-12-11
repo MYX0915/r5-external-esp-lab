@@ -216,7 +216,8 @@ static float g_offY     = 0.0f;   /* no longer needed */    // 解算结果    /
 static float g_boxWR    = 0.45f;   // 方框宽高比 热键 [ ]
 static int   g_fpsCap   = 144;
 /* 敌方边框/骨骼的提前量（秒）：补偿客户端插值造成的「慢半拍」 */
-static float g_lead = 0.15f;   /* 敌方边框提前量：坐标只有 2~3Hz，用它外推追上画面 */   /* 边框跟随：默认拉到 144（驱动推送 125Hz） */
+static float g_lead = 0.15f;   /* 手动提前量（关闭自适应时使用） */
+static bool  g_leadAuto = true;  /* 自适应：按「距上次坐标更新的时间」外推 */
 static bool  g_enemyBox = true;
 static bool  g_teamBox  = true;
 static bool  g_snap     = true;
@@ -285,7 +286,7 @@ struct ArenaPos {
 static ArenaPos g_arenaPos[SHM_MAXENT];
 static int      g_arenaNext = 0;
 static volatile LONG g_arenaHits = 0;
-static bool     g_arenaOn = true;
+static bool     g_arenaOn = false;   /* 本版 build 实测没有 arena 槽指针，默认关；菜单可开 */
 static SRWLOCK  g_arenaLock = SRWLOCK_INIT;
 
 static void Log(const char* fmt, ...)
@@ -676,9 +677,13 @@ static DWORD WINAPI DataThread(LPVOID)
                 static int maxPerEnt = 0;
                 static int entMaxIdx = -1;
                 static int perEnt[SHM_MAXENT] = { 0 };
+                static float travelPerEnt[SHM_MAXENT] = { 0 };
                 int n2 = (int)cnt;
                 for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
                     const SHM_ENT& e = snap.Ent[i];
+                    /* 只统计真实玩家：kind=2/3 的垃圾条目 inst 常为 0x100000000，
+                     * 速度能报到几十万 u/s，会把统计全带偏 */
+                    if (e.Kind != 0 || e.Hp <= 0) { havePrev[i] = 0; continue; }
                     if (havePrev[i]) {
                         float dx3 = e.X - prevX[i];
                         float dy3 = e.Y - prevY[i];
@@ -686,6 +691,8 @@ static DWORD WINAPI DataThread(LPVOID)
                         if (dx3 * dx3 + dy3 * dy3 + dz3 * dz3 > 0.01f) {
                             changes++;
                             perEnt[i]++;
+                            travelPerEnt[i] += sqrtf(dx3 * dx3 + dy3 * dy3 +
+                                                     dz3 * dz3);
                         }
                     }
                     prevX[i] = e.X; prevY[i] = e.Y; prevZ[i] = e.Z;
@@ -695,16 +702,25 @@ static DWORD WINAPI DataThread(LPVOID)
                 if (statMs2 == 0) statMs2 = now2;
                 if (now2 - statMs2 >= 2000) {
                     double secs = (now2 - statMs2) / 1000.0;
-                    maxPerEnt = 0; entMaxIdx = -1;
-                    for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
-                        if (perEnt[i] > maxPerEnt) {
-                            maxPerEnt = perEnt[i];
-                            entMaxIdx = i;
+                    Log("pos update %.1f Hz total | top3 movers:", changes / secs);
+                    for (int rank = 0; rank < 3; rank++) {
+                        int bi = -1, bv = 0;
+                        for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
+                            if (perEnt[i] > bv) { bv = perEnt[i]; bi = i; }
                         }
-                        perEnt[i] = 0;
+                        if (bi < 0 || bv == 0) break;
+                        /* 该实体的瞬时速度 = 本窗口累计位移 / 时间 */
+                        float speed = travelPerEnt[bi] / (float)secs;
+                        Log("   #%d inst=0x%llX  %.1f Hz  speed=%.0f u/s  name=%s",
+                            bi, snap.Ent[bi].Inst, bv / secs, speed,
+                            snap.Ent[bi].Name);
+                        perEnt[bi] = 0;
+                        travelPerEnt[bi] = 0.0f;
                     }
-                    Log("pos update %.1f Hz total, moving ent #%d %.1f Hz",
-                        changes / secs, entMaxIdx, maxPerEnt / secs);
+                    for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
+                        perEnt[i] = 0;
+                        travelPerEnt[i] = 0.0f;
+                    }
                     changes = 0;
                     statMs2 = now2;
                 }
@@ -770,10 +786,18 @@ static DWORD WINAPI DataThread(LPVOID)
                             vel[slot].t = nowMs;
                         }
                     }
-                    if (e.Kind == 0 && g_lead > 0.0f) {
-                        ex += vel[slot].vx * g_lead;
-                        ey += vel[slot].vy * g_lead;
-                        ez += vel[slot].vz * g_lead;
+                    float lead = g_lead;
+                    if (g_leadAuto) {
+                        /* 坐标是「隔一段时间才写一次」，外推量取「距上次写入的时间」，
+                         * 靶场 NPC(~1Hz) 自动 0.4s，真实玩家(~20Hz) 自动 0.05s */
+                        lead = (nowMs - vel[slot].t) / 1000.0f;
+                        if (lead < 0.03f) lead = 0.03f;
+                        if (lead > 0.45f) lead = 0.45f;
+                    }
+                    if (e.Kind == 0 && lead > 0.0f) {
+                        ex += vel[slot].vx * lead;
+                        ey += vel[slot].vy * lead;
+                        ez += vel[slot].vz * lead;
                     }
                 }
 
@@ -2182,6 +2206,7 @@ static void DrawFrame()
         ImGui::SliderFloat("物资距离", &g_maxLoot, 20.0f, 300.0f, "%.0fm");
         ImGui::SliderFloat("线宽", &g_thick, 0.5f, 4.0f, "%.1f");
         ImGui::SliderInt("帧率上限", &g_fpsCap, 30, 240);
+        ImGui::Checkbox("提前量自适应", &g_leadAuto);
         ImGui::SliderFloat("提前量(秒)", &g_lead, 0.0f, 0.60f, "%.3f");
         ImGui::Separator();
         ImGui::Text("INSERT 菜单  F1 调试  END 退出");

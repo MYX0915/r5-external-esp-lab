@@ -1,0 +1,182 @@
+[1/3] provider list
+Provider # 0, ResourceId # 103
+	Provider capabilities: 
+Provider # 1, ResourceId # 105
+Provider # 2, ResourceId # 106
+	Provider capabilities: 
+Provider # 3, ResourceId # 107
+	Provider capabilities: 
+Provider # 4, ResourceId # 108
+	Provider capabilities: 
+Provider # 5, ResourceId # 109
+	Provider capabilities: 
+Provider # 6, ResourceId # 110
+	Provider capabilities: 
+Provider # 7, ResourceId # 111
+	Provider capabilities: 
+Provider # 8, ResourceId # 112
+	Provider capabilities: 
+Provider # 9, ResourceId # 113
+	Provider capabilities: 
+Provider # 10, ResourceId # 114
+	Provider capabilities: 
+Provider # 11, ResourceId # 115
+	Provider capabilities: 
+Provider # 12, ResourceId # 116
+	Provider capabilities: 
+Provider # 13, ResourceId # 117
+	Provider capabilities: 
+Provider # 14, ResourceId # 118
+	Provider capabilities: 
+Provider # 15, ResourceId # 119
+	Provider capabilities: 
+Provider # 16, ResourceId # 120
+	Provider capabilities: 
+Provider # 17, ResourceId # 121
+Provider # 18, ResourceId # 122
+	Provider capabilities: 
+Provider # 19, ResourceId # 2000
+	Provider capabilities: 
+Provider # 20, ResourceId # 123
+	Provider capabilities: 
+Provider # 21, ResourceId # 124
+	Provider capabilities: 
+Provider # 22, ResourceId # 125
+	Provider capabilities: 
+Provider # 23, ResourceId # 126
+	Provider capabilities: 
+Provider # 24, ResourceId # 127
+	Provider capabilities: 
+Provider # 25, ResourceId # 128
+	Provider capabilities: 
+Provider # 26, ResourceId # 129
+	Provider capabilities: 
+Provider # 27, ResourceId # 130
+	Provider capabilities: 
+Provider # 28, ResourceId # 131
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 29, ResourceId # 132
+	Provider c	Signer: "Advanced Micro Devices Inc."
+		->Provider supports only physical memory brute-force.
+Provider # 30, ResourceId # 133
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 31, ResourceId # 134
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 32, ResourceId # 135
+	Provider capabilities: 
+Provider # 33, ResourceId # 136
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 34, ResourceId # 137
+	Provider capabilities: 
+Provider # 35, ResourceId # 138
+	Provider capabil	Signer: "Pavel Yosifovich"
+Provider # 36, ResourceId # 139
+	Provider capabilities: 
+Provider # 37, ResourceId # 140
+	Provider capabilities: 
+Provider # 38, ResourceId # 141
+	Provider capabilities: 
+Provider # 39, ResourceId # 143
+	Provider capabilities: 
+Provider # 40, ResourceId # 144
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 41, ResourceId # 145
+	Provider capabilities: 
+Provider # 42, ResourceId # 142
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 43, ResourceId # 104
+	Provider capabilities: 
+Provider # 44, ResourceId # 146
+	Provider capabilities: 
+Provider # 45, ResourceId # 147
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 46, ResourceId # 148
+	Provider capabilities: 
+Provider # 47, ResourceId # 149
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 49, ResourceId # 151
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 50, ResourceId # 152
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 51, ResourceId # 153
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 52, ResourceId # 154
+	Provider capabilities: 
+Provider # 53, ResourceId # 155
+	Provider capabilities: 
+		->Provider supports only physical memory brute-force.
+Provider # 54, ResourceId # 156
+	Provider capabilities: 
+Provider # 55, ResourceId # 157
+	Provider capabilities: 
+Provider # 56, ResourceId # 158
+	Provider capabilities: 
+Provider # 57, ResourceId # 159
+	Provider capabilities: 
+Provider # 58, ResourceId # 160
+	Provider capabilities: 
+Provider # 59, ResourceId # 161
+	Provider capabilities: 
+Provider # 60, ResourceId # 162
+	Provider capabilities: 
+Provider # 61, ResourceId # 163
+	Provider capabilities: 
+Provider # 62, ResourceId # 164
+	Provider capabilities: 
+Provider # 63, ResourceId # 165
+	Provider capabilities: 
+Provider # 64, ResourceId # 166
+	Provider capabilities: 
+Provider # 65, ResourceId # 167
+	Provider capabilities: 
+Provider # 66, ResourceId # 168
+	Provider capabilities: 
+Provider # 67, ResourceId # 169
+	Provider capabilities: 
+
+[2/3] mapping driver
+  -- try provider 0
+  -- try provider 1
+  -- try provider 6
+  -- try provider 11
+  -- try provider 14
+  -- try provider 26
+  -- try provider 30
+  -- try provider 33
+  -- try provider 55
+  -- try provider 62
+  -- try provider 65
+[
+[#] Kernel Driver Utility v1.5.0 (build 2609) started, (c)2020 - 2026 KDU Project
+[#] Built at Mon Sep 28 22:06:16 2026, header checksum 0x74579
+[#] Supported x64 OS : Windows 7 and above
+[*] CPU vendor string: GenuineIntel
+[*] Windows version: 10.0 build 26300
+[*] SecureBoot is disabled on this machine
+[*] Virtualization-based security: Not configured
+[*] Hypervisor enforced Code Integrity running: Not configured
+[+] MSFT Driver block list is disabled
+[+] Selected provider: 65
+[*] Driver mapping using shellcode version: 1
+[+] Input driver file "mdump.sys" loaded at 0x00007FF6216F0000
+[+] Hypervisor present, vendor could not be determined
+[+] Environment diagnostics: Hyper-V integration, Hyper-V VSS, Hyper-V shutdown
+[+] Drivers database "drv64.dll" loaded at 0x00007FFF1DC40000
+[+] Database KDUEXT version is OK
+[+] Firmware type (FirmwareTypeUefi)
+[+] Provider: "Adlice RootLaser", Name "RootLaser"
+[+] Extracting vulnerable driver as "E:\Users\MYX\Desktop\test-game\inject-kit\bin\RootLaser.sys"
+[!] Unable to load vulnerable driver, NTSTATUS (0xC000017C): [+] Return value: 0. Bye-bye!

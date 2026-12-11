@@ -20,6 +20,7 @@
 """
 
 import math
+import os
 import struct
 import sys
 import time
@@ -109,10 +110,17 @@ def main():
         print("读 ovl_dbg.txt 失败:", ex)
 
     if not insts:
-        # 退路：从 findteam 列表取
+        # 退路：从 findteam 列表取；列表不存在就自己发一次 findteam
+        fpath = r"C:\ProgramData\sc_findteam.txt"
+        if not os.path.exists(fpath) or time.time() - os.path.getmtime(fpath) > 120:
+            try:
+                import probe_bones as P
+                P.send("findteam 97\r\n")
+                time.sleep(6)
+            except Exception as ex:
+                print("findteam 发送失败:", ex)
         try:
-            for l in open(r"C:\ProgramData\sc_findteam.txt", encoding="utf-8",
-                          errors="replace"):
+            for l in open(fpath, encoding="utf-8", errors="replace"):
                 if "hp=100" in l and "inst=0x" in l:
                     insts.append(int(l.split("inst=0x")[1].split()[0], 16))
         except OSError:
