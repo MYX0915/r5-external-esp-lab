@@ -9,6 +9,7 @@
 
 #define FEED_MAX_ENT 24
 static PEPROCESS g_espProc = NULL;
+static int g_physReadOn = 0;   /* 物理读兜底开关，默认关 */
 static float g_punch[3] = { 0, 0, 0 };
 static ULONG g_recoilOk = 0;
 static ULONG g_entCount = 0;
@@ -22,7 +23,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 39
+#define BUILD_GEN 41
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -2754,10 +2755,12 @@ static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len)
         g_mmCopyMemoryX = ResolveMmCopyMemory();
         K("[mdump] MmCopyMemory resolved\n");
     }
-    /* 只对小读走物理兜底：
-     * 大块扫描（骨骼 256KB、dump）落到未映射区时，每 4KB 都要走一次四级页表，
-     * 比直接失败慢几十倍（实测 2MB 读从毫秒级掉到秒级）。 */
-    if (len <= 0x2000 &&
+    /* 物理读兜底默认关闭。
+     * 理由：该路径会自己走四级页表并读物理内存，一旦 DTB 或页表项判断有偏差，
+     * 就可能碰到不该碰的物理页（0x1A/MEMORY_MANAGEMENT 0x3F 的典型成因）。
+     * 实测它也没能救回 arena（那页 PML4E=0，根本不存在）。
+     * 需要时用命令 `physon 1` 手动开启，仅用于单点诊断。 */
+    if (g_physReadOn && len <= 0x2000 &&
         g_mmCopyMemoryX && TargetDtb(proc) && MemReadPhys(va, dst, len))
         return STATUS_SUCCESS;
     return st;
@@ -7270,10 +7273,184 @@ static VOID Waiter(PVOID ctx)
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
+/* ================= IOCTL 快速通道（等价 KDU 的 DeviceIoControl 读链）=================
+ * 现状：文件轮询 —— 用户态写 sc_req.tmp / MoveFileEx 成 sc_req.txt，
+ *       驱动 Waiter 线程每 8ms 轮询一次，单次往返 8~16ms，
+ *       把位置刷新卡在 20~30Hz（这就是「框总是慢 1~2 帧」的根因）。
+ * 改进：加一个设备 + IOCTL，用户态同步调用直接进分发，
+ *       单次往返 <1ms，一轮批量读可以做到 5ms，刷新追平进程内方案。
+ *
+ * 协议（METHOD_BUFFERED，输入输出共用 SystemBuffer）：
+ *   in : MDIO_REQ { Magic, Count, Len[64], Addr[64] }
+ *   out: MDIO_RESP{ Magic, Count, Got[64] } 紧跟各段数据
+ * 只读，不写游戏内存（与现有纯只读约束一致）。
+ */
+
+#define MDIO_MAGIC   0x4F49444DU          /* 'MDIO' */
+#define MDIO_MAX     64
+
+typedef struct _MDIO_REQ {
+    ULONG Magic;
+    ULONG Count;
+    ULONG Len[MDIO_MAX];
+    U64   Addr[MDIO_MAX];
+} MDIO_REQ;
+
+typedef struct _MDIO_RESP {
+    ULONG Magic;
+    ULONG Count;
+    ULONG Got[MDIO_MAX];
+} MDIO_RESP;
+
+#define MDIO_CTL_READ \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x811, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+static PDEVICE_OBJECT g_mdDev = NULL;
+
+static NTSTATUS MdDevDispatch(PDEVICE_OBJECT dev, PIRP Irp)
+{
+    PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(Irp);
+    PUCHAR buf = (PUCHAR)Irp->AssociatedIrp.SystemBuffer;
+    ULONG inLen = sp->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG outLen = sp->Parameters.DeviceIoControl.OutputBufferLength;
+    ULONG code = sp->Parameters.DeviceIoControl.IoControlCode;
+    NTSTATUS st = STATUS_INVALID_PARAMETER;
+    ULONG info = 0;
+
+    UNREFERENCED_PARAMETER(dev);
+
+    if (Irp->RequestorMode != UserMode && Irp->RequestorMode != KernelMode) {
+        st = STATUS_ACCESS_DENIED;
+        goto done;
+    }
+    if (code == IRP_MJ_CREATE || code == IRP_MJ_CLOSE) {
+        st = STATUS_SUCCESS;
+        goto done;
+    }
+    if (code != MDIO_CTL_READ || !buf ||
+        inLen < sizeof(MDIO_REQ) || outLen < sizeof(MDIO_RESP))
+        goto done;
+
+    {
+        MDIO_REQ* req = (MDIO_REQ*)buf;
+        ULONG n, i, total = 0;
+        U64   addrs[MDIO_MAX];
+        ULONG lens[MDIO_MAX];
+        PULONG got;
+        PUCHAR data;
+        PEPROCESS proc;
+
+        if (req->Magic != MDIO_MAGIC || req->Count == 0 ||
+            req->Count > MDIO_MAX)
+            goto done;
+
+        n = req->Count;
+        /* 先把请求搬到栈上：稍后要覆盖同一块 SystemBuffer */
+        for (i = 0; i < n; i++) {
+            addrs[i] = req->Addr[i];
+            lens[i] = req->Len[i];
+            if (lens[i] > 0x100000) lens[i] = 0x100000;
+        }
+
+        proc = g_espProc;
+        if (!proc) { st = STATUS_NOT_FOUND; goto done; }
+
+        got = (PULONG)(buf + sizeof(ULONG) * 2);
+        data = buf + sizeof(MDIO_RESP);
+
+        for (i = 0; i < n; i++) {
+            got[i] = 0;
+            if (lens[i] == 0) continue;
+            if (sizeof(MDIO_RESP) + total + lens[i] > outLen) continue;
+            if (NT_SUCCESS(MemRead(proc, addrs[i], data + total, lens[i]))) {
+                got[i] = lens[i];
+                total += lens[i];
+            }
+        }
+        ((PULONG)buf)[0] = MDIO_MAGIC;
+        ((PULONG)buf)[1] = n;
+        info = sizeof(MDIO_RESP) + total;
+        st = STATUS_SUCCESS;
+    }
+
+done:
+    Irp->IoStatus.Status = st;
+    Irp->IoStatus.Information = info;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return st;
+}
+
+static NTSTATUS MdDevPass(PDEVICE_OBJECT dev, PIRP Irp)
+{
+    UNREFERENCED_PARAMETER(dev);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static VOID MdDevCreate(PDRIVER_OBJECT D)
+{
+    __try {
+    UNICODE_STRING dn, sl, sddl;
+    PDEVICE_OBJECT dev = NULL;
+    NTSTATUS st;
+
+    /* 真实原型（漏掉 BOOLEAN Exclusive 会让后面参数整体错位 -> 0x1E 蓝屏）：
+     * NTSTATUS IoCreateDeviceSecure(PDRIVER_OBJECT, ULONG, PUNICODE_STRING,
+     *     DEVICE_TYPE, ULONG, BOOLEAN Exclusive, PCUNICODE_STRING,
+     *     LPCGUID, PDEVICE_OBJECT*) */
+    typedef NTSTATUS (*PFN_DEV_SECURE)(PDRIVER_OBJECT, ULONG, PUNICODE_STRING,
+                                       DEVICE_TYPE, ULONG, BOOLEAN,
+                                       PCUNICODE_STRING, LPGUID,
+                                       PDEVICE_OBJECT*);
+    UNICODE_STRING fn;
+    PFN_DEV_SECURE pfn = NULL;
+
+    RtlInitUnicodeString(&fn, L"IoCreateDeviceSecure");
+    pfn = (PFN_DEV_SECURE)MmGetSystemRoutineAddress(&fn);
+
+    RtlInitUnicodeString(&dn, L"\\Device\\mdumpctl");
+    RtlInitUnicodeString(&sl, L"\\??\\mdumpctl");
+    RtlInitUnicodeString(&sddl, L"D:(A;;GA;;;WD)");   /* 允许普通用户读写 */
+
+    st = STATUS_UNSUCCESSFUL;
+    if (pfn) {
+        GUID guid = { 0x1F2E3D4C, 0x5A6B, 0x7C8D,
+                      { 0x9E, 0x0F, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 } };
+        st = pfn(D, 0, &dn, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN,
+                 FALSE, &sddl, &guid, &dev);
+    }
+    if (!NT_SUCCESS(st) || !dev) {
+        st = IoCreateDevice(D, 0, &dn, FILE_DEVICE_UNKNOWN,
+                            FILE_DEVICE_SECURE_OPEN, FALSE, &dev);
+    }
+    if (!NT_SUCCESS(st) || !dev) {
+        KF("[mdump] device create failed 0x%X\n", (ULONG)st);
+        return;
+    }
+
+    dev->Flags |= DO_BUFFERED_IO;
+    dev->Flags &= ~DO_DEVICE_INITIALIZING;
+    g_mdDev = dev;
+
+    D->MajorFunction[IRP_MJ_CREATE] = MdDevPass;
+    D->MajorFunction[IRP_MJ_CLOSE] = MdDevPass;
+    D->MajorFunction[IRP_MJ_DEVICE_CONTROL] = MdDevDispatch;
+
+    st = IoCreateSymbolicLink(&sl, &dn);
+    KF("[mdump] device ready st=0x%X dev=%p\n", (ULONG)st, (PVOID)dev);
+    }
+    __except (1) {
+        K("[mdump] MdDevCreate exception, device disabled\n");
+        g_mdDev = NULL;
+    }
+}
+
 NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
 {
     HANDLE h = NULL; NTSTATUS st;
-    UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(R);
+    UNREFERENCED_PARAMETER(R);
     ExInitializeFastMutex(&g_ioMutex);
     K("\n[mdump] === entry ===\n");
     /* 提高系统定时器分辨率到 0.5ms
@@ -7293,6 +7470,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
             }
         }
     }
+    MdDevCreate(D);
     ShmInit();
     DeclareGen();
     {

@@ -1260,7 +1260,7 @@ static DWORD WINAPI BoneThread(LPVOID)
         /* 坐标小块每轮都读；256KB 的扫描块每 4 轮才带一次，
          * 这样坐标刷新可以跑到 40~60Hz，而大块扫描仍然被摊薄。 */
         tick++;
-        bool doScan = ((tick & 3) == 0);
+        bool doScan = ((tick % 6) == 0);
         if (doScan) {
             addrs[nop] = g_scanAddr; lens[nop] = clen; outs[nop] = chunk;
             nop++;
@@ -1530,7 +1530,7 @@ static DWORD WINAPI BoneThread(LPVOID)
                     if (age < 5ULL) agentRunning = true;
                 }
             }
-            DWORD wait = doScan ? 40 : 12;
+            DWORD wait = doScan ? 40 : 4;
             if (!g_boneScan) wait = 200;
             else if (aiming) wait = 60;
             else if (agentRunning) wait = 80;
