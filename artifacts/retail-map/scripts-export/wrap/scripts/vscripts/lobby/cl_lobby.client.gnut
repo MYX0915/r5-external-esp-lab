@@ -1,0 +1,219 @@
+global function Lobby_AddLocalPlayer
+global function AddCallback_OnPlayerAddedToLobby
+global function Lobby_SetBannerSkin
+global function ToggleHighlightOnRadioPlayProp
+global function ServerCallback_LobbyConnectionComplete
+#if DEV
+global function DEV_SetLobbyBannerSkin
+#endif
+
+
+
+
+
+
+
+
+const int LOBBY_BANNER_DEFAULT_SKIN_INDEX = 0
+const int LOBBY_BANNER_MIXTAPE_SKIN_INDEX = 1
+const int LOBBY_BANNER_LTM_SKIN_INDEX = 2
+
+struct
+{
+	array<void functionref( entity )> onPlayerAddedToLobbyCallbacks
+
+	array<entity> lobbyBanners
+#if DEV
+		bool overrideLobbyBanner = false
+#endif
+
+	array< entity > radioPlayProps
+
+	bool registeredForPartyMemberCallback = false
+	bool radioPlayPropsSetup = false
+
+} file
+
+void function Lobby_AddLocalPlayer()
+{
+	entity player = GetLocalClientPlayer()
+	Assert( IsValid( player ) )
+
+	player.FreezeControlsOnClient()
+	player.HideCrosshairNames()
+
+	SetStandardAbilityBindingsForPilot( player )
+	RefreshPresentationType()
+
+
+	
+	
+	
+	RunUIScript( "Lobby_EnableMinimapCoordsOnConnect", player.GetPlayerName() )
+
+
+	foreach ( func in file.onPlayerAddedToLobbyCallbacks )
+		func( player )
+
+	if ( !file.registeredForPartyMemberCallback )
+	{
+		AddCallback_OnClientPartyMemberAdded( OnPartyMemberAdded )
+		file.registeredForPartyMemberCallback = true
+	}
+
+	CacheLobbyBannerEnt()
+
+
+
+
+
+	RunUIScript( "MaybeSendPINSettingsEvent" )
+}
+
+void function AddCallback_OnPlayerAddedToLobby( void functionref( entity ) onPlayerAddedToLobbyCallback )
+{
+	Assert( ! ( file.onPlayerAddedToLobbyCallbacks.contains( onPlayerAddedToLobbyCallback ) ), "Attempted to add same callback to onPlayerAddedToLobbyCallbacks twice." )
+
+	file.onPlayerAddedToLobbyCallbacks.append( onPlayerAddedToLobbyCallback )
+}
+
+void function CacheLobbyBannerEnt()
+{
+	file.lobbyBanners     = GetEntArrayByScriptName( "lobby_banner" )
+}
+
+void function Lobby_SetBannerSkin( string playlist )
+{
+	if ( file.lobbyBanners.len() == 0 )
+	{
+		
+		CacheLobbyBannerEnt()
+
+		if( file.lobbyBanners.len() == 0 )
+		{
+
+				
+				if ( IsLobbyRefreshEnabled() )
+					return
+
+
+			Warning( "Lobby_SetBannerSkin - No lobby_banner entity found!" )
+			return
+		}
+	}
+
+#if DEV
+		if ( file.overrideLobbyBanner )
+			return
+#endif
+
+	int skinIndex = LobbyStageSwitching_GetBannerSkinOffset()
+	
+	string playlistName = GetParty().playlistName
+	if ( GetPlaylistVarBool( playlistName, "is_limited_mode", false ) )
+		skinIndex += LOBBY_BANNER_LTM_SKIN_INDEX
+	else if ( GetScheduleFromPlaylist( playlistName ) == "mixtape" )
+		skinIndex += LOBBY_BANNER_MIXTAPE_SKIN_INDEX
+
+	Lobby_SetBannerSkinInternal( skinIndex )
+}
+
+void function Lobby_SetBannerSkinInternal( int skinIndex )
+{
+	foreach ( lobbyBanner in file.lobbyBanners )
+	{
+		if ( IsValid(lobbyBanner) )
+			lobbyBanner.SetSkin( skinIndex )
+	}
+}
+
+#if DEV
+void function DEV_SetLobbyBannerSkin( int i )
+{
+	if ( i == -1 )
+	{
+		file.overrideLobbyBanner = false
+		return
+	}
+
+	Lobby_SetBannerSkinInternal( i )
+	file.overrideLobbyBanner = true
+}
+#endif
+
+void function OnPartyMemberAdded()
+{
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ToggleHighlightOnRadioPlayProp( bool focus )
+{
+	if ( focus )
+	{
+		foreach ( radioPlayProp in file.radioPlayProps )
+			SonarViewModelHighlight( radioPlayProp, HIGHLIGHT_COLOR_FRIENDLY )
+	}
+	else
+	{
+		foreach ( radioPlayProp in file.radioPlayProps )
+			SonarViewModelClearHighlight ( radioPlayProp )
+	}
+}
+
+void function ServerCallback_LobbyConnectionComplete( bool success )
+{
+	thread function( bool success ) : ()
+	{
+#if DEV
+			if ( Dev_CommandLineHasParm( "-test_extendedLobbyCoverage" ) )
+			{
+				RunUIScript( "OpenRewardSummarySequenceTest", 0, true )
+				wait 2.0 
+			}
+#endif
+
+		Callback_ClientLobbyConnectionFullyComplete( success )
+	}( success )
+}

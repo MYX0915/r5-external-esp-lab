@@ -1,0 +1,584 @@
+global function IsPlayerLifelineRevived
+global function ShPassiveDroneRider_Init
+global function OnWeaponActivate_ability_drone_rider
+global function OnWeaponDeactivate_ability_drone_rider
+global function OnWeaponPrimaryAttack_ability_drone_rider
+global function OnWeaponAttemptOffhandSwitch_ability_drone_rider
+global function OnActivateGlideAnimEvent_drone_rider
+
+global function CodeCallback_OnPlayerGlideStop
+global function CodeCallback_OnPlayerGlideStart
+global function DroneRider_PassiveToggle
+
+
+const asset LIFELINE_AMB_EXHAUST_FP = $"P_valk_spear_thruster_idle"
+const asset LIFELINE_AMB_EXHAUST_3P = $"P_valk_spear_thruster_idle_3P"
+const asset COMBAT_GLIDE_PHASE_FX = $"P_LLR_DOC_phase"
+const asset DRONE_MEDIC_JET_LOOP_FX_1P = $"P_LLR_glide_drone_jet_loop_FP"
+const asset DRONE_MEDIC_JET_LOOP_FX_3P = $"P_LL_med_drone_jet_loop"
+const asset DRONE_MEDIC_JET_LOOP_LOW_FUEL_1P = $"P_LLR_glide_drone_jet_sputter_FP"
+const asset DRONE_MEDIC_JET_LOOP_LOW_FUEL_3P = $"P_LLR_med_drone_jet_loop_sputter"
+const asset SHIELD_TRANSFER_WARP_BEAM_FX = $"P_generic_beam"
+const GLIDE_SCREEN_FX = $"P_LLR_glide_screen"
+
+global const string DRONE_RIDER_WEAPON_NAME = "mp_ability_drone_rider"
+
+struct
+{
+	bool activatedByAnimEvent = true
+	float VODebounce = 15
+	float lowFuelPercThreshold = 0.5
+	float heavyFallSpeed = 800.0
+	float reactivationDelay = 0.2
+
+	float healPerSec = 8.0
+
+} tuning
+
+struct
+{
+	table <entity, entity> activeDroneJetFX
+
+
+
+
+
+		table< entity, array<int> > glideFX
+		table< entity, bool > glideDroneFx3PActivated
+
+} file
+
+bool function IsPlayerLifelineRevived( entity player )
+{
+	return PlayerHasPassive( player, ePassives.PAS_DRONE_RIDER )
+}
+
+bool function IsActiveWeaponGlide( entity player, entity activeWeapon )
+{
+	return ( IsValid( activeWeapon ) && activeWeapon.GetWeaponClassName() == DRONE_RIDER_WEAPON_NAME )
+}
+
+bool function DoesPlayerHaveDroneRiderPassive( entity player )
+{
+	return PlayerHasPassive( player, ePassives.PAS_DRONE_RIDER )
+}
+
+bool function IsUsingAnimEventToActivateGlide()
+{
+	return tuning.activatedByAnimEvent
+}
+
+void function ShPassiveDroneRider_Init()
+{
+	RegisterTuningStruct( "tuning", "lifeline_glide_" )
+
+	PrecacheWeapon( DRONE_RIDER_WEAPON_NAME )
+	PrecacheParticleSystem( SHIELD_TRANSFER_WARP_BEAM_FX )
+	PrecacheParticleSystem( GLIDE_SCREEN_FX )
+	PrecacheParticleSystem( COMBAT_GLIDE_PHASE_FX )
+	PrecacheParticleSystem( LIFELINE_AMB_EXHAUST_FP )
+	PrecacheParticleSystem( LIFELINE_AMB_EXHAUST_3P )
+	PrecacheParticleSystem( DRONE_MEDIC_JET_LOOP_FX_1P )
+	PrecacheParticleSystem( DRONE_MEDIC_JET_LOOP_FX_3P )
+	PrecacheParticleSystem( DRONE_MEDIC_JET_LOOP_LOW_FUEL_1P )
+	PrecacheParticleSystem( DRONE_MEDIC_JET_LOOP_LOW_FUEL_3P )
+
+	RegisterSignal( "StopGlide" )
+
+	AddCallback_OnPassiveChanged( ePassives.PAS_DRONE_RIDER, DroneRider_PassiveToggle )
+
+		AddGlobalAnimEvent( "glide_fx_start", GlobalAnimEvent_GlideFXStart )
+
+
+}
+
+void function DroneRider_PassiveToggle( entity player, int pas, bool didHave, bool nowHas )
+{
+	if ( didHave )
+	{
+
+
+
+
+	}
+	if ( nowHas )
+	{
+
+			if ( player == GetLocalClientPlayer() )
+				UpdateAbilityToggleOrHoldBasedOnInput()
+
+
+
+
+
+
+
+
+
+
+
+
+
+	}
+}
+
+bool function OnWeaponAttemptOffhandSwitch_ability_drone_rider( entity weapon )
+{
+	entity weaponOwner = weapon.GetWeaponOwner()
+	if ( !IsValid( weaponOwner ) )
+		return false
+
+	if ( weaponOwner.GetPlayerNetBool( "isHealing" ) )
+		return false
+
+	float now = Time()
+	if ( now < weaponOwner.p.lastTimeDeactivatedGlide + tuning.reactivationDelay )
+		return false
+
+	if( !CanPlayerGlide( weaponOwner ) )
+		return false
+
+	int result = weaponOwner.CanUseGlide( weaponOwner.GetVelocity() )
+
+	if ( result == GLIDE_ENGAGE_OUT_OF_METER )
+	{
+
+			EmitSoundOnEntity( weaponOwner, "LifelineRevived_Glide_Start_Fail_1p" )
+
+
+
+
+	}
+
+	return ( result == GLIDE_ENGAGE_SUCCEED )
+}
+
+bool function CanPlayerGlide( entity player )
+{
+	if( player.IsWallRunning() || player.IsMantling() )
+		return false
+
+	if( Bleedout_IsBleedingOut( player ) )
+		return false
+
+	if( player.IsDrivingVehicle() )
+		return false
+
+	if( player.IsZiplining() )
+		return false
+
+	if( player.IsZiprailRiding() )
+		return false
+
+	return true
+}
+
+void function OnWeaponActivate_ability_drone_rider( entity weapon )
+{
+	if( !IsValid( weapon ) )
+		return
+
+	entity owner = weapon.GetWeaponOwner()
+
+	if( !IsValid( owner ) )
+		return
+
+
+	if( InPrediction() )
+
+	{
+		weapon.RemoveMod( "glide_stow_mod" )
+		if( owner.GetVelocity().z < 0.0 && fabs( owner.GetVelocity().z ) >= tuning.heavyFallSpeed )
+			weapon.AddMod( "high_fall_speed_activation_mod" )
+	}
+
+	if( IsUsingAnimEventToActivateGlide() )
+		return
+
+	owner.SetActivateGlide( true )
+}
+
+void function OnWeaponDeactivate_ability_drone_rider( entity weapon )
+{
+	if( !IsValid( weapon ) )
+		return
+
+
+	if( InPrediction() )
+
+	{
+		weapon.RemoveMod( "high_fall_speed_activation_mod" )
+		weapon.RemoveMod( "glide_stow_mod" )
+	}
+
+	entity owner = weapon.GetWeaponOwner()
+	if ( !IsValid( owner ) )
+		return
+
+	owner.Signal( "StopGlide" )
+
+	owner.SetActivateGlide( false )
+	owner.p.lastTimeDeactivatedGlide = Time()
+}
+
+
+void function OnActivateGlideAnimEvent_drone_rider( entity weapon, entity player )
+{
+	if( !IsUsingAnimEventToActivateGlide() )
+		return
+
+	player.SetActivateGlide( true )
+}
+
+void function CodeCallback_OnPlayerGlideStop( entity player )
+{
+	player.SetActivateGlide( false )
+	player.Signal( "StopGlide" )
+
+	entity weapon = player.GetOffhandWeapon( eOffhandInv.EQUIPMENT )
+
+	if ( IsValid( weapon ) )
+	{
+
+			if( InPrediction() )
+
+		{
+			weapon.AddMod( "glide_stow_mod" )
+		}
+
+
+
+
+	}
+
+
+
+
+
+
+
+
+}
+
+void function CodeCallback_OnPlayerGlideStart( entity player )
+{
+	player.Signal( "JumpPadStart" ) 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		if ( GetLocalViewPlayer() != player )
+			return
+
+		thread GlideFX_1P_Thread( player )
+
+}
+
+var function OnWeaponPrimaryAttack_ability_drone_rider( entity weapon, WeaponPrimaryAttackParams attackParams )
+{
+	return 0
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function GlobalAnimEvent_GlideFXStart( entity glideDrone )
+{
+	if( !IsValid( glideDrone ) )
+		return
+
+	entity droneParent = glideDrone.GetParent()
+	if( !IsValid( droneParent ) )
+		return
+
+	if( !( droneParent in file.glideDroneFx3PActivated ) )
+		thread GlideFX_3P_Thread( glideDrone, droneParent )
+}
+
+void function GlideFX_3P_Thread( entity glideDrone, entity droneParent )
+{
+	Assert( IsValid( glideDrone ) )
+
+	EndSignal( droneParent, "OnDeath", "OnDestroy", "BleedOut_OnStartDying", "StopGlide" )
+
+	array<int> jetFxArray
+	array<int> sputterJetFxArray
+
+	int fxID_center = glideDrone.LookupAttachment( "center_column_attachment" )
+	int fxID_RF   = glideDrone.LookupAttachment( "VENT_RF" )
+	int fxID_LF   = glideDrone.LookupAttachment( "VENT_LF" )
+	int fxID_RR   = glideDrone.LookupAttachment( "VENT_RR" )
+	int fxID_LR   = glideDrone.LookupAttachment( "VENT_LR" )
+
+	OnThreadEnd(
+		function() : ( glideDrone, droneParent, fxID_center )
+		{
+			if( droneParent in file.glideFX )
+			{
+				foreach ( fx in file.glideFX[droneParent] )
+				{
+					if ( IsValid( fx ) )
+					{
+						EffectStop( fx, true, true )
+					}
+				}
+			}
+			delete file.glideFX[droneParent]
+
+			if( IsValid( glideDrone ) )
+				StartParticleEffectInWorld( GetParticleSystemIndex( COMBAT_GLIDE_PHASE_FX ), glideDrone.GetAttachmentOrigin( fxID_center ), <0,0,0> )
+			delete file.glideDroneFx3PActivated[droneParent]
+		}
+	)
+
+	
+	file.glideDroneFx3PActivated[droneParent] <- true
+
+	float maxGlide = droneParent.GetPlayerSettingFloat( "glideDuration" )
+
+	
+	while( true )
+	{
+		if( !IsValid( droneParent ) || !IsValid( glideDrone )  )
+			return
+
+		float remainingGlidePerc = droneParent.GetGlideMeter() / maxGlide
+		if( remainingGlidePerc > tuning.lowFuelPercThreshold && jetFxArray.len() <= 0 )
+		{
+			jetFxArray.append( StartParticleEffectOnEntity( glideDrone, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_FX_3P ), FX_PATTACH_POINT_FOLLOW, fxID_RF ) )
+			jetFxArray.append( StartParticleEffectOnEntity( glideDrone, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_FX_3P ), FX_PATTACH_POINT_FOLLOW, fxID_LF ) )
+			jetFxArray.append( StartParticleEffectOnEntity( glideDrone, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_FX_3P ), FX_PATTACH_POINT_FOLLOW, fxID_RR ) )
+			jetFxArray.append( StartParticleEffectOnEntity( glideDrone, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_FX_3P ), FX_PATTACH_POINT_FOLLOW, fxID_LR ) )
+
+			if( droneParent in file.glideFX )
+				file.glideFX[droneParent] = jetFxArray
+			else
+				file.glideFX[droneParent] <- jetFxArray
+		}
+		else if( remainingGlidePerc <= tuning.lowFuelPercThreshold && sputterJetFxArray.len() <= 0 )
+		{
+			if( jetFxArray.len() > 0 )
+			{
+				foreach( jetFx in jetFxArray )
+				{
+					if ( EffectDoesExist( jetFx ) )
+						EffectStop( jetFx, true, true )
+				}
+				jetFxArray.clear()
+
+				if( droneParent in file.glideFX )
+					delete file.glideFX[droneParent]
+			}
+
+			sputterJetFxArray.append( StartParticleEffectOnEntity( glideDrone, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_LOW_FUEL_3P ), FX_PATTACH_POINT_FOLLOW, fxID_RF ) )
+			sputterJetFxArray.append( StartParticleEffectOnEntity( glideDrone, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_LOW_FUEL_3P ), FX_PATTACH_POINT_FOLLOW, fxID_LF ) )
+			sputterJetFxArray.append( StartParticleEffectOnEntity( glideDrone, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_LOW_FUEL_3P ), FX_PATTACH_POINT_FOLLOW, fxID_RR ) )
+			sputterJetFxArray.append( StartParticleEffectOnEntity( glideDrone, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_LOW_FUEL_3P ), FX_PATTACH_POINT_FOLLOW, fxID_LR ) )
+
+			if( droneParent in file.glideFX )
+				file.glideFX[droneParent] = jetFxArray
+			else
+				file.glideFX[droneParent] <- jetFxArray
+		}
+
+		WaitFrame()
+	}
+}
+
+
+
+void function GlideFX_1P_Thread( entity player )
+{
+	EndSignal( player, "OnDestroy", "OnDeath", "StopGlide" )
+
+	
+	int screenFXID = GetParticleSystemIndex( GLIDE_SCREEN_FX )
+	int screenFXHandle = StartParticleEffectOnEntityWithPos( player, screenFXID, FX_PATTACH_ABSORIGIN_FOLLOW, ATTACHMENTID_INVALID, player.EyePosition(), <0, 0, 0> )
+	EffectSetIsWithCockpit( screenFXHandle, true )
+
+	array<int> jetFxArray
+	array<int> sputterJetFxArray
+
+	OnThreadEnd(
+		function() : ( player, screenFXHandle, jetFxArray, sputterJetFxArray )
+		{
+			if ( EffectDoesExist( screenFXHandle ) )
+			{
+				CleanupFXHandle( screenFXHandle, true, true )
+			}
+
+			foreach( jet in jetFxArray )
+			{
+				if ( EffectDoesExist( jet ) )
+				{
+					EffectStop( jet, true, true )
+				}
+			}
+
+			foreach( sputterJet in sputterJetFxArray )
+			{
+				if ( EffectDoesExist( sputterJet ) )
+				{
+					EffectStop( sputterJet, true, true )
+				}
+			}
+		}
+	)
+
+	
+	entity viewModelEntity = player.GetViewModelEntity( eActiveInventorySlot.mainHand )
+	if( !IsValid( viewModelEntity ) )
+		return
+
+	int fxID_RF   = viewModelEntity.LookupAttachment( "VENT_RF" )
+	int fxID_LF   = viewModelEntity.LookupAttachment( "VENT_LF" )
+	int fxID_RR   = viewModelEntity.LookupAttachment( "VENT_RR" )
+	int fxID_LR   = viewModelEntity.LookupAttachment( "VENT_LR" )
+
+	if( ( fxID_RF <= 0 ) || ( fxID_LF <= 0 ) || ( fxID_RR <= 0 ) || ( fxID_LR <= 0 ) )
+		return
+
+	float maxGlide = player.GetPlayerSettingFloat( "glideDuration" )
+
+	while( IsValid( viewModelEntity ) )
+	{
+		float remainingGlidePerc = player.GetGlideMeter() / maxGlide
+		if( remainingGlidePerc <= tuning.lowFuelPercThreshold && sputterJetFxArray.len() <= 0 )
+		{
+			if( jetFxArray.len() > 0 )
+			{
+				foreach( jetFx in jetFxArray )
+				{
+					if ( EffectDoesExist( jetFx ) )
+					{
+						EffectStop( jetFx, true, true )
+					}
+				}
+			}
+
+			sputterJetFxArray.append( StartParticleEffectOnEntity( viewModelEntity, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_LOW_FUEL_1P ), FX_PATTACH_POINT_FOLLOW, fxID_RF ) )
+			sputterJetFxArray.append( StartParticleEffectOnEntity( viewModelEntity, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_LOW_FUEL_1P ), FX_PATTACH_POINT_FOLLOW, fxID_LF ) )
+			sputterJetFxArray.append( StartParticleEffectOnEntity( viewModelEntity, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_LOW_FUEL_1P ), FX_PATTACH_POINT_FOLLOW, fxID_RR ) )
+			sputterJetFxArray.append( StartParticleEffectOnEntity( viewModelEntity, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_LOW_FUEL_1P ), FX_PATTACH_POINT_FOLLOW, fxID_LR ) )
+		}
+		else if( remainingGlidePerc > tuning.lowFuelPercThreshold && jetFxArray.len() <= 0 )
+		{
+			jetFxArray.append( StartParticleEffectOnEntity( viewModelEntity, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_FX_1P ), FX_PATTACH_POINT_FOLLOW, fxID_RF ) )
+			jetFxArray.append( StartParticleEffectOnEntity( viewModelEntity, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_FX_1P ), FX_PATTACH_POINT_FOLLOW, fxID_LF ) )
+			jetFxArray.append( StartParticleEffectOnEntity( viewModelEntity, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_FX_1P ), FX_PATTACH_POINT_FOLLOW, fxID_RR ) )
+			jetFxArray.append( StartParticleEffectOnEntity( viewModelEntity, GetParticleSystemIndex( DRONE_MEDIC_JET_LOOP_FX_1P ), FX_PATTACH_POINT_FOLLOW, fxID_LR ) )
+		}
+
+		WaitFrame()
+	}
+}
+

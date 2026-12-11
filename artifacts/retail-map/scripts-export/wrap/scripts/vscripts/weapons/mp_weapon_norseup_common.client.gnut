@@ -1,0 +1,1537 @@
+
+
+global function Init_weapon_agnostic_norseup_shared
+global function OnWeaponActivate_weapon_agnostic_norseup_shared
+global function OnWeaponDeactivate_weapon_agnostic_norseup_shared
+
+global function Norseup_SetSparrowUltimateReadied
+
+
+global enum eNorseupVersion {
+    IP,
+    APEX,
+}
+
+struct DuringAbility3PEffectsConfig
+{
+    bool hideOnCharge = false
+    bool hideWhenStationary = false
+    bool spawnCoverEffect = false
+    bool endOnAttack = false
+}
+
+const float DEFAULT_FX_FADE_DURATION = 2.0
+const asset EMPTY_HAND_VIEWMODEL = $"mdl/weapons/empty_handed/ptpov_emptyhand.rmdl"
+const string NORSEUP_START_EFFECTS_1P_SIGNAL = "norseup_start_effects_1p"
+const string NORSEUP_SPARROW_ULTIMATE_STATE_CHANGED_SIGNAL = "norseup_sparrow_ultimate_state_changed"
+const string SPARROW_ULTIMATE_POSE_MOD = "norseup_ultimate_pose"
+
+const string LOBA_TACTICAL_CLASS_NAME = "mp_ability_translocation"
+const string REVENANT_TACTICAL_CLASS_NAME = "mp_ability_revenant_shadow_pounce_free"
+const string ASH_ULTIMATE_CLASS_NAME = "mp_weapon_phase_breach"
+const string CONDUIT_ULTIMATE_CLASS_NAME = "mp_ability_conduit_shield_mines"
+const string NEWCASTLE_ULTIMATE_CLASS_NAME = "mp_ability_armored_leap"
+
+const string VANTAGE_TACTICAL_CLASS_NAME = "mp_ability_companion_launch"
+const string VANTAGE_TACTICAL_SIGNAL = "norseup_vantage_tactical"
+const string VANTAGE_SMOOTH_LANDING_MOD = "vantage_smooth_landing"
+
+
+const string NORSEUP_IP_CLASS_NAME = "mp_weapon_agnostic_norseup_primary"
+const string NORSEUP_IP_ACTIVATED_SIGNAL = "agnostic_norseup_activated"
+const string NORSEUP_IP_DEACTIVATED_SIGNAL = "agnostic_norseup_deactivated"
+
+const array<asset> NORSEUP_IP_FX_ASSETS = [
+	$"P_fireball_atk_1p",
+    $"P_fireball_atk_3p",
+    $"P_fireball_idle_1p",
+    $"P_fireball_test_idle_3p",
+]
+
+
+const asset NORSEUP_APEX_ASSET = $"settings/itemflav/loot/melee_weapon/agnostic_norseupapex.rpak"
+
+const string NORSEUP_APEX_CLASS_NAME = "mp_weapon_agnostic_norseupapex_primary"
+const string NORSEUP_APEX_ACTIVATED_SIGNAL = "agnostic_norseupapex_activated"
+const string NORSEUP_APEX_DEACTIVATED_SIGNAL = "agnostic_norseupapex_deactivated"
+
+const array<asset> NORSEUP_APEX_FX_ASSETS = [
+	$"P_fireball_atk_1p_apex",
+    $"P_fireball_test_atk_3p",
+    $"P_fireball_idle_apex_1p",
+    $"P_fireball_device_idle",
+    $"P_fireball_device_idle_L",
+    $"P_fireball_idle_apex_3p",
+	$"P_fireball_atk_apex_3p",
+	$"P_fireball_inspect_2_1_apex",
+	$"P_fireball_inspect_2_2_apex",
+	$"P_fireball_inspect_2_arm_apex",
+	$"P_fireball_paint_CP1_apex",
+	$"P_fireball_draw_spin_apex",
+	$"P_fireball_draw_scrspc_apex",
+	$"P_fireball_draw_scrspc_flash_apex",
+	$"P_fireball_draw_2_apex",
+	$"P_fireball_impact_apex",
+]
+
+struct {
+    ItemFlavorCustomControlPointData controlPointDataApex
+
+
+        int wraithUltEffectClientHandle = -1
+
+        table< asset, int > additionalEffectsMapApex1p = {}
+
+
+
+
+
+} file
+
+void function Init_weapon_agnostic_norseup_shared( int version )
+{
+    AssertOnInvalidNorseupVariant( version )
+
+    RegisterSignal( GetActivatedSignal( version ) )
+    RegisterSignal( GetDeactivatedSignal( version ) )
+
+
+        RegisterSignal( VANTAGE_TACTICAL_SIGNAL )
+        RegisterSignal( NORSEUP_START_EFFECTS_1P_SIGNAL )
+        RegisterSignal( NORSEUP_SPARROW_ULTIMATE_STATE_CHANGED_SIGNAL )
+
+
+    if ( version == eNorseupVersion.IP )
+    {
+        foreach ( asset fx in NORSEUP_IP_FX_ASSETS )
+        {
+            PrecacheParticleSystem( fx )
+        }
+
+
+            AddCallback_OnThirdPersonShoulderModeChanged( On3PShoulderModeChanged_IP )
+            AddOnSpectatorTargetChangedCallback( OnSpectatorTargetChanged_IP )
+            AddCallback_OnBleedoutStarted( OnBleedoutStarted_Stop3PEffects_Client_IP )
+            AddCallback_OnBleedoutEnded( OnBleedoutEnded_Restart3PEffects_Client_IP )
+            AddCallback_OnSkywardLaunchStateChanged( OnSkywardLaunchStateChanged_Client_IP )
+            AddCallback_OnHuntModeExitClient( OnHuntModeExitClient_IP )
+            AddCallback_OnPhaseTunnelStartClient( OnPhaseTunnelStartClient_IP )
+            AddCallback_OnPhaseTunnelEndClient( OnPhaseTunnelEndClient_IP )
+            AddCallback_OnWinterExpressPlayerRespawnedClientCallback( OnWinterExpressPlayerRespawnedClient_IP )
+
+
+
+
+
+
+
+
+
+
+
+
+    }
+
+    if ( version == eNorseupVersion.APEX )
+    {
+        foreach ( asset fx in NORSEUP_APEX_FX_ASSETS )
+        {
+            PrecacheParticleSystem( fx )
+        }
+
+        file.controlPointDataApex = ItemFlavor_GetCustomControlPointDataFromAsset( NORSEUP_APEX_ASSET )
+
+
+            AddCallback_OnThirdPersonShoulderModeChanged( On3PShoulderModeChanged_Apex )
+            AddOnSpectatorTargetChangedCallback( OnSpectatorTargetChanged_Apex )
+            AddCallback_OnBleedoutStarted( OnBleedoutStarted_Stop3PEffects_Client_Apex )
+            AddCallback_OnBleedoutEnded( OnBleedoutEnded_Restart3PEffects_Client_Apex )
+            AddCallback_OnSkywardLaunchStateChanged( OnSkywardLaunchStateChanged_Client_Apex )
+            AddCallback_OnHuntModeExitClient( OnHuntModeExitClient_Apex )
+            AddCallback_OnPhaseTunnelStartClient( OnPhaseTunnelStartClient_Apex )
+            AddCallback_OnPhaseTunnelEndClient( OnPhaseTunnelEndClient_Apex )
+            AddCallback_OnWinterExpressPlayerRespawnedClientCallback( OnWinterExpressPlayerRespawnedClient_Apex )
+
+
+
+
+
+
+
+
+
+
+
+
+    }
+}
+
+
+
+void function OnWeaponActivate_weapon_agnostic_norseup_shared( entity weapon, int version )
+{
+    AssertOnInvalidNorseupVariant( version )
+
+    weapon.Signal( GetActivatedSignal( version ) )
+
+    StopEffects1P( weapon, version )
+    StartEffects1P( weapon, version )
+
+    thread StartEffects3P_WhenReadyThread( weapon, version )
+
+
+        thread RestartEffects1PAfterSlowDeploy( weapon, version )
+
+
+
+    if ( version == eNorseupVersion.IP )
+    {
+        AddCallback_ItemFlavorLoadoutSlotDidChange_AnyPlayer( Loadout_Character(), OnFiringRangeCharacterChanged_IP, false )
+    }
+    else if ( version == eNorseupVersion.APEX )
+    {
+        AddCallback_ItemFlavorLoadoutSlotDidChange_AnyPlayer( Loadout_Character(), OnFiringRangeCharacterChanged_Apex, false )
+    }
+
+    entity player = weapon.GetOwner()
+    if ( IsValid( player ) && player.IsPlayer() )
+    {
+        AddOnPlayerMantleCallback( player, version )
+    }
+}
+
+void function OnWeaponDeactivate_weapon_agnostic_norseup_shared( entity weapon, int version )
+{
+    AssertOnInvalidNorseupVariant( version )
+
+    weapon.Signal( GetDeactivatedSignal( version ) )
+    thread DelayedStopEffects1P_Thread( weapon, version )
+    thread StopEffects3PAfterDeactivate_Thread( weapon, version )
+
+    entity player = weapon.GetOwner()
+    if ( IsValid( player ) && player.IsPlayer() )
+    {
+        RemoveOnPlayerMantleCallback( player, version )
+    }
+}
+
+
+void function AddOnPlayerMantleCallbackIfNeeded( entity player, void functionref( entity ) callback )
+{
+    if ( !HasPlayerMovementEventCallback( player, ePlayerMovementEvents.MANTLE, callback ) )
+    {
+        AddPlayerMovementEventCallback( player, ePlayerMovementEvents.MANTLE, callback )
+    }
+}
+
+void function RemoveOnPlayerMantleCallbackIfNeeded( entity player, void functionref( entity ) callback )
+{
+    if ( HasPlayerMovementEventCallback( player, ePlayerMovementEvents.MANTLE, callback ) )
+    {
+        RemovePlayerMovementEventCallback( player, ePlayerMovementEvents.MANTLE, callback )
+    }
+}
+
+void function AddOnPlayerMantleCallback( entity player, int version )
+{
+    if ( version == eNorseupVersion.IP )
+    {
+        AddOnPlayerMantleCallbackIfNeeded( player, OnPlayerMantle_IP )
+    }
+
+    if ( version == eNorseupVersion.APEX )
+    {
+        AddOnPlayerMantleCallbackIfNeeded( player, OnPlayerMantle_Apex )
+    }
+}
+
+void function RemoveOnPlayerMantleCallback( entity player, int version )
+{
+	if ( version == eNorseupVersion.IP )
+	{
+		RemoveOnPlayerMantleCallbackIfNeeded( player, OnPlayerMantle_IP )
+	}
+
+	if ( version == eNorseupVersion.APEX )
+	{
+		RemoveOnPlayerMantleCallbackIfNeeded( player, OnPlayerMantle_Apex )
+	}
+}
+
+void function OnPlayerMantle_IP( entity player )
+{
+	OnPlayerMantle_Internal( player, eNorseupVersion.IP )
+}
+
+void function OnPlayerMantle_Apex( entity player )
+{
+    OnPlayerMantle_Internal( player, eNorseupVersion.APEX )
+}
+
+void function OnPlayerMantle_Internal( entity player, int version )
+{
+    entity weapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+	if ( !IsWeaponNorseup( weapon, version ) )
+	{
+		return
+	}
+
+	RestartEffects3P( weapon, version )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function OnWinterExpressPlayerRespawnedClient_IP( entity player )
+{
+    OnWinterExpressPlayerRespawnedClient_shared( player, eNorseupVersion.IP )
+}
+
+void function OnWinterExpressPlayerRespawnedClient_Apex( entity player )
+{
+    OnWinterExpressPlayerRespawnedClient_shared( player, eNorseupVersion.APEX )
+}
+
+void function OnWinterExpressPlayerRespawnedClient_shared( entity player, int version )
+{
+    entity weapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+    if ( !IsWeaponNorseup( weapon, version ) )
+    {
+        return
+    }
+
+    RestartEffects1P( weapon, version )
+    RestartEffects3P( weapon, version )
+}
+
+void function OnPhaseTunnelStartClient_IP( entity player )
+{
+    OnPhaseTunnelStartClient_Internal( player, eNorseupVersion.IP )
+}
+
+void function OnPhaseTunnelStartClient_Apex( entity player )
+{
+    OnPhaseTunnelStartClient_Internal( player, eNorseupVersion.APEX )
+}
+
+void function OnPhaseTunnelStartClient_Internal( entity player, int version )
+{
+    
+    
+    entity previousWeapon = player.GetNormalWeapon( WEAPON_INVENTORY_SLOT_PRIMARY_2 )
+    if ( !IsWeaponNorseup( previousWeapon, version ) )
+    {
+        return
+    }
+
+    if ( !player.IsPlayerCameraInThirdPerson() )
+    {
+        
+        return
+    }
+
+    OnPhaseTunnelEndClient_Internal( player, version )
+
+    int attach = player.LookupAttachment( "R_HAND" )
+
+    if ( attach == 0 )
+    {
+        attach = player.LookupAttachment( "R_FOREARM" ) 
+    }
+
+    if ( attach == 0 )
+    {
+        
+        return
+    }
+
+    int fxHandle = StartParticleEffectOnEntity( player, GetParticleSystemIndex( Get3PIdleEffect( version ) ), FX_PATTACH_POINT_FOLLOW, attach )
+
+    if ( EffectDoesExist( fxHandle ) )
+    {
+        file.wraithUltEffectClientHandle = fxHandle
+    }
+}
+
+void function OnPhaseTunnelEndClient_IP( entity player )
+{
+    OnPhaseTunnelEndClient_Internal( player, eNorseupVersion.IP )
+}
+
+void function OnPhaseTunnelEndClient_Apex( entity player )
+{
+    OnPhaseTunnelEndClient_Internal( player, eNorseupVersion.APEX )
+}
+
+void function OnPhaseTunnelEndClient_Internal( entity player, int version )
+{
+    if ( EffectDoesExist( file.wraithUltEffectClientHandle ) )
+    {
+        
+        EffectStop( file.wraithUltEffectClientHandle, false, true )
+        file.wraithUltEffectClientHandle = -1
+    }
+}
+
+void function OnHuntModeExitClient_IP( entity player )
+{
+    OnHuntModeExitClient_Internal( player, eNorseupVersion.IP )
+}
+
+void function OnHuntModeExitClient_Apex( entity player )
+{
+    OnHuntModeExitClient_Internal( player, eNorseupVersion.APEX )
+}
+
+void function OnHuntModeExitClient_Internal( entity player, int version )
+{
+    entity weapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+    if ( !IsWeaponNorseup( weapon, version ) )
+    {
+        return
+    }
+
+    RestartEffects1P( weapon, version )
+}
+
+void function OnSkywardLaunchStateChanged_Client_IP( entity player, bool isInterrupted )
+{
+    OnSkywardLaunchStateChanged_Client_Internal( player, isInterrupted, eNorseupVersion.IP )
+}
+
+void function OnSkywardLaunchStateChanged_Client_Apex( entity player, bool isInterrupted )
+{
+    OnSkywardLaunchStateChanged_Client_Internal( player, isInterrupted, eNorseupVersion.APEX )
+}
+
+void function OnSkywardLaunchStateChanged_Client_Internal( entity player, bool isInterrupted, int version )
+{
+    entity weapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+    if ( !IsWeaponNorseup( weapon, version ) )
+    {
+        return
+    }
+
+    if ( player.GetSkywardLaunchState() == PLAYER_SKYWARD_LAUNCH_STATE_NONE )
+    {
+        thread StartEffects3P_WhenReadyThread( weapon, version )
+    }
+    else
+    {
+        StopEffects3P( weapon, version )
+    }
+}
+
+void function OnBleedoutEnded_Restart3PEffects_Client_IP( entity victim )
+{
+    OnBleedoutEnded_Restart3PEffects_Client_Internal( victim, eNorseupVersion.IP )
+}
+
+void function OnBleedoutEnded_Restart3PEffects_Client_Apex( entity victim )
+{
+    OnBleedoutEnded_Restart3PEffects_Client_Internal( victim, eNorseupVersion.APEX )
+}
+
+void function OnBleedoutEnded_Restart3PEffects_Client_Internal( entity victim, int version )
+{
+    entity weapon = victim.GetActiveWeapon( eActiveInventorySlot.mainHand )
+    if ( !IsWeaponNorseup( weapon, version ) )
+    {
+        return
+    }
+
+    RestartEffects3P( weapon, version )
+}
+
+void function OnBleedoutStarted_Stop3PEffects_Client_IP( entity victim, float endTime )
+{
+    OnBleedoutStarted_Stop3PEffects_Client_Internal( victim, eNorseupVersion.IP )
+}
+
+void function OnBleedoutStarted_Stop3PEffects_Client_Apex( entity victim, float endTime )
+{
+    OnBleedoutStarted_Stop3PEffects_Client_Internal( victim, eNorseupVersion.APEX )
+}
+
+void function OnBleedoutStarted_Stop3PEffects_Client_Internal( entity victim, int version )
+{
+    entity weapon = victim.GetActiveWeapon( eActiveInventorySlot.mainHand )
+    if ( !IsWeaponNorseup( weapon, version ) )
+    {
+        return
+    }
+
+    StopEffects3P( weapon, version )
+}
+
+void function OnSpectatorTargetChanged_IP( entity spectatingPlayer, entity prevTarget, entity newTarget )
+{
+    thread OnSpectatorTargetChanged_InternalThread( newTarget, eNorseupVersion.IP )
+}
+
+void function OnSpectatorTargetChanged_Apex( entity spectatingPlayer, entity prevTarget, entity newTarget )
+{
+    thread OnSpectatorTargetChanged_InternalThread( newTarget, eNorseupVersion.APEX )
+}
+
+void function OnSpectatorTargetChanged_InternalThread( entity player, int version )
+{
+    if ( !IsValid( player ) || !player.IsPlayer() )
+    {
+        return
+    }
+
+    entity weapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+    if ( !IsWeaponNorseup( weapon, version ) )
+    {
+        return
+    }
+
+    OnWeaponActivate_weapon_agnostic_norseup_shared( weapon, version )
+}
+
+void function On3PShoulderModeChanged_IP( entity player )
+{
+    thread On3PShoulderModeChanged_InternalThread( player, eNorseupVersion.IP )
+}
+
+void function On3PShoulderModeChanged_Apex( entity player )
+{
+    thread On3PShoulderModeChanged_InternalThread( player, eNorseupVersion.APEX )
+}
+
+void function On3PShoulderModeChanged_InternalThread( entity player, int version )
+{
+    player.EndSignal( "OnDestroy" )
+    player.EndSignal( "OnDeath" )
+
+    
+    WaitFrame()
+
+    if ( !IsAlive( player ) || !IsLocalClientPlayer( player ) )
+    {
+        return
+    }
+
+    entity weapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+    if ( !IsWeaponNorseup( weapon, version ) )
+    {
+        return
+    }
+
+    weapon.EndSignal( "OnDestroy" )
+
+    if ( player.IsPlayerCameraInThirdPerson() )
+    {
+        thread StartEffects3P_WhenReadyThread( weapon, version )
+    }
+    else
+    {
+        StopEffects3P( weapon, version )
+        RestartEffects1P( weapon, version )
+    }
+}
+
+
+void function OnFiringRangeCharacterChanged_IP( EHI playerEHI, ItemFlavor charFlav )
+{
+    OnFiringRangeChracterChanged_Internal( playerEHI, eNorseupVersion.IP )
+}
+
+void function OnFiringRangeCharacterChanged_Apex( EHI playerEHI, ItemFlavor charFlav )
+{
+    OnFiringRangeChracterChanged_Internal( playerEHI, eNorseupVersion.APEX )
+}
+
+void function OnFiringRangeChracterChanged_Internal( EHI playerEHI, int version )
+{
+    bool isFiringRangeMode = GameModeVariant_IsActive( eGameModeVariants.SURVIVAL_FIRING_RANGE )
+	if ( !isFiringRangeMode )
+	{
+		return
+	}
+
+	entity player = FromEHI( playerEHI )
+	if ( !IsValid( player ) )
+	{
+		return
+	}
+
+	entity weapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+	if ( !IsWeaponNorseup( weapon, version ) )
+	{
+		return
+	}
+
+	RestartEffects1P( weapon, version )
+    RestartEffects3P( weapon, version )
+}
+
+
+void function StartEffects1P( entity weapon, int version )
+{
+
+        thread StartEffects1P_WhenReady_Thread( weapon, version )
+
+}
+
+
+void function StartEffects1P_WhenReady_Thread( entity weapon, int version )
+{
+    entity player = weapon.GetOwner()
+    if ( !IsValid( player ) || ( player != GetLocalClientPlayer() && player != GetLocalViewPlayer() ) )
+        return
+
+    weapon.Signal( NORSEUP_START_EFFECTS_1P_SIGNAL )
+    weapon.EndSignal( NORSEUP_START_EFFECTS_1P_SIGNAL )
+    weapon.EndSignal( "OnDestroy" )
+    weapon.EndSignal( GetActivatedSignal( version ) )
+    weapon.EndSignal( GetDeactivatedSignal( version ) )
+    player.EndSignal( "OnDestroy" )
+    player.EndSignal( "OnDeath" )
+
+    
+    while ( true )
+    {
+        if ( !IsValid( weapon ) || !IsValid( player )
+            || ( player != GetLocalClientPlayer() && player != GetLocalViewPlayer() ) )
+            return
+
+        entity viewmodel = weapon.GetWeaponViewmodel()
+        if ( player.GetActiveWeapon( eActiveInventorySlot.mainHand ) == weapon
+            && IsValid( viewmodel ) && viewmodel.GetModelName() != EMPTY_HAND_VIEWMODEL )
+        {
+            break
+        }
+
+        WaitFrame()
+    }
+
+    StopEffects1P( weapon, version )
+    weapon.e.activatedWeaponEffects = true
+    asset idle1pEffect = Get1PIdleEffect( version )
+
+    if ( version == eNorseupVersion.IP )
+    {
+        weapon.PlayWeaponEffectNoCullReturnViewEffectHandle( idle1pEffect, $"", "fx_fireball", true )
+    }
+
+    if ( version == eNorseupVersion.APEX )
+    {
+        
+        asset leftEffect = $"P_fireball_device_idle_L"
+        asset rightEffect = $"P_fireball_device_idle"
+
+        int fireballHandle = weapon.PlayWeaponEffectNoCullReturnViewEffectHandle( idle1pEffect, $"", "fx_fireball", true )
+        int leftHandle = weapon.PlayWeaponEffectNoCullReturnViewEffectHandle( leftEffect, $"", "fx_spinner_top_l", true )
+        int rightHandle = weapon.PlayWeaponEffectNoCullReturnViewEffectHandle( rightEffect, $"", "fx_spinner_top_r", true )
+
+        SetControlPointVectorIfEffectExists( fireballHandle, 1, CustomControlPoint_GetValueByIndex( file.controlPointDataApex, 1 ) )
+        SetControlPointVectorIfEffectExists( leftHandle, 2, CustomControlPoint_GetValueByIndex( file.controlPointDataApex, 2 ) )
+        SetControlPointVectorIfEffectExists( rightHandle, 3, CustomControlPoint_GetValueByIndex( file.controlPointDataApex, 3 ) )
+
+        file.additionalEffectsMapApex1p[ leftEffect ] <- leftHandle
+        file.additionalEffectsMapApex1p[ rightEffect ] <- rightHandle
+    }
+}
+
+
+void function StartEffects3P( entity weapon, int version )
+{
+
+        weapon.Signal( VANTAGE_TACTICAL_SIGNAL )
+
+
+    
+    asset idle3pEffect = Get3PIdleEffect( version )
+    weapon.PlayWeaponEffectNoCull( $"", idle3pEffect, "fx_base", true )
+
+
+        entity player = weapon.GetOwner()
+        if ( IsValid( player ) && IsLocalClientPlayer( player ) && PlayerHasPassive( player, ePassives.PAS_VANTAGE ) )
+        {
+            thread WaitForVantageTactical_Thread( weapon, player, version )
+        }
+
+}
+
+
+
+
+void function WaitForVantageTactical_Thread( entity weapon, entity player, int version )
+{
+    weapon.EndSignal( "OnDestroy" )
+    weapon.EndSignal( GetActivatedSignal( version ) )
+    weapon.EndSignal( GetDeactivatedSignal( version ) )
+    weapon.EndSignal( VANTAGE_TACTICAL_SIGNAL )
+    player.EndSignal( "OnDestroy" )
+    player.EndSignal( "OnDeath" )
+
+    OnThreadEnd(
+        function() : ( weapon, version )
+        {
+            if ( IsValid( weapon ) )
+            {
+                StopEffects3P( weapon, version )
+            }
+        }
+    )
+
+    while ( VantageCompanion_GetPlayerLaunchState( player ) == ePlayerLaunchState.NONE
+        && !player.IsJetDriveActive()
+        && player.IsWeaponTypeEnabled( weapon.GetWeaponTypeFlags() ) )
+    {
+        WaitFrame()
+    }
+
+    StopEffects3P( weapon, version )
+    thread StartEffects3P_WhenReadyThread( weapon, version )
+}
+
+
+void function StopEffects1P( entity weapon, int version )
+{
+
+        if ( weapon.e.activatedWeaponEffects )
+        {
+            asset idle1pEffect = Get1PIdleEffect( version )
+            weapon.e.activatedWeaponEffects = false
+            weapon.StopWeaponEffect( idle1pEffect, $"" )
+
+            if ( version == eNorseupVersion.APEX )
+            {
+                array<asset> effectsToRemove = []
+                foreach ( asset effect, int handle in file.additionalEffectsMapApex1p )
+                {
+                    weapon.StopWeaponEffect( effect, $"" )
+                    effectsToRemove.append( effect )
+                }
+
+                foreach ( asset fx in effectsToRemove )
+                {
+                    delete file.additionalEffectsMapApex1p[ fx ]
+                }
+            }
+        }
+
+}
+
+void function StopEffects3P( entity weapon, int version )
+{
+    asset idle3pEffect = Get3PIdleEffect( version )
+    weapon.StopWeaponEffect( $"", idle3pEffect )
+}
+
+void function DelayedStopEffects1P_Thread( entity weapon, int version )
+{
+    entity player =  weapon.GetOwner()
+	if ( !IsValid( player ) )
+		return
+
+	player.EndSignal( "OnDestroy" )
+	player.EndSignal( "OnDeath" )
+
+	weapon.EndSignal( "OnDestroy" )
+	weapon.EndSignal( GetActivatedSignal( version ) )
+	weapon.EndSignal( GetDeactivatedSignal( version ) )
+
+	OnThreadEnd(
+		function( string signalID ) : ( weapon, version )
+		{
+			if ( signalID != GetActivatedSignal( version ) )
+			{
+				StopEffects1P( weapon, version )
+			}
+		}
+	)
+
+	float startTime = Time()
+	while ( ! player.IsMantling() && Time() - startTime < DEFAULT_FX_FADE_DURATION )
+    {
+        wait 0.25 
+    }
+}
+
+bool function AbilityRequires3PEFfectsHandling( string weaponClassName )
+{
+    switch ( weaponClassName )
+    {
+        case REVENANT_TACTICAL_CLASS_NAME:
+        case VANTAGE_TACTICAL_CLASS_NAME:
+        case ASH_ULTIMATE_CLASS_NAME:
+        case CONDUIT_ULTIMATE_CLASS_NAME:
+        case NEWCASTLE_ULTIMATE_CLASS_NAME:
+            return true
+        default:
+            return false
+    }
+
+    unreachable
+}
+
+void function StopEffects3PAfterDeactivate_Thread( entity weapon, int version )
+{
+    entity player = weapon.GetOwner()
+    if ( !IsValid( player ) )
+    {
+        StopEffects3P( weapon, version )
+        return
+    }
+
+    weapon.EndSignal( "OnDestroy" )
+    weapon.EndSignal( GetActivatedSignal( version ) )
+
+    player.EndSignal( "OnDestroy" )
+    player.EndSignal( "OnDeath" )
+
+    OnThreadEnd(
+        function() : ( weapon, version )
+        {
+            if ( IsValid( weapon ) )
+            {
+                StopEffects3P( weapon, version )
+            }
+        }
+    )
+
+    WaitFrame()
+
+    bool lobaReadyEffectsHidden = false
+    bool lobaBraceletThrown = false
+
+    while ( true )
+    {
+        entity activeWeapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+        if ( !IsValid( activeWeapon ) )
+        {
+            return
+        }
+
+        string activeWeaponClassName = activeWeapon.GetWeaponClassName()
+        bool requiresHandling = AbilityRequires3PEFfectsHandling( activeWeaponClassName )
+
+        if ( requiresHandling )
+        {
+            StopEffects3P( weapon, version )
+            DuringAbility3PEffectsConfig config
+
+            switch ( activeWeaponClassName )
+            {
+                case REVENANT_TACTICAL_CLASS_NAME:
+                    config.hideOnCharge = true
+                    config.spawnCoverEffect = true
+                    config.endOnAttack = false
+                break
+
+                case ASH_ULTIMATE_CLASS_NAME:
+                    config.hideOnCharge = false
+                    config.spawnCoverEffect = true
+                    config.endOnAttack = true
+                break
+
+                case VANTAGE_TACTICAL_CLASS_NAME:
+                    config.hideOnCharge = true
+                    config.spawnCoverEffect = false
+                    config.endOnAttack = false
+                break
+
+                case CONDUIT_ULTIMATE_CLASS_NAME:
+                    config.hideOnCharge = false
+                    config.hideWhenStationary = true
+                    config.spawnCoverEffect = true
+                    config.endOnAttack = true
+                break
+
+                case NEWCASTLE_ULTIMATE_CLASS_NAME:
+                    config.hideOnCharge = false
+                    config.spawnCoverEffect = true
+                    config.endOnAttack = true
+                break
+
+                default:
+                    Assert( false, "Unhandled charge ability for norseup VFX: " + activeWeaponClassName )
+                    return
+                break
+            }
+
+            thread DuringAbility3PEffects_Thread( weapon, player, activeWeapon, version, config )
+            return
+        }
+
+        if ( activeWeaponClassName == LOBA_TACTICAL_CLASS_NAME )
+        {
+            
+            
+            if ( !lobaBraceletThrown )
+            {
+
+
+
+
+                    lobaBraceletThrown = IsValid( activeWeapon.w.translocate_predictedInitialProjectile )
+
+
+                if ( !lobaBraceletThrown && !lobaReadyEffectsHidden )
+                {
+                    StopEffects3P( weapon, version )
+                    lobaReadyEffectsHidden = true
+                }
+                else if ( lobaBraceletThrown )
+                {
+                    StopEffects3P( weapon, version )
+
+                    DuringAbility3PEffectsConfig config
+                    config.spawnCoverEffect = true
+                    config.hideWhenStationary = true
+
+                    thread DuringAbility3PEffects_Thread( weapon, player, activeWeapon, version, config )
+
+                    return
+                }
+            }
+        }
+        else
+        {
+            
+            return
+        }
+
+        WaitFrame()
+    }
+}
+
+
+void function DuringAbility3PEffects_Thread( entity norseupWeapon, entity player, entity abilityWeapon, int version, DuringAbility3PEffectsConfig config )
+{
+    norseupWeapon.EndSignal( "OnDestroy" )
+    norseupWeapon.EndSignal( GetActivatedSignal( version ) )
+
+    player.EndSignal( "OnDestroy" )
+    player.EndSignal( "OnDeath" )
+    abilityWeapon.EndSignal( "OnDestroy" )
+
+    
+    if ( config.hideOnCharge )
+    {
+        while ( !abilityWeapon.w.wasFired )
+        {
+            if ( player.GetActiveWeapon( eActiveInventorySlot.mainHand ) != abilityWeapon )
+            {
+                return
+            }
+
+            WaitFrame()
+        }
+    }
+
+
+
+
+
+        int fxHandle = -1
+
+
+    
+    if ( config.spawnCoverEffect )
+    {
+        int attach = player.LookupAttachment( "R_HAND" )
+        if ( attach == 0 )
+        {
+            attach = player.LookupAttachment( "R_FOREARM" )
+        }
+
+        if ( attach == 0 )
+        {
+            return
+        }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+            if ( !IsLocalClientPlayer( player ) )
+            {
+                return
+            }
+
+            fxHandle = StartParticleEffectOnEntity( player, GetParticleSystemIndex( Get3PIdleEffect( version ) ), FX_PATTACH_POINT_FOLLOW, attach )
+
+            OnThreadEnd(
+                function() : ( fxHandle )
+                {
+                    if ( EffectDoesExist( fxHandle ) )
+                    {
+                        EffectStop( fxHandle, false, true )
+                    }
+                }
+            )
+
+    }
+
+    int lastClipCount = abilityWeapon.GetWeaponPrimaryClipCount()
+    bool coverEffectVisible = true
+    while ( player.GetActiveWeapon( eActiveInventorySlot.mainHand ) == abilityWeapon )
+    {
+        
+        
+        if ( player.IsPhaseShifted() )
+        {
+            return
+        }
+
+        
+        
+        if ( config.endOnAttack )
+        {
+            int clipCount = abilityWeapon.GetWeaponPrimaryClipCount()
+            if ( clipCount < lastClipCount )
+            {
+                return
+            }
+
+            lastClipCount = clipCount
+        }
+
+        if ( config.spawnCoverEffect )
+        {
+            
+            
+            
+            bool shouldShowCoverEffect = !config.hideWhenStationary || Length2DSqr( player.GetVelocity() ) > 0.0
+
+                
+                shouldShowCoverEffect = shouldShowCoverEffect && player.IsPlayerCameraInThirdPerson()
+
+
+            if ( shouldShowCoverEffect != coverEffectVisible )
+            {
+
+
+
+
+
+
+
+
+
+
+
+                    if ( EffectDoesExist( fxHandle ) )
+                    {
+                        if ( shouldShowCoverEffect )
+                            EffectWake( fxHandle )
+                        else
+                            EffectSleep( fxHandle )
+                    }
+
+
+                coverEffectVisible = shouldShowCoverEffect
+            }
+        }
+
+        WaitFrame()
+    }
+}
+
+void function Norseup_SetSparrowUltimateReadied( entity abilityWeapon, bool isReadied )
+{
+    if ( IsServer() || ( InPrediction() && IsFirstTimePredicted() ) )
+    {
+        bool useNorseupPoseOverride = false
+        entity player = abilityWeapon.GetWeaponOwner()
+        if ( isReadied && IsValid( player ) )
+        {
+            entity previousWeapon = player.GetLatestPrimaryWeapon( eActiveInventorySlot.mainHand )
+            useNorseupPoseOverride = IsWeaponNorseup( previousWeapon, eNorseupVersion.IP ) || IsWeaponNorseup( previousWeapon, eNorseupVersion.APEX )
+        }
+
+        if ( useNorseupPoseOverride && !abilityWeapon.HasMod( SPARROW_ULTIMATE_POSE_MOD ) )
+        {
+            abilityWeapon.AddMod( SPARROW_ULTIMATE_POSE_MOD )
+        }
+        else if ( !useNorseupPoseOverride && abilityWeapon.HasMod( SPARROW_ULTIMATE_POSE_MOD ) )
+        {
+            abilityWeapon.RemoveMod( SPARROW_ULTIMATE_POSE_MOD )
+        }
+    }
+
+
+        abilityWeapon.Signal( NORSEUP_SPARROW_ULTIMATE_STATE_CHANGED_SIGNAL )
+        if ( isReadied )
+        {
+            thread Norseup_HideMeleeDuringSparrowUltimate_Thread( abilityWeapon )
+        }
+
+}
+
+
+void function Norseup_HideMeleeDuringSparrowUltimate_Thread( entity abilityWeapon )
+{
+    entity player = abilityWeapon.GetWeaponOwner()
+    if ( !IsValid( player ) )
+    {
+        return
+    }
+
+    entity norseupWeapon = player.GetNormalWeapon( WEAPON_INVENTORY_SLOT_PRIMARY_2 )
+    if ( !IsWeaponNorseup( norseupWeapon, eNorseupVersion.IP ) && !IsWeaponNorseup( norseupWeapon, eNorseupVersion.APEX ) )
+    {
+        return
+    }
+
+    abilityWeapon.EndSignal( "OnDestroy" )
+    abilityWeapon.EndSignal( NORSEUP_SPARROW_ULTIMATE_STATE_CHANGED_SIGNAL )
+    norseupWeapon.EndSignal( "OnDestroy" )
+    player.EndSignal( "OnDestroy" )
+    player.EndSignal( "OnDeath" )
+
+    
+    player.SetSingle3PWeaponClonesVisibility( false, WEAPON_INVENTORY_SLOT_PRIMARY_2 )
+
+    OnThreadEnd(
+        function() : ( player, norseupWeapon )
+        {
+            if ( IsValid( player ) && IsValid( norseupWeapon ) && player.GetNormalWeapon( WEAPON_INVENTORY_SLOT_PRIMARY_2 ) == norseupWeapon )
+            {
+                player.SetSingle3PWeaponClonesVisibility( true, WEAPON_INVENTORY_SLOT_PRIMARY_2 )
+            }
+        }
+    )
+
+    WaitForever()
+}
+
+
+void function RestartEffects1P( entity weapon, int version )
+{
+    StopEffects1P( weapon, version )
+    StartEffects1P( weapon, version )
+}
+
+void function RestartEffects3P( entity weapon, int version )
+{
+    StopEffects3P( weapon, version )
+    thread StartEffects3P_WhenReadyThread( weapon, version )
+}
+
+void function StartEffects3P_WhenReadyThread( entity weapon, int version )
+{
+    weapon.EndSignal( "OnDestroy" )
+    weapon.EndSignal( GetActivatedSignal( version ) )
+    weapon.EndSignal( GetDeactivatedSignal( version ) )
+
+    
+    StopEffects3P( weapon, version )
+
+    
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	const float notReadyStartDelay = 0.1
+
+	float lastWeaponNotReadyTime = 0
+	bool waitForIsOnGround = false
+	while ( true )
+	{
+		entity player = weapon.GetOwner()
+		if ( !IsValid( player ) )
+			return;
+
+		if ( player.Player_IsSkywardLaunching() || player.Player_IsSkywardFollowing() || player.Player_IsSkydiving() )
+		{
+			
+			
+			waitForIsOnGround = true
+		}
+
+        
+        
+        
+		if ( player.IsPlayer() && HasPlayerSettingMod( player, VANTAGE_SMOOTH_LANDING_MOD ) )
+		{
+			waitForIsOnGround = true
+		}
+
+		
+		int weaponState = weapon.GetWeaponState()
+		bool isReady = player.GetActiveWeapon( eActiveInventorySlot.mainHand ) == weapon
+			&& player.IsWeaponTypeEnabled( weapon.GetWeaponTypeFlags() )
+			&& !player.IsJetDriveActive()
+			&& weaponState != WeaponState_e.WEAP_STATE_DEPLOY
+			&& weaponState != WeaponState_e.WEAP_STATE_HOLSTER
+			&& weaponState != WeaponState_e.WEAP_STATE_LOWER
+			&& weaponState != WeaponState_e.WEAP_STATE_RAISE
+
+        
+        
+        if ( PlayerHasPassive( player, ePassives.PAS_VANTAGE )
+            && VantageCompanion_GetPlayerLaunchState( player ) != ePlayerLaunchState.NONE )
+        {
+            isReady = false
+        }
+
+		if ( !isReady )
+		{
+			lastWeaponNotReadyTime = Time()
+		}
+
+		if ( player.IsTraversing() )
+		{
+			isReady = false
+		}
+
+		if ( waitForIsOnGround && !player.IsOnGround() )
+		{
+			isReady = false
+		}
+
+		if ( lastWeaponNotReadyTime > 0 && ( Time() - lastWeaponNotReadyTime ) < notReadyStartDelay )
+		{
+			isReady = false
+		}
+
+		if ( isReady )
+		{
+			StartEffects3P( weapon, version )
+			break
+		}
+
+		WaitFrame()
+	}
+}
+
+
+void function RestartEffects1PAfterSlowDeploy( entity weapon, int version )
+{
+    weapon.EndSignal( "OnDestroy" )
+    weapon.EndSignal( GetActivatedSignal( version ) )
+    weapon.EndSignal( GetDeactivatedSignal( version ) )
+
+    
+    if ( weapon.GetWeaponReadyToFireProgress() == 0.0 )
+    {
+        return
+    }
+
+    while ( weapon.GetWeaponReadyToFireProgress() > 0.0 )
+    {
+        WaitFrame()
+    }
+
+    RestartEffects1P( weapon, version )
+}
+
+
+
+
+bool function IsWeaponNorseup( entity weapon, int version )
+{
+    if ( !IsValid( weapon ) )
+    {
+        return false
+    }
+
+    switch ( version )
+    {
+        case eNorseupVersion.IP:
+            return weapon.GetWeaponClassName() == NORSEUP_IP_CLASS_NAME
+
+        case eNorseupVersion.APEX:
+            return weapon.GetWeaponClassName() == NORSEUP_APEX_CLASS_NAME
+    }
+
+    return false
+}
+
+void function AssertOnInvalidNorseupVariant( int version )
+{
+    if ( version != eNorseupVersion.IP && version != eNorseupVersion.APEX )
+    {
+        Assert( false, "Invalid Norseup variant: " + version )
+    }
+}
+
+string function GetActivatedSignal( int version )
+{
+    switch ( version )
+    {
+        case eNorseupVersion.IP:
+            return NORSEUP_IP_ACTIVATED_SIGNAL
+
+        case eNorseupVersion.APEX:
+            return NORSEUP_APEX_ACTIVATED_SIGNAL
+    }
+
+    unreachable
+}
+
+string function GetDeactivatedSignal( int version )
+{
+    switch ( version )
+    {
+        case eNorseupVersion.IP:
+            return NORSEUP_IP_DEACTIVATED_SIGNAL
+
+        case eNorseupVersion.APEX:
+            return NORSEUP_APEX_DEACTIVATED_SIGNAL
+    }
+
+    unreachable
+}
+
+asset function Get3PIdleEffect( int version )
+{
+    switch ( version )
+    {
+        case eNorseupVersion.IP:
+            return $"P_fireball_test_idle_3p"
+
+        case eNorseupVersion.APEX:
+            return $"P_fireball_idle_apex_3p"
+    }
+
+    unreachable
+}
+
+asset function Get1PIdleEffect( int version )
+{
+    switch ( version )
+    {
+        case eNorseupVersion.IP:
+            return $"P_fireball_idle_1p"
+
+        case eNorseupVersion.APEX:
+            return $"P_fireball_idle_apex_1p"
+    }
+
+    unreachable
+}
+
+
+void function SetControlPointVectorIfEffectExists( int effectHandle, int controlPointIndex, vector value )
+{
+    if ( EffectDoesExist( effectHandle ) )
+    {
+        EffectSetControlPointVector( effectHandle, controlPointIndex, value )
+    }
+}
+
+
+                                                             

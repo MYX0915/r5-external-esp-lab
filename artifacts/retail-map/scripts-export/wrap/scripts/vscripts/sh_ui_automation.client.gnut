@@ -1,0 +1,344 @@
+#if UI_AUTOMATION
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global function UIAutomation_GetAutomationCount
+global function UIAutomation_GetAutomationExpiredTime
+
+global function UIAutomation_AnyUIAutomationConVarsActive
+global function UIAutomation_IsAutomateQueueForPlaylists
+global function UIAutomation_IsAutomateChallenges
+global function UIAutomation_IsAutomateStore
+global function UIAutomation_IsAutomatePacks
+global function UIAutomation_GetWaitForPostmatch
+global function UIAutomation_GetRequeue
+
+struct {
+	table< var, array< void functionref( var ) > > thinkFuncs = {}
+
+	int uiAutomationCount = 0
+	float uiAutomationLastTime = 0
+	float uiAutomationExpiredTime = 0
+	var uiAutomationCurrentMenu = null
+	var uiAutomationTopActivePanel = null
+} file
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function UIAutomation_AnyUIAutomationConVarsActive()
+{
+	return UIAutomation_IsAutomateQueueForPlaylists() ||
+	UIAutomation_IsAutomateChallenges() ||
+	UIAutomation_IsAutomatePacks() ||
+	UIAutomation_IsAutomateStore()
+}
+
+int function UIAutomation_GetAutomationCount()
+{
+	return file.uiAutomationCount
+}
+
+float function UIAutomation_GetAutomationExpiredTime()
+{
+	return file.uiAutomationExpiredTime
+}
+
+bool function UIAutomation_IsAutomateQueueForPlaylists()
+{
+	return GetConVarBool( "ui_automation_enabled" ) ||  GetConVarBool( "ui_automation_queue_for_playlists_enabled" ) 
+}
+
+bool function UIAutomation_GetWaitForPostmatch()
+{
+	return GetConVarBool( "ui_automation_wait_for_postmatch" )
+}
+
+bool function UIAutomation_GetRequeue()
+{
+	return GetConVarBool( "ui_automation_requeue" )
+}
+
+bool function UIAutomation_IsAutomateChallenges()
+{
+	return GetConVarBool( "ui_automation_challenges_enabled" )
+}
+
+bool function UIAutomation_IsAutomatePacks()
+{
+	return GetConVarBool( "ui_automation_packs_enabled" )
+}
+
+bool function UIAutomation_IsAutomateStore()
+{
+	return GetConVarBool( "ui_automation_store_enabled" )
+}
+
+string function UIAutomation_GetPackRef()
+{
+	return GetConVarString( "mtx_dev_pack_grant_grx_ref" )
+}
+
+#endif

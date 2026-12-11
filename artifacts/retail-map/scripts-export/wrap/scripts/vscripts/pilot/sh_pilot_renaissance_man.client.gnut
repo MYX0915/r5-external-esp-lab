@@ -1,0 +1,75 @@
+global function ShUpgradeRenaissanceMan_Init
+
+
+
+
+void function ShUpgradeRenaissanceMan_Init()
+{
+	AddCallback_OnPassiveChanged( ePassives.PAS_PAS_UPGRADE_ONE, OnPassiveChanged_RenaissanceMan )
+}
+
+void function OnPassiveChanged_RenaissanceMan( entity player, int passive, bool didHave, bool nowHas )
+{
+	if( nowHas && PlayerHasPassive( player, ePassives.PAS_MIRAGE ) )
+	{
+		Perks_AddPerk( player, ePerkIndex.BEACON_ENEMY_SCAN )
+		Perks_AddPerk( player, ePerkIndex.BEACON_SCAN )
+		Perks_AddPerk( player, ePerkIndex.CARE_PACKAGE_INSIGHT )
+		Perks_AddPerk( player, ePerkIndex.MUNITIONS_BOX )
+	}
+	else if( didHave && PlayerHasPassive( player, ePassives.PAS_MIRAGE ) )
+	{
+		Perks_RemovePerk( player, ePerkIndex.BEACON_ENEMY_SCAN )
+		Perks_RemovePerk( player, ePerkIndex.BEACON_SCAN )
+		Perks_RemovePerk( player, ePerkIndex.CARE_PACKAGE_INSIGHT )
+		Perks_RemovePerk( player, ePerkIndex.MUNITIONS_BOX )
+	}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

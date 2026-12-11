@@ -1,0 +1,752 @@
+global function ObserverAutoZoom_Init
+global function ObserverAutoZoom_OnFullmapShown
+global function ObserverAutoZoom_OnFullmapHidden
+global function ObserverAutoZoom_RefreshButtonHint
+global function ObserverAutoZoom_ToggleEnabled
+global function ObserverAutoZoom_OnToggleCommand
+global function ObserverAutoZoom_PlaylistVar_IsEnabled
+global function ObserverAutoZoom_IsActive
+global function ObserverAutoZoom_Reset
+global function ObserverAutoZoom_Tick
+#if DEV
+global function DEV_ObserverAutoCamera_ToggleDebugOverlay
+#endif
+
+const float OBSERVER_FULLMAP_MIN_ZOOM_SCALE = 1.0
+
+const string OBSERVER_FULLMAP_AUTO_CAMERA_PLAYLIST_VAR = "obs_auto_mapcam_enabled"
+
+
+
+
+
+
+
+
+
+
+
+struct
+{
+	
+	bool allowAutoOpenMapOnGameStart = false
+
+	
+	float targetUpdateInterval = 0.05
+
+	
+	int frameSolvingResolution = 3
+
+	
+	
+	float safeFramePadding = 0.12
+	float mixedPlaneSafeFramePadding = 0.18
+	float minFrameSize = 0.08
+	float inPlaneMinViewWidth = 0.22
+
+	
+	
+	float lowZoomBiasStartLevel = 1.0
+	float lowZoomBiasEndLevel = 1.3
+	float lowZoomSafeFramePaddingReduction = 0.05
+
+	
+	float lowZoomMixedPlaneSafeFramePaddingReduction = 0.06
+
+	
+	float highZoomBiasStartLevel = 3.0
+	float highZoomBiasEndLevel = 7.0
+	float highZoomSafeFramePaddingBonus = 0.04
+
+	
+	
+	float panMaxError = 0.35
+	float panEaseError = 0.10
+	float panMinSpeed = 0.035
+	float panMaxSpeed = 0.55
+	float panAccelTime = 0.22
+	float panDecelTime = 0.35
+
+	
+	
+	
+	float highZoomPanBurstErrorStart = 0.04
+	float highZoomPanBurstErrorEnd = 0.18
+	float highZoomPanBurstSpeedMult = 1.75
+	float highZoomPanBurstMaxSpeed = 0.95
+	float highZoomPanBurstAccelTime = 0.08
+
+	
+	
+	float zoomOutMaxError = 0.18
+	float zoomOutMinSpeed = 0.020
+	float zoomOutMaxSpeed = 0.24
+	float zoomOutEaseError = 0.05
+	float zoomOutAccelTime = 0.15
+	float zoomOutDecelTime = 0.30
+
+	
+	
+	
+	float highZoomZoomOutBurstErrorStart = 0.02
+	float highZoomZoomOutBurstErrorEnd = 0.08
+	float highZoomZoomOutBurstSpeedMult = 2.25
+	float highZoomZoomOutBurstMaxSpeed = 0.48
+	float highZoomZoomOutBurstAccelTime = 0.07
+
+	
+	
+	float zoomInMaxError = 0.12
+	float zoomInMinSpeed = 0.010
+	float zoomInMaxSpeed = 0.10
+	float zoomInEaseError = 0.04
+	float zoomInAccelTime = 0.32
+	float zoomInDecelTime = 0.55
+
+	
+	float zoomInPanSuppressStart = 0.03
+	float zoomInPanSuppressEnd = 0.14
+
+	
+	
+	float inPlanePanMaxSpeed = 0.80
+	float inPlanePanAccelTime = 0.12
+	float inPlanePanDecelTime = 0.22
+	float inPlaneZoomInMinSpeed = 0.030
+	float inPlaneZoomInMaxSpeed = 0.22
+	float inPlaneZoomInAccelTime = 0.12
+	float inPlaneZoomInDecelTime = 0.24
+	float inPlaneLookAheadMinFrac = 0.10
+	float inPlaneLookAheadMaxFrac = 0.28
+	float inPlaneLookAheadSpeedStart = 0.0025
+	float inPlaneLookAheadSpeedEnd = 0.02
+
+	
+	float tightenViewWidthEpsilon = 0.025
+	float zoomEpsilon = 0.05
+	float panEpsilon = 0.01
+} tuning
+
+struct
+{
+	
+	bool   observerAutoMapCameraEnabled = false
+
+	float  nextTargetUpdateTime = 0.0
+	float  lastTickTime = 0.0
+	float  targetViewWidth = 1.0
+	float  panSpeed = 0.0
+	float  zoomSpeed = 0.0
+	vector targetViewCenter = <0.5, 0.5, 0>
+	vector rawTargetCenter = <0.5, 0.5, 0>
+
+	bool   targetAllPlayersInPlane = false
+	bool   targetAnyPlayersInPlane = false
+	bool   initialized = false
+
+#if DEV
+	bool   debugOverlayEnabled = false
+	var    debugRui
+#endif
+} file
+
+void function ObserverAutoZoom_Init()
+{
+	
+	file.observerAutoMapCameraEnabled = GetCurrentPlaylistVarBool( OBSERVER_FULLMAP_AUTO_CAMERA_PLAYLIST_VAR, false )
+
+	if ( !file.observerAutoMapCameraEnabled )
+		return
+
+	RegisterTuningStruct( "tuning", "obs_auto_mapcam_" )
+
+	RegisterConCommandTriggeredCallback( "toggle_obs_auto_mapcam", ObserverAutoZoom_OnToggleCommand )
+	AddCallback_OnGameStateChanged( ObserverAutoZoom_OnGameStateChanged )
+}
+
+void function ObserverAutoZoom_OnGameStateChanged( int gameState )
+{
+	if ( gameState != eGameState.Playing || !ObserverAutoZoom_IsActive() || !tuning.allowAutoOpenMapOnGameStart )
+		return
+
+	
+	if ( IsScoreboardShown() )
+		return
+
+	ShowScoreboard()
+
+	if ( Fullmap_IsVisible() )
+	{
+		Fullmap_SetAimPosition( <0.0, 0.0, 0.0> )
+	}
+}
+
+void function ObserverAutoZoom_OnFullmapShown()
+{
+	if ( !ObserverAutoZoom_PlaylistVar_IsEnabled() )
+		return
+
+#if DEV
+	if ( file.debugOverlayEnabled )
+	{
+		ObserverAutoZoom_CreateDebugOverlayRui()
+	}
+#endif
+
+	ObserverAutoZoom_RefreshButtonHint()
+	ObserverAutoZoom_Reset()
+}
+
+void function ObserverAutoZoom_OnFullmapHidden()
+{
+#if DEV
+	ObserverAutoZoom_DestroyDebugOverlayRui()
+#endif
+
+	ObserverAutoZoom_Reset()
+}
+
+void function ObserverAutoZoom_RefreshButtonHint()
+{
+	if ( ObserverAutoZoom_PlaylistVar_IsEnabled() && IsObserverInPrivateGame() )
+	{
+		PrivateMatch_UpdateObserverAutoCameraHint()
+	}
+}
+
+void function ObserverAutoZoom_ToggleEnabled()
+{
+	if ( !ObserverAutoZoom_PlaylistVar_IsEnabled() )
+		return
+
+	SetConVarBool( "hud_setting_observerFullmapAutoZoom", !GetConVarBool( "hud_setting_observerFullmapAutoZoom" ) )
+	ObserverAutoZoom_RefreshButtonHint()
+}
+
+void function ObserverAutoZoom_OnToggleCommand( entity player )
+{
+	if ( !ObserverAutoZoom_PlaylistVar_IsEnabled() )
+		return
+
+	ObserverAutoZoom_RefreshButtonHint()
+}
+
+bool function ObserverAutoZoom_PlaylistVar_IsEnabled()
+{
+	return file.observerAutoMapCameraEnabled
+}
+
+bool function ObserverAutoZoom_IsActive()
+{
+	if ( !ObserverAutoZoom_PlaylistVar_IsEnabled() )
+		return false
+
+	if ( !IsObserverInPrivateGame() )
+		return false
+
+	return GetConVarBool( "hud_setting_observerFullmapAutoZoom" )
+}
+
+void function ObserverAutoZoom_Reset()
+{
+	file.nextTargetUpdateTime = 0.0
+	file.lastTickTime = 0.0
+	file.targetViewWidth = 1.0 / Fullmap_GetZoomFactor()
+	file.panSpeed = 0.0
+	file.zoomSpeed = 0.0
+	file.targetViewCenter = ObserverAutoZoom_GetViewCenter( Fullmap_GetZoomPos(), Fullmap_GetZoomFactor() )
+	file.rawTargetCenter = file.targetViewCenter
+	file.targetAllPlayersInPlane = false
+	file.targetAnyPlayersInPlane = false
+	file.initialized = false
+}
+
+vector function ObserverAutoZoom_GetViewCenter( vector zoomPos, float zoomFactor )
+{
+	float zoomScreenWidth       = 1.0 / zoomFactor
+	float zoomAreaUpperLeftFrac = 1.0 - zoomScreenWidth
+	vector zoomAreaUpperLeft    = zoomPos * zoomAreaUpperLeftFrac
+	return zoomAreaUpperLeft + < zoomScreenWidth * 0.5, zoomScreenWidth * 0.5, 0.0 >
+}
+
+vector function ObserverAutoZoom_GetAnchorForCenter( vector normalizedCenter, float zoomFactor )
+{
+	float zoomScreenWidth       = 1.0 / zoomFactor
+	float zoomAreaUpperLeftFrac = 1.0 - zoomScreenWidth
+	if ( zoomAreaUpperLeftFrac <= 0.0 )
+		return <0.5, 0.5, 0.0>
+
+	vector zoomAreaUpperLeft = normalizedCenter - < zoomScreenWidth * 0.5, zoomScreenWidth * 0.5, 0.0 >
+	vector anchor = zoomAreaUpperLeft / zoomAreaUpperLeftFrac
+	return <clamp( anchor.x, 0, 0.99999 ), clamp( anchor.y, 0, 0.99999 ), 0.0>
+}
+
+vector function ObserverAutoZoom_GetClampedViewCenter( vector desiredCenter, float viewWidth )
+{
+	float halfWidth = viewWidth * 0.5
+	float maxUpperLeft = max( 0.0, 1.0 - viewWidth )
+	vector upperLeft = < clamp( desiredCenter.x - halfWidth, 0.0, maxUpperLeft ), clamp( desiredCenter.y - halfWidth, 0.0, maxUpperLeft ), 0.0 >
+	return upperLeft + < halfWidth, halfWidth, 0.0 >
+}
+
+vector function ObserverAutoZoom_ApplyInPlaneLookAhead( vector targetCenter, float viewWidth, bool anyPlayersInPlane )
+{
+	if ( !anyPlayersInPlane )
+		return targetCenter
+
+	vector motion = targetCenter - file.rawTargetCenter
+	float motionAmount = Length2D( motion )
+	if ( motionAmount <= 0.0 )
+		return targetCenter
+
+	float lookAheadFrac = GraphCapped( motionAmount, tuning.inPlaneLookAheadSpeedStart, tuning.inPlaneLookAheadSpeedEnd, tuning.inPlaneLookAheadMinFrac, tuning.inPlaneLookAheadMaxFrac )
+	vector lookAheadOffset = Normalize( motion ) * ( viewWidth * lookAheadFrac )
+	return ObserverAutoZoom_GetClampedViewCenter( targetCenter + lookAheadOffset, viewWidth )
+}
+
+float function ObserverAutoZoom_BlendRateTowardGoal( float currentRate, float desiredRate, float deltaTime, float accelTime, float decelTime )
+{
+	float responseTime = desiredRate > currentRate ? accelTime : decelTime
+	if ( responseTime <= 0.0 )
+		return desiredRate
+
+	float blendFrac = clamp( deltaTime / responseTime, 0.0, 1.0 )
+	return GraphCapped( blendFrac, 0.0, 1.0, currentRate, desiredRate )
+}
+
+float function ObserverAutoZoom_GetRateForErrorMagnitude( float error, float maxError, float easeError, float minSpeed, float maxSpeed )
+{
+	if ( error <= 0.0 )
+		return 0.0
+
+	float desiredRate = GraphCapped( error, 0.0, maxError, minSpeed, maxSpeed )
+	float easeFrac = GraphCapped( error, 0.0, easeError, 0.0, 1.0 )
+	return desiredRate * easeFrac
+}
+
+float function ObserverAutoZoom_GetHighZoomBiasFrac( float zoomFactor )
+{
+	return GraphCapped( zoomFactor, tuning.highZoomBiasStartLevel, tuning.highZoomBiasEndLevel, 0.0, 1.0 )
+}
+
+float function ObserverAutoZoom_GetSafeFramePadding( float zoomFactor, bool mixedPlaneFraming )
+{
+	float safeFramePadding = mixedPlaneFraming?tuning.mixedPlaneSafeFramePadding:tuning.safeFramePadding
+	float lowZoomReduction = mixedPlaneFraming?tuning.lowZoomMixedPlaneSafeFramePaddingReduction:tuning.lowZoomSafeFramePaddingReduction
+	float lowZoomBiasFrac = GraphCapped( zoomFactor, tuning.lowZoomBiasStartLevel, tuning.lowZoomBiasEndLevel, 1.0, 0.0 )
+	safeFramePadding -= lowZoomReduction * lowZoomBiasFrac
+	safeFramePadding += tuning.highZoomSafeFramePaddingBonus * ObserverAutoZoom_GetHighZoomBiasFrac( zoomFactor )
+	return max( 0.01, safeFramePadding )
+}
+
+float function ObserverAutoZoom_GetRequiredViewWidthForBounds( float boundsWidth, float boundsHeight, float safeFramePadding )
+{
+	float safeFrameSpanFrac = max( 0.01, 1.0 - safeFramePadding * 2.0 )
+	float framedWidth = max( boundsWidth, tuning.minFrameSize ) / safeFrameSpanFrac
+	float framedHeight = max( boundsHeight, tuning.minFrameSize ) / safeFrameSpanFrac
+	return max( framedWidth, framedHeight )
+}
+
+float function ObserverAutoZoom_GetEffectiveMaxZoomFactor( bool mixedPlaneFraming, bool allPlayersInPlane )
+{
+	float targetViewWidth = 1.0 / GetFullmapMaxZoomScale()
+
+	
+	
+	for ( int iter = 0; iter < tuning.frameSolvingResolution; iter++ )
+	{
+		float targetZoomFactor = clamp( 1.0 / targetViewWidth, OBSERVER_FULLMAP_MIN_ZOOM_SCALE, GetFullmapMaxZoomScale() )
+		float targetSafeFramePadding = ObserverAutoZoom_GetSafeFramePadding( targetZoomFactor, mixedPlaneFraming )
+		targetViewWidth = ObserverAutoZoom_GetRequiredViewWidthForBounds( 0.0, 0.0, targetSafeFramePadding )
+		if ( allPlayersInPlane )
+		{
+			targetViewWidth = max( targetViewWidth, tuning.inPlaneMinViewWidth )
+		}
+		targetZoomFactor = clamp( 1.0 / targetViewWidth, OBSERVER_FULLMAP_MIN_ZOOM_SCALE, GetFullmapMaxZoomScale() )
+		targetViewWidth = 1.0 / targetZoomFactor
+	}
+
+	return clamp( 1.0 / targetViewWidth, OBSERVER_FULLMAP_MIN_ZOOM_SCALE, GetFullmapMaxZoomScale() )
+}
+
+
+void function ObserverAutoZoom_UpdateFramingTarget()
+{
+	array<entity> players = GetPlayerArray_Alive()
+	if ( players.len() == 0 )
+	{
+#if DEV
+		if ( file.debugOverlayEnabled )
+		{
+			ObserverAutoZoom_UpdateDebugOverlay( false )
+		}
+#endif
+		return
+	}
+
+	float comparisonZoomFactor = Fullmap_GetZoomFactor()
+	vector comparisonCenter    = ObserverAutoZoom_GetViewCenter( Fullmap_GetZoomPos(), Fullmap_GetZoomFactor() )
+	if ( file.initialized )
+	{
+		comparisonZoomFactor = 1.0 / file.targetViewWidth
+		comparisonCenter = file.targetViewCenter
+	}
+
+	bool mixedPlaneFramingActive = file.targetAnyPlayersInPlane && !file.targetAllPlayersInPlane
+	float safeFramePadding = ObserverAutoZoom_GetSafeFramePadding( comparisonZoomFactor, mixedPlaneFramingActive )
+	float zoomScreenWidth    = 1.0 / comparisonZoomFactor
+	vector visibleUpperLeft  = comparisonCenter - < zoomScreenWidth * 0.5, zoomScreenWidth * 0.5, 0.0 >
+	vector safeFrameMins     = visibleUpperLeft + < zoomScreenWidth * safeFramePadding, zoomScreenWidth * safeFramePadding, 0.0 >
+	vector safeFrameMaxs     = visibleUpperLeft + < zoomScreenWidth * (1.0 - safeFramePadding), zoomScreenWidth * (1.0 - safeFramePadding), 0.0 >
+
+	bool foundPlayer = false
+	bool allPlayersInPlane = true
+	bool anyPlayersInPlane = false
+	bool allPlayersInsideSafeFrame = true
+	float minX = 1.0
+	float minY = 1.0
+	float maxX = 0.0
+	float maxY = 0.0
+
+	foreach ( entity player in players )
+	{
+		if ( !IsValid( player ) )
+			continue
+
+		vector normalizedPos = FullMap_GetNormalizeWorldPos( player.GetOrigin() )
+
+		
+		
+		if ( !anyPlayersInPlane && IsPlayerInPlane( player) )
+		{
+			anyPlayersInPlane = true
+		}
+		else
+		{
+			allPlayersInPlane = false
+		}
+
+		
+		if ( !foundPlayer )
+		{
+			minX = normalizedPos.x
+			minY = normalizedPos.y
+			maxX = normalizedPos.x
+			maxY = normalizedPos.y
+			foundPlayer = true
+		}
+		else
+		{
+			minX = min( minX, normalizedPos.x )
+			minY = min( minY, normalizedPos.y )
+			maxX = max( maxX, normalizedPos.x )
+			maxY = max( maxY, normalizedPos.y )
+		}
+
+		if ( normalizedPos.x < safeFrameMins.x || normalizedPos.x > safeFrameMaxs.x || normalizedPos.y < safeFrameMins.y || normalizedPos.y > safeFrameMaxs.y )
+		{
+			allPlayersInsideSafeFrame = false
+		}
+	}
+
+	if ( !foundPlayer )
+	{
+#if DEV
+		if ( file.debugOverlayEnabled )
+		{
+			ObserverAutoZoom_UpdateDebugOverlay( false )
+		}
+#endif
+		return
+	}
+
+	bool mixedPlaneFraming = anyPlayersInPlane && !allPlayersInPlane
+	float playerBoundsWidth = maxX - minX
+	float playerBoundsHeight = maxY - minY
+	vector targetCenter = < ( minX + maxX ) * 0.5, ( minY + maxY ) * 0.5, 0.0 >
+	float targetViewWidth = 1.0 / clamp( comparisonZoomFactor, OBSERVER_FULLMAP_MIN_ZOOM_SCALE, GetFullmapMaxZoomScale() )
+
+	
+	
+	for ( int iter = 0; iter < tuning.frameSolvingResolution; iter++ )
+	{
+		float targetZoomFactor = clamp( 1.0 / targetViewWidth, OBSERVER_FULLMAP_MIN_ZOOM_SCALE, GetFullmapMaxZoomScale() )
+		float targetSafeFramePadding = ObserverAutoZoom_GetSafeFramePadding( targetZoomFactor, mixedPlaneFraming )
+		targetViewWidth = ObserverAutoZoom_GetRequiredViewWidthForBounds( playerBoundsWidth, playerBoundsHeight, targetSafeFramePadding )
+		if ( allPlayersInPlane )
+		{
+			targetViewWidth = max( targetViewWidth, tuning.inPlaneMinViewWidth )
+		}
+		targetZoomFactor = clamp( 1.0 / targetViewWidth, OBSERVER_FULLMAP_MIN_ZOOM_SCALE, GetFullmapMaxZoomScale() )
+		targetViewWidth = 1.0 / targetZoomFactor
+	}
+	vector rawTargetCenter = targetCenter
+	if ( mixedPlaneFraming )
+	{
+		targetCenter = ObserverAutoZoom_ApplyInPlaneLookAhead( rawTargetCenter, targetViewWidth, true )
+	}
+	targetCenter = ObserverAutoZoom_GetClampedViewCenter( targetCenter, targetViewWidth )
+	vector playerBoundsMins = < minX, minY, 0.0 >
+	vector playerBoundsMaxs = < maxX, maxY, 0.0 >
+	vector targetFrameMins  = targetCenter - < targetViewWidth * 0.5, targetViewWidth * 0.5, 0.0 >
+	vector targetFrameMaxs  = targetCenter + < targetViewWidth * 0.5, targetViewWidth * 0.5, 0.0 >
+
+#if DEV
+	if ( file.debugOverlayEnabled )
+	{
+		ObserverAutoZoom_UpdateDebugOverlay( true, safeFrameMins, safeFrameMaxs, targetFrameMins, targetFrameMaxs, playerBoundsMins, playerBoundsMaxs )
+	}
+#endif
+
+	bool holdCenteredOnPlane = allPlayersInPlane
+	if ( file.initialized && allPlayersInsideSafeFrame && !holdCenteredOnPlane )
+	{
+		float tightenViewWidthDelta = file.targetViewWidth - targetViewWidth
+		float tightenPanDelta = Length2D( targetCenter - file.targetViewCenter )
+		bool canTightenFraming = tightenViewWidthDelta > tuning.tightenViewWidthEpsilon || tightenPanDelta > tuning.panEpsilon
+		if ( !canTightenFraming )
+			return
+	}
+
+	if ( file.initialized && allPlayersInsideSafeFrame )
+	{
+		float panDelta  = Length2D( targetCenter - file.targetViewCenter )
+		float zoomDelta = fabs( targetViewWidth - file.targetViewWidth )
+		if ( zoomDelta < tuning.zoomEpsilon && panDelta < tuning.panEpsilon )
+			return
+	}
+
+	file.targetViewCenter = targetCenter
+	file.targetViewWidth = targetViewWidth
+	file.rawTargetCenter = rawTargetCenter
+	file.targetAllPlayersInPlane = allPlayersInPlane
+	file.targetAnyPlayersInPlane = anyPlayersInPlane
+	file.initialized = true
+}
+
+void function ObserverAutoZoom_AdvanceCameraTowardTarget()
+{
+	if ( !file.initialized )
+		return
+
+	float currentTime = Time()
+	if ( file.lastTickTime <= 0.0 )
+	{
+		file.lastTickTime = currentTime
+		return
+	}
+
+	float deltaTime = min( currentTime - file.lastTickTime, 0.25 )
+	file.lastTickTime = currentTime
+	if ( deltaTime <= 0.0 )
+		return
+
+	vector currentCenter = ObserverAutoZoom_GetViewCenter( Fullmap_GetZoomPos(), Fullmap_GetZoomFactor() )
+	vector panOffset     = file.targetViewCenter - currentCenter
+	float panError       = Length2D( panOffset )
+	float currentViewWidth = 1.0 / Fullmap_GetZoomFactor()
+	float zoomOffset       = file.targetViewWidth - currentViewWidth
+	float zoomError        = fabs( zoomOffset )
+	bool zoomingOut        = zoomOffset > 0.0
+	float highZoomBiasFrac = ObserverAutoZoom_GetHighZoomBiasFrac( Fullmap_GetZoomFactor() )
+	float burstUrgency = 0.0
+	if ( highZoomBiasFrac > 0.0 )
+	{
+		float panBurstFrac = GraphCapped( panError, tuning.highZoomPanBurstErrorStart, tuning.highZoomPanBurstErrorEnd, 0.0, 1.0 )
+		float zoomBurstFrac = zoomingOut ? GraphCapped( zoomError, tuning.highZoomZoomOutBurstErrorStart, tuning.highZoomZoomOutBurstErrorEnd, 0.0, 1.0 ) : 0.0
+		burstUrgency = highZoomBiasFrac * max( panBurstFrac, zoomBurstFrac )
+	}
+
+	float desiredPanRate = ObserverAutoZoom_GetRateForErrorMagnitude( panError, tuning.panMaxError, tuning.panEaseError, tuning.panMinSpeed, tuning.panMaxSpeed )
+	float panAccelTime = tuning.panAccelTime
+	float panDecelTime = tuning.panDecelTime
+
+	
+	if ( file.targetAnyPlayersInPlane )
+	{
+		desiredPanRate = min( tuning.inPlanePanMaxSpeed, desiredPanRate * ( tuning.inPlanePanMaxSpeed / tuning.panMaxSpeed ) )
+		panAccelTime = tuning.inPlanePanAccelTime
+		panDecelTime = tuning.inPlanePanDecelTime
+	}
+	if ( burstUrgency > 0.0 )
+	{
+		desiredPanRate = min( tuning.highZoomPanBurstMaxSpeed, desiredPanRate * GraphCapped( burstUrgency, 0.0, 1.0, 1.0, tuning.highZoomPanBurstSpeedMult ) )
+		panAccelTime = GraphCapped( burstUrgency, 0.0, 1.0, panAccelTime, tuning.highZoomPanBurstAccelTime )
+	}
+	file.panSpeed = ObserverAutoZoom_BlendRateTowardGoal( file.panSpeed, desiredPanRate, deltaTime, panAccelTime, panDecelTime )
+
+	if ( panError > 0.0 && file.panSpeed > 0.0 )
+	{
+		float panStep = min( panError, file.panSpeed * deltaTime )
+		currentCenter += Normalize( panOffset ) * panStep
+	}
+
+	float desiredZoomRate = 0.0
+	if ( zoomingOut )
+	{
+		desiredZoomRate = ObserverAutoZoom_GetRateForErrorMagnitude( zoomError, tuning.zoomOutMaxError, tuning.zoomOutEaseError, tuning.zoomOutMinSpeed, tuning.zoomOutMaxSpeed )
+		float zoomOutAccelTime = tuning.zoomOutAccelTime
+		if ( burstUrgency > 0.0 )
+		{
+			desiredZoomRate = min( tuning.highZoomZoomOutBurstMaxSpeed, desiredZoomRate * GraphCapped( burstUrgency, 0.0, 1.0, 1.0, tuning.highZoomZoomOutBurstSpeedMult ) )
+			zoomOutAccelTime = GraphCapped( burstUrgency, 0.0, 1.0, zoomOutAccelTime, tuning.highZoomZoomOutBurstAccelTime )
+		}
+		file.zoomSpeed = ObserverAutoZoom_BlendRateTowardGoal( file.zoomSpeed, desiredZoomRate, deltaTime, zoomOutAccelTime, tuning.zoomOutDecelTime )
+	}
+	else
+	{
+		float zoomInMinSpeed = tuning.zoomInMinSpeed
+		float zoomInMaxSpeed = tuning.zoomInMaxSpeed
+		float zoomInAccelTime = tuning.zoomInAccelTime
+		float zoomInDecelTime = tuning.zoomInDecelTime
+		if ( file.targetAnyPlayersInPlane )
+		{
+			zoomInMinSpeed = tuning.inPlaneZoomInMinSpeed
+			zoomInMaxSpeed = tuning.inPlaneZoomInMaxSpeed
+			zoomInAccelTime = tuning.inPlaneZoomInAccelTime
+			zoomInDecelTime = tuning.inPlaneZoomInDecelTime
+		}
+
+		desiredZoomRate = ObserverAutoZoom_GetRateForErrorMagnitude( zoomError, tuning.zoomInMaxError, tuning.zoomInEaseError, zoomInMinSpeed, zoomInMaxSpeed )
+		if ( !file.targetAnyPlayersInPlane )
+		{
+			float panSuppression = GraphCapped( panError, tuning.zoomInPanSuppressStart, tuning.zoomInPanSuppressEnd, 1.0, 0.0 )
+			vector clampedTargetCenter = ObserverAutoZoom_GetClampedViewCenter( file.targetViewCenter, currentViewWidth )			
+			bool currentViewCanReachTargetCenter = Length2D( clampedTargetCenter - file.targetViewCenter ) <= FLT_EPSILON
+
+			
+			if ( currentViewCanReachTargetCenter )
+			{
+				desiredZoomRate *= panSuppression
+			}
+		}
+		file.zoomSpeed = ObserverAutoZoom_BlendRateTowardGoal( file.zoomSpeed, desiredZoomRate, deltaTime, zoomInAccelTime, zoomInDecelTime )
+	}
+
+	if ( zoomError > 0.0 && file.zoomSpeed > 0.0 )
+	{
+		float zoomStep = min( zoomError, file.zoomSpeed * deltaTime )
+		if ( zoomingOut )
+		{
+			currentViewWidth += zoomStep
+		}
+		else
+		{
+			currentViewWidth -= zoomStep
+		}
+	}
+
+	float minViewWidth = 1.0 / GetFullmapMaxZoomScale()
+	currentViewWidth = clamp( currentViewWidth, minViewWidth, 1.0 / OBSERVER_FULLMAP_MIN_ZOOM_SCALE )
+	float newZoomFactor = clamp( 1.0 / currentViewWidth, OBSERVER_FULLMAP_MIN_ZOOM_SCALE, GetFullmapMaxZoomScale() )
+	vector newZoomPos = ObserverAutoZoom_GetAnchorForCenter( currentCenter, newZoomFactor )
+	newZoomPos = <clamp( newZoomPos.x, 0, 0.99999 ), clamp( newZoomPos.y, 0, 0.99999 ), 0.0>
+	SetCurrentZoom( newZoomFactor, newZoomPos, false )
+}
+
+void function ObserverAutoZoom_Tick()
+{
+	if ( !ObserverAutoZoom_IsActive() )
+	{
+#if DEV
+		if ( file.debugOverlayEnabled )
+		{
+			ObserverAutoZoom_UpdateDebugOverlay( false )
+		}
+#endif
+
+		if ( file.initialized )
+		{
+			ObserverAutoZoom_Reset()
+		}
+		return
+	}
+
+	if ( !Fullmap_IsVisible() )
+		return
+
+	if ( !file.initialized || Time() >= file.nextTargetUpdateTime )
+	{
+		ObserverAutoZoom_UpdateFramingTarget()
+		file.nextTargetUpdateTime = Time() + tuning.targetUpdateInterval
+	}
+
+	ObserverAutoZoom_AdvanceCameraTowardTarget()
+}
+
+#if DEV
+void function ObserverAutoZoom_CreateDebugOverlayRui()
+{
+	if ( file.debugRui != null )
+		return
+
+	if ( !file.debugOverlayEnabled || !Fullmap_IsVisible() )
+		return
+
+	var rui = RuiCreate( $"ui/in_world_minimap_observer_auto_camera_debug.rpak", Fullmap_GetMapTopo(), FULLMAP_RUI_DRAW_LAYER, FULLMAP_Z_BASE + 1000 )
+	file.debugRui = rui
+	RuiTrackFloat2( rui, "zoomPos", null, RUI_TRACK_BIG_MAP_ZOOM_ANCHOR )
+	RuiTrackFloat( rui, "zoomFactor", null, RUI_TRACK_BIG_MAP_ZOOM_SCALE )
+	RuiSetBool( rui, "hudVersion", true )
+	RuiSetBool( rui, "observerAutoCameraDebugHasData", false )
+	RuiSetFloat( rui, "observerAutoCameraCurrentZoomFactor", Fullmap_GetZoomFactor() )
+	RuiSetBool( rui, "observerAutoCameraAtMinZoom", false )
+	RuiSetBool( rui, "observerAutoCameraAtMaxZoom", false )
+	Fullmap_AddRui( rui )
+}
+
+void function ObserverAutoZoom_DestroyDebugOverlayRui()
+{
+	if ( file.debugRui == null )
+		return
+
+	Fullmap_RemoveRui( file.debugRui )
+	RuiDestroy( file.debugRui )
+	file.debugRui = null
+}
+
+void function ObserverAutoZoom_UpdateDebugOverlay( bool hasData, vector safeFrameMins = <0.0, 0.0, 0.0>, vector safeFrameMaxs = <1.0, 1.0, 0.0>, vector targetFrameMins = <0.0, 0.0, 0.0>, vector targetFrameMaxs = <1.0, 1.0, 0.0>, vector playerBoundsMins = <0.0, 0.0, 0.0>, vector playerBoundsMaxs = <1.0, 1.0, 0.0> )
+{
+	if ( file.debugRui == null )
+		return
+
+	RuiSetBool( file.debugRui, "observerAutoCameraDebugHasData", hasData )
+	if ( !hasData )
+		return
+
+	float zoomFactor = Fullmap_GetZoomFactor()
+	bool mixedPlaneFraming = file.targetAnyPlayersInPlane && !file.targetAllPlayersInPlane
+	float maxZoomFactor = ObserverAutoZoom_GetEffectiveMaxZoomFactor( mixedPlaneFraming, file.targetAllPlayersInPlane )
+	bool atMinZoom = fabs( zoomFactor - OBSERVER_FULLMAP_MIN_ZOOM_SCALE ) <= 0.0001
+	bool atMaxZoom = zoomFactor >= maxZoomFactor - 0.0001
+
+	RuiSetFloat( file.debugRui, "observerAutoCameraCurrentZoomFactor", zoomFactor )
+	RuiSetBool( file.debugRui, "observerAutoCameraAtMinZoom", atMinZoom )
+	RuiSetBool( file.debugRui, "observerAutoCameraAtMaxZoom", atMaxZoom )
+	RuiSetFloat2( file.debugRui, "observerAutoCameraSafeMins", < safeFrameMins.x, safeFrameMins.y, 0.0 > )
+	RuiSetFloat2( file.debugRui, "observerAutoCameraSafeMaxs", < safeFrameMaxs.x, safeFrameMaxs.y, 0.0 > )
+	RuiSetFloat2( file.debugRui, "observerAutoCameraTargetMins", < targetFrameMins.x, targetFrameMins.y, 0.0 > )
+	RuiSetFloat2( file.debugRui, "observerAutoCameraTargetMaxs", < targetFrameMaxs.x, targetFrameMaxs.y, 0.0 > )
+	RuiSetFloat2( file.debugRui, "observerAutoCameraPlayerBoundsMins", < playerBoundsMins.x, playerBoundsMins.y, 0.0 > )
+	RuiSetFloat2( file.debugRui, "observerAutoCameraPlayerBoundsMaxs", < playerBoundsMaxs.x, playerBoundsMaxs.y, 0.0 > )
+}
+
+void function DEV_ObserverAutoCamera_ToggleDebugOverlay()
+{
+	if ( !ObserverAutoZoom_PlaylistVar_IsEnabled() )
+	{
+		printt( "Observer auto-camera debug overlay: playlist disabled" )
+		return
+	}
+
+	file.debugOverlayEnabled = !file.debugOverlayEnabled
+	printt( "Observer auto-camera debug overlay:", file.debugOverlayEnabled ? "ON" : "OFF" )
+
+	if ( file.debugOverlayEnabled )
+	{
+		ObserverAutoZoom_CreateDebugOverlayRui()
+	}
+	else
+		ObserverAutoZoom_DestroyDebugOverlayRui()
+}
+#endif

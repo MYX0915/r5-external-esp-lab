@@ -1,0 +1,767 @@
+
+
+
+
+
+
+
+
+
+
+global function MpWeaponZipline_Init
+global function OnWeaponPrimaryAttack_weapon_zipline
+global function OnProjectileCollision_weapon_zipline
+global function OnWeaponRaise_weapon_zipline
+global function OnWeaponDeactivate_weapon_zipline
+
+
+global function OnCreateClientOnlyModel_weapon_zipline
+global function ClientCodeCallback_MaxPlayerZiplines
+global function OnClientAnimEvent_Zipline
+
+
+const ZIPLINE_STATION_MODEL_VERTICAL = $"mdl/IMC_base/scaffold_tech_horz_rail_c.rmdl"
+const ZIPLINE_STATION_MODEL_HORIZONTAL = $"mdl/industrial/zipline_arm.rmdl"
+const ZIPLINE_TEMP_ZIPLINE_GUN_STATION_MODEL = $"mdl/props/pathfinder_zipline/pathfinder_zipline.rmdl"
+const ZIPLINE_TEMP_ZIPLINE_GUN_STATION_WALL_MODEL = $"mdl/props/pathfinder_zipline/pathfinder_zipline.rmdl"
+const asset TEMP_ZIPLINE_RANGE_FX = $"P_ar_zipline_range"
+const string ZIPLINE_EXTENSION_SOUND = "pathfinder_zipline_cable_extension"
+const string ZIPLINE_USABLE_SOUND = "pathfinder_zipline_cable_tension"
+const vector ZIPLINE_BEGIN_STATION_TOP_ROPE_OFFSET = <0.0, 0.0, 21.3> 
+const ZIPLINE_STATION_EXPLOSION = $"p_impact_exp_small_full"
+const float ZIPLINE_REFUND_TIME = 3
+const float ZIPLINE_AUTO_DETACH_DISTANCE = 100.0
+const int ZIPLINE_REFUND_SCAN_PERCENTAGE = 25 
+
+
+
+const string ZIPLINE_FIRE_SCREEN_SHAKE = "zipline_fire_screen_shake"
+const float SHAKE_AMPLITUDE = 4.0
+const float SHAKE_FREQUENCY = 2.5
+const float SHAKE_DURATION = 0.75
+const vector SHAKE_DIRECTION = < 0.0, 0.5, 0.5 >
+
+
+const string ZIPLINE_START_SCRIPTNAME = "zipline_start"
+global const string ZIPLINE_END_SCRIPTNAME = "zipline_end"
+
+#if DEV
+const bool DEBUG_ZIPLINE_AUDIO_LINE = false
+#endif
+
+struct
+{
+    table<int, entity> activeWeaponBolts
+    array<entity>    pathfinderZiplines
+    bool             weaponAlreadyActive
+} file
+
+void function MpWeaponZipline_Init()
+{
+    PrecacheScriptString( ZIPLINE_START_SCRIPTNAME )
+    PrecacheModel( ZIPLINE_STATION_MODEL_VERTICAL )
+    PrecacheModel( ZIPLINE_STATION_MODEL_HORIZONTAL )
+    PrecacheModel( ZIPLINE_TEMP_ZIPLINE_GUN_STATION_MODEL )
+    PrecacheModel( ZIPLINE_TEMP_ZIPLINE_GUN_STATION_WALL_MODEL )
+    PrecacheParticleSystem( ZIPLINE_STATION_EXPLOSION )
+    PrecacheParticleSystem( TEMP_ZIPLINE_RANGE_FX )
+
+
+    PrecacheMaterial( $"cable/zipline" )
+    PrecacheMaterial( $"cable/zipline_active" )
+
+
+    RegisterSignal( "ClearZiplineUI" )
+
+
+
+
+
+}
+
+int function GetMaxZiplinesPerPlayer()
+{
+	return GetCurrentPlaylistVarInt( "zipline_max_in_world", 10 )
+}
+
+
+int function ClientCodeCallback_MaxPlayerZiplines()
+{
+	
+	
+	return ( GetCurrentPlaylistVarInt( "max_players", 60 ) / 3 ) * GetMaxZiplinesPerPlayer()
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+var function OnWeaponPrimaryAttack_weapon_zipline( entity weapon, WeaponPrimaryAttackParams attackParams )
+{
+	if ( !weapon.ZiplineGrenadeHasValidSpot() )
+	{
+		weapon.DoDryfire()
+		return 0
+	}
+
+
+
+
+
+
+
+
+
+
+	weapon.EmitWeaponNpcSound( LOUD_WEAPON_AI_SOUND_RADIUS_MP, 0.2 )
+	entity weaponOwner = weapon.GetWeaponOwner()
+	int weaponOwnerTeam = weaponOwner.GetTeam()
+
+	bool shouldCreateProjectile = false
+	if ( IsServer() || weapon.ShouldPredictProjectiles() )
+		shouldCreateProjectile = true
+
+	if ( shouldCreateProjectile )
+	{
+		WeaponFireGrenadeParams fireGrenadeParams
+		fireGrenadeParams.pos = attackParams.pos
+		fireGrenadeParams.vel = attackParams.dir
+		fireGrenadeParams.angVel = <0, 0, 0>
+		fireGrenadeParams.fuseTime = 0.0
+		fireGrenadeParams.scriptTouchDamageType = 0
+		fireGrenadeParams.scriptExplosionDamageType = 0
+		fireGrenadeParams.clientPredicted = true
+		fireGrenadeParams.lagCompensated = true
+		fireGrenadeParams.useScriptOnDamage = true
+		fireGrenadeParams.isZiplineGrenade = true
+		fireGrenadeParams.ziplineGrenadeRopeMaterial = "cable/zipline_active"
+
+		entity projectile = weapon.FireWeaponGrenade( fireGrenadeParams )
+		if ( !IsValid( projectile ) )
+			return 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+			PlayerUsedOffhand( weaponOwner, weapon )
+
+
+		weapon.Signal( "ClearZiplineUI" )
+
+	}
+
+	return weapon.GetWeaponSettingInt( eWeaponVar.ammo_min_to_fire )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function CanTetherEntities( entity startEnt, entity endEnt )
+{
+	TraceResults traceResult = TraceLine( startEnt.GetOrigin(), endEnt.GetOrigin(), [], TRACE_MASK_NPCWORLDSTATIC, TRACE_COLLISION_GROUP_NONE )
+	if ( traceResult.fraction < 1 )
+		return false
+
+	return true
+}
+
+entity function Zipline_FindEndStationParent( entity endStationMoveParent )
+{
+	if ( endStationMoveParent.GetScriptName() == "caustic_trap" )
+	{
+		entity trapParent = endStationMoveParent.GetParent()
+		return trapParent
+	}
+
+	return endStationMoveParent
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function OnProjectileCollision_weapon_zipline( entity projectile, vector pos, vector normal, entity hitEnt, int hitbox, bool isCritical, bool isPassthrough )
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+
+
+
+void function OnCreateClientOnlyModel_weapon_zipline( entity weapon, entity model, bool validHighlight )
+{
+
+	entity owner = weapon.GetWeaponOwner()
+	if ( TwoStepUltUI_IsEnabled() && !TwoStepUltUI_IsActive() && owner == GetLocalClientPlayer() )
+	{
+		TwoStepUltData data
+		data.cancelType = eTwoStepCancelType.SCROLL
+		TwoStepUlt_CreateRui( data )
+	}
+
+
+	if ( validHighlight )
+	{
+		DeployableModelHighlight( model )
+	}
+	else
+	{
+		DeployableModelInvalidHighlight( model )
+	}
+	if ( !file.weaponAlreadyActive )
+    	thread WeaponActiveVFXThread_Client( weapon )
+}
+
+void function WeaponActiveVFXThread_Client( entity weapon )
+{
+	file.weaponAlreadyActive = true
+	entity owner = weapon.GetOwner()
+	owner.EndSignal( "OnDestroy" )
+	weapon.EndSignal( "OnDestroy" )
+	weapon.EndSignal( "ClearZiplineUI" )
+
+	var overlayRui
+
+	if ( !TwoStepUltUI_IsEnabled() )
+
+	{
+	overlayRui = CreateCockpitPostFXRui( $"ui/zipline_placement.rpak", HUD_Z_BASE )
+	RuiSetVisible( overlayRui, false )
+	RuiSetBool( overlayRui, "useWeaponCycleToCancel", GetKeyCodeForBinding( "weaponCycle", IsControllerModeActive().tointeger() ) != -1 )
+	}
+
+	int fxId = GetParticleSystemIndex( TEMP_ZIPLINE_RANGE_FX )
+	int pulseVFX  = StartParticleEffectOnEntity( owner, fxId, FX_PATTACH_ABSORIGIN_FOLLOW, ATTACHMENTID_INVALID )
+	float ziplineRange =  GetWeaponInfoFileKeyField_WithMods_GlobalFloat( weapon.GetWeaponClassName(), weapon.GetMods(), "zipline_distance_max" )
+	EffectSetControlPointVector( pulseVFX, 1, <ziplineRange, 0, 0> )
+
+	OnThreadEnd(
+		function() : ( weapon, overlayRui, pulseVFX )
+		{
+
+			if ( IsValid( weapon ) && !TwoStepUltUI_IsEnabled() )
+
+
+
+				RuiDestroyIfAlive( overlayRui )
+			if ( EffectDoesExist( pulseVFX ) )
+				EffectStop( pulseVFX, false, true )
+			file.weaponAlreadyActive = false
+		}
+	)
+
+
+	if ( !TwoStepUltUI_IsEnabled() )
+
+	{
+	RuiSetVisible( overlayRui, true )
+	}
+	WaitForever()
+}
+
+void function OnClientAnimEvent_Zipline( entity weapon, string name )
+{
+	if ( !IsValid( weapon ) )
+		return
+
+	if ( name == ZIPLINE_FIRE_SCREEN_SHAKE )
+		ClientScreenShake( SHAKE_AMPLITUDE, SHAKE_FREQUENCY, SHAKE_DURATION, SHAKE_DIRECTION )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function OnWeaponRaise_weapon_zipline( entity weapon )
+{
+	weapon.EmitWeaponSound_1p3p( "pathfinder_zipline_predeploy", "pathfinder_zipline_predeploy" )
+}
+
+void function OnWeaponDeactivate_weapon_zipline( entity weapon )
+{
+
+	weapon.Signal( "ClearZiplineUI" )
+
+	entity owner = weapon.GetWeaponOwner()
+	if ( TwoStepUltUI_IsEnabled() && owner == GetLocalClientPlayer() )
+	{
+		thread TwoStepUlt_DestroyRui()
+	}
+
+
+}

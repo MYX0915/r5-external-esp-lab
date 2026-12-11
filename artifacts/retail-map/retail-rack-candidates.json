@@ -1,0 +1,200 @@
+{
+  "status": "candidate_v54_layout_requires_validation",
+  "records": [
+    {
+      "index": 9802,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52392578125,
+        728.9066162109375,
+        -17.405696868896484
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9814,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52392578125,
+        999.2816162109375,
+        -19.405696868896484
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9960,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -9414.123046875,
+        511.81707763671875,
+        2091.938232421875
+      ],
+      "angles": [
+        0.0,
+        -180.0,
+        0.0
+      ],
+      "scale": 2.275797128677368
+    },
+    {
+      "index": 9961,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.6103515625,
+        291.8072204589844,
+        -17.182756423950195
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9962,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.609375,
+        727.1099853515625,
+        -17.182756423950195
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9963,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.609375,
+        232.23497009277344,
+        -17.182756423950195
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9964,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.609375,
+        996.8599853515625,
+        -19.057756423950195
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9965,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.6103515625,
+        22.057233810424805,
+        -19.057756423950195
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9966,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.6103515625,
+        786.5572509765625,
+        -17.182756423950195
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9967,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52490234375,
+        785.0355224609375,
+        -17.40569496154785
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 10039,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52392578125,
+        233.90664672851562,
+        -18.155696868896484
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 10071,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52490234375,
+        290.0355529785156,
+        -17.40569496154785
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 10096,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52490234375,
+        22.035552978515625,
+        -19.40569496154785
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    }
+  ]
+}

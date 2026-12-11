@@ -274,6 +274,20 @@ static EntPos g_entPos[SHM_MAXENT];
 static volatile LONG g_entPosN = 0;
 static SRWLOCK g_entPosLock = SRWLOCK_INIT;
 
+/* 权威坐标（KDU 项目实测的 arena 方案）：*(ent+0x170) 直接指向该实体在
+ * 共享 Vector3 arena 里的槽，12 字节步长。与可见性无关，墙后也会更新。 */
+struct ArenaPos {
+    unsigned long long inst;
+    float x, y, z;
+    DWORD tMs;
+    int   valid;
+};
+static ArenaPos g_arenaPos[SHM_MAXENT];
+static int      g_arenaNext = 0;
+static volatile LONG g_arenaHits = 0;
+static bool     g_arenaOn = true;
+static SRWLOCK  g_arenaLock = SRWLOCK_INIT;
+
 static void Log(const char* fmt, ...)
 {
     FILE* f = nullptr;
@@ -763,6 +777,23 @@ static DWORD WINAPI DataThread(LPVOID)
                     }
                 }
 
+                /* 权威坐标优先：arena 槽（与可见性无关） */
+                if (g_arenaOn) {
+                    DWORD nowA = GetTickCount();
+                    AcquireSRWLockShared(&g_arenaLock);
+                    for (int s = 0; s < SHM_MAXENT; s++) {
+                        if (g_arenaPos[s].valid &&
+                            g_arenaPos[s].inst == e.Inst &&
+                            nowA - g_arenaPos[s].tMs < 300) {
+                            ex = g_arenaPos[s].x;
+                            ey = g_arenaPos[s].y;
+                            ez = g_arenaPos[s].z;
+                            break;
+                        }
+                    }
+                    ReleaseSRWLockShared(&g_arenaLock);
+                }
+
                 float dx = ex - snap.Cam[0], dy = ey - snap.Cam[1],
                       dz = ez - snap.Cam[2];
 
@@ -1158,6 +1189,81 @@ static DWORD WINAPI BoneThread(LPVOID)
             }
         }
         if (ne == 0) { Sleep(50); continue; }
+
+        /* ---- 权威坐标：*(ent + 0x170) 是本实体在共享 Vector3 arena 里的槽地址 ----
+         * 来源：KDU 项目 2026-12-11 实测（apex_esp_repaired.c 注释）
+         *   lp+0x170 = 0x00002A0E80001F54 -> arena 0x2A0E80001000, slot 327
+         *   lp+0x178 = 0x00002A0E80031F54 -> 另一块 arena（相距 0x30000 = 16384x12）
+         * 关键：该地址只保证 4 字节对齐（q & 0xF != 0），不能用堆指针判据，
+         *       要按「页内偏移 % 12 == 0」校验。
+         * 意义：0xF88+0x140/0x190 那批是渲染副本（不被绘制就不写），
+         *       所以墙后/未渲染目标会冻结；arena 与可见性无关，是实时源。
+         * 读不到就退回 shm 坐标，绝不外推。 */
+        if (g_arenaOn && ne > 0) {
+            BYTE  pbuf[BONE_MAXPLAYER][8];
+            BYTE  vbuf[BONE_MAXPLAYER][12];
+            unsigned long long pa[BONE_MAXPLAYER];
+            unsigned la[BONE_MAXPLAYER];
+            unsigned long long va[BONE_MAXPLAYER];
+            BYTE* po[BONE_MAXPLAYER];
+            BYTE* vo[BONE_MAXPLAYER];
+            unsigned lo[BONE_MAXPLAYER];
+            unsigned go1[BONE_MAXPLAYER], go2[BONE_MAXPLAYER];
+            int ea[BONE_MAXPLAYER];
+            int np = 0, nv = 0;
+            for (int i = 0; i < ne; i++) {
+                pa[np] = eInst[i] + 0x170; la[np] = 8; po[np] = pbuf[i];
+                np++;
+            }
+            if (DrvBatch(pa, la, np, po, go1)) {
+                for (int i = 0; i < ne; i++) {
+                    if (go1[i] < 8) continue;
+                    unsigned long long q;
+                    memcpy(&q, pbuf[i], 8);
+                    if (q <= 0x100000000ULL || q >= 0x0000800000000000ULL)
+                        continue;
+                    if (q & 0x3) continue;              /* 4 字节对齐 */
+                    if ((q & 0xFFF) % 12) continue;     /* 12 字节步长的槽 */
+                    va[nv] = q; lo[nv] = 12; vo[nv] = vbuf[i];
+                    ea[nv] = i;
+                    nv++;
+                }
+                if (nv > 0 && DrvBatch(va, lo, nv, vo, go2)) {
+                    DWORD nowA = GetTickCount();
+                    AcquireSRWLockExclusive(&g_arenaLock);
+                    for (int k = 0; k < nv; k++) {
+                        if (go2[k] < 12) continue;
+                        float f[3];
+                        memcpy(f, vbuf[ea[k]], 12);
+                        if (!(f[0] == f[0] && f[1] == f[1] && f[2] == f[2]))
+                            continue;
+                        if (fabsf(f[0]) > 60000.0f || fabsf(f[1]) > 60000.0f ||
+                            fabsf(f[2]) > 6000.0f) continue;
+                        if (fabsf(f[0]) < 1.0f && fabsf(f[1]) < 1.0f) continue;
+                        int slot = -1;
+                        for (int s = 0; s < SHM_MAXENT; s++) {
+                            if (g_arenaPos[s].valid &&
+                                g_arenaPos[s].inst == eInst[ea[k]]) {
+                                slot = s;
+                                break;
+                            }
+                        }
+                        if (slot < 0) {
+                            slot = g_arenaNext;
+                            g_arenaNext = (g_arenaNext + 1) % SHM_MAXENT;
+                        }
+                        g_arenaPos[slot].inst = eInst[ea[k]];
+                        g_arenaPos[slot].x = f[0];
+                        g_arenaPos[slot].y = f[1];
+                        g_arenaPos[slot].z = f[2];
+                        g_arenaPos[slot].tMs = nowA;
+                        g_arenaPos[slot].valid = 1;
+                        InterlockedIncrement(&g_arenaHits);
+                    }
+                    ReleaseSRWLockExclusive(&g_arenaLock);
+                }
+            }
+        }
 
         unsigned long long addrs[1 + 2 * BONE_MAXPLAYER + 4];
         unsigned lens[1 + 2 * BONE_MAXPLAYER + 4];
@@ -2054,6 +2160,7 @@ static void DrawFrame()
         ImGui::Checkbox("高抛雷预览(悬浮)", &g_nadePreview);
         ImGui::Checkbox("高抛雷自动抬角", &g_nadeAuto);
         ImGui::Checkbox("内置骨骼扫描", &g_boneScan);
+        ImGui::Checkbox("权威坐标(arena)", &g_arenaOn);
         ImGui::TextDisabled("瞄准建议交给 nade-agent.cmd（原版流程），");
         ImGui::TextDisabled("两边同时开会互相抢驱动，表现为卡顿");
         ImGui::Text("手雷参数（按当前版本标定）");

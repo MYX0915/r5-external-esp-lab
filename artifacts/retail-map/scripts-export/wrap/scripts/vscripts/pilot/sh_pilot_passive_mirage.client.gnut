@@ -1,0 +1,787 @@
+global function PassiveMirage_Init
+
+
+
+
+
+
+global function ServerToClient_ShowCloakHintText
+global function ServerToClient_SetCloakCooldownStateForClient
+global function ServerToClient_DisplayCloakFailureHintForClient
+
+
+
+global const string MIRAGE_DECOY_DROP_SCRIPTNAME 		= "mirage_decoy_drop"
+const string MIRAGE_DECOY_DROP_MOVER_SCRIPTNAME 		= "mirage_decoy_drop_mover"
+
+const float UPGRADE_MIRAGE_CLOAK_SPEED_BOOST_AMNT 		= 0.2
+const float MIRAGE_DOWNED_CLOAK_DURATION 				= 5.0
+const float MIRAGE_REVIVE_CLOAK_DURATION 				= 3.0
+const float MIRAGE_HEAL_CLOAK_DURATION 					= 3.0
+const float MIRAGE_HEAL_CLOAK_FADE_IN 					= 1.0
+const int MIRAGE_PASSIVE_HEAL_DECOY_MAX 				= 1
+const float MIRAGE_HEAL_CLOAK_COOLDOWN_BUFFER 			= 1.0
+const float MIRAGE_HEAL_CLOAK_COOLDOWN 					= 5.0
+
+struct
+{
+
+
+
+
+
+		var cloakIconRui
+
+
+	table< entity, bool > passiveCloakHealOnCooldown
+} file
+
+
+void function PassiveMirage_Init()
+{
+	PrecacheScriptString( MIRAGE_DECOY_DROP_SCRIPTNAME )
+
+	Remote_RegisterClientFunction( "ServerCallback_Mirage_DecoysDeployed", "bool" )
+	Remote_RegisterClientFunction( "ServerToClient_ShowCloakHintText" )
+	Remote_RegisterClientFunction( "ServerToClient_ShowHolopilotDestroyedText" )
+	Remote_RegisterClientFunction( "ServerToClient_SetCloakCooldownStateForClient", "entity", "bool" )
+	Remote_RegisterClientFunction( "ServerToClient_DisplayCloakFailureHintForClient", "entity" )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		RegisterSignal( "PassiveMirage_DestroyCloakIconRUI" )
+		AddCallback_CreatePlayerPassiveRui( CreateMiragePassiveRui_Internal )
+		AddCallback_DestroyPlayerPassiveRui( DestroyMiragePassiveRui )
+
+
+}
+
+float function GetMirageHealCloakCooldown()
+{
+	return GetCurrentPlaylistVarFloat( "mirage_heal_cloak_cooldown", MIRAGE_HEAL_CLOAK_COOLDOWN )
+}
+
+bool function PassiveMirage_CloakHealHasCooldown( )
+{
+	return GetCurrentPlaylistVarBool( "mirage_passive_heal_cloak_has_cooldown", true )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerToClient_SetCloakCooldownStateForClient( entity player, bool onCooldown )
+{
+	if ( player != GetLocalViewPlayer() )
+		return
+
+	file.passiveCloakHealOnCooldown[player] <- onCooldown
+}
+
+void function ServerToClient_DisplayCloakFailureHintForClient( entity player )
+{
+	if ( player != GetLocalViewPlayer() )
+		return
+
+	AddPlayerHint( 3.0, 0.25, $"", "#MIRAGE_CLOAK_ON_HEAL_FAILURE_HINT" )
+}
+
+void function PassiveMirage_UpdateCloakIconRUI( entity player )
+{
+	player.EndSignal( "PassiveMirage_DestroyCloakIconRUI" )
+	player.EndSignal( "OnDestroy" )
+	player.EndSignal( "OnDeath" )
+
+	OnThreadEnd(
+		function() : ( player )
+		{
+			DestroyMiragePassiveRui( player )
+		}
+	)
+
+	bool onCooldown = false
+	bool isVisible = true
+	float cooldownEndTime = 0.0
+	while( IsValid( player ) && GetGameState() != eGameState.WinnerDetermined )
+	{
+		entity viewWeapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+		if ( ( IsValid( viewWeapon ) && viewWeapon.GetWeaponActivity() == ACT_VM_WEAPON_INSPECT ) || ExplosiveHold_IsPlayerPlantingGrenade( player ) )
+		{
+			isVisible = false
+		}
+		else
+		{
+			isVisible = true
+		}
+
+		if( file.cloakIconRui == null )
+			return
+
+		RuiSetBool( file.cloakIconRui, "isVisible", isVisible )
+
+
+		if( player in file.passiveCloakHealOnCooldown )
+		{
+			if( file.passiveCloakHealOnCooldown[player])
+			{
+				RuiSetFloat( file.cloakIconRui, "iconAlpha", 0.2 )
+
+				if( !onCooldown )
+				{
+					if( !player.IsCloaked( true ) )
+					{
+						cooldownEndTime = Time() + GetMirageHealCloakCooldown()
+						onCooldown = true
+					}
+				}
+
+				if( onCooldown )
+				{
+					float timeRemaining = max( ceil( cooldownEndTime - Time() ), 0 )
+					RuiSetFloat( file.cloakIconRui, "timeRemaining", timeRemaining )
+
+				}
+
+			}
+			else
+			{
+				RuiSetFloat( file.cloakIconRui, "iconAlpha", 1.0 )
+				RuiSetFloat( file.cloakIconRui, "timeRemaining", 0.0 )
+				onCooldown = false
+			}
+		}
+
+		WaitFrame()
+	}
+}
+
+void function ServerToClient_ShowCloakHintText()
+{
+	entity player = GetLocalViewPlayer()
+
+	if (IsValid(player))
+	{
+		AnnouncementMessageRight( player, "#CLOAK_UNARMED_WARNING" )
+	}
+}
+
+void function CreateMiragePassiveRui_Internal( entity player )
+{
+	if ( !PlayerHasPassive( player, ePassives.PAS_MIRAGE ) )
+		return
+
+	if( PassiveMirage_CloakHealHasCooldown() )
+	{
+		if ( file.cloakIconRui == null )
+		{
+			file.cloakIconRui = CreateCockpitRui( $"ui/mirage_cloak_icon.rpak", HUD_Z_BASE )
+			RuiTrackFloat( file.cloakIconRui, "bleedoutEndTime", player, RUI_TRACK_SCRIPT_NETWORK_VAR, GetNetworkedVariableIndex( "bleedoutEndTime" ) )
+			RuiTrackFloat( file.cloakIconRui, "reviveEndTime", player, RUI_TRACK_SCRIPT_NETWORK_VAR, GetNetworkedVariableIndex( "reviveEndTime" ) )
+			RuiSetFloat( file.cloakIconRui, "timeRemaining", 0.0 )
+
+			thread PassiveMirage_UpdateCloakIconRUI( player )
+		}
+	}
+
+}
+
+void function DestroyMiragePassiveRui( entity player )
+{
+	if ( !PlayerHasPassive( player, ePassives.PAS_MIRAGE ) || GetGameState() == eGameState.WinnerDetermined )
+	{
+		if( PassiveMirage_CloakHealHasCooldown() )
+		{
+			if( file.cloakIconRui != null )
+			{
+				RuiDestroyIfAlive( file.cloakIconRui )
+				file.cloakIconRui = null
+			}
+		}
+	}
+}
+

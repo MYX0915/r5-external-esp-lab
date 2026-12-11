@@ -1,0 +1,6810 @@
+global function Dynamic_Drops_Init
+
+global function GetPlaylistVar_DynamicDrops_Enabled
+
+global function GetPlaylistVar_DynamicDrops_Vault_Enabled
+
+global function GetPlaylistVar_DynamicDrops_CrateAirdrops_Allowed
+
+global function Dynamic_Drops_Vault_GetCommsAction
+
+global function DynamicDrops_Is_Vault
+
+global function DynamicDrops_StrongholdSpawnsCover
+global function DynamicDrops_Is_Vault_Landed
+global function DynamicDrops_StrongholdSpawnsHardlightCover
+
+global function DynamicDrops_Is_Vault_Open
+
+
+global function ServerToClient_Dynamic_Drop_Announcement
+global function ServerToClient_Dynamic_Drop_Obituary_Announcement
+
+global function ServerToClient_PlayerEnteredCaptureZone
+global function ServerToClient_PlayerLeftCaptureZone
+
+global function DynamicDrops_UpdateMapIcon_Thread
+global function DynamicDrops_UpdatePingInfo
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global function DynamicDrops_Vault_GetRestrictedLootPanelForVaultLoot
+
+
+
+
+
+
+
+const float NAVMESH_TILE_HALF_SIZE = 256
+const float EXTRA_SIZE_FUDGE_NUMBER = 10
+const float SQRT_TWO = 1.41421356
+const float FOURTY_FIVE_DEGREES = 45
+const float GROUND_TRACE_HALF_HEIGHT = 500
+const float DEGREE_OFFSET_SINCE_OUR_PIVOTS_ARENT_CONSISTENT = 90.0
+
+
+global const int DYNAMIC_DROP_BAD_PLACE_RADIUS = 196
+const float SCALE_DEATHFIELD_RADIUS = 0.85
+
+const bool DEBUG_PRINT = false
+
+
+
+const asset CAPTUREZONE_RADIUS_VFX = $"P_stronghold_ar_edge_ring" 
+const asset CAPTUREZONE_RADIUS_CAPTURING_VFX = $"P_stronghold_ar_edge_ring_capturing"
+const asset CAPTUREZONE_RADIUS_CONTESTED_VFX = $"P_stronghold_ar_edge_ring_contested"
+
+const asset FX_STRONGHOLD_GROUND_MARKER_DEFAULT_CP = $"P_ar_stronghold_drop_point_CP"
+
+const asset FX_STRONGHOLD_BEAM_CP = $"P_ar_stronghold_point_far_CP"
+
+const asset FX_STRONGHOLD_BARRIER_TRAIL = $"P_stronghold_barrier_trail"
+
+
+global const string TARGETNAME_DYNAMIC_DROP_VAULT = "dynamic_drop_vault"
+global const vector DROPPED_VAULT_COLOR = <232, 53, 86>
+
+global const vector ZONE_CAPTURE_FRIENDLY_COLOR = <127, 242, 232>
+global const vector ZONE_CAPTURE_CONTESTED_COLOR = <232, 138, 27>
+global const vector ZONE_CAPTURE_ENEMY_COLOR = <255, 0, 0>
+
+global const int ZONE_CAPTURE_UNASSIGNED_COLOR_ID = COLORID_STRONGHOLD_UNASSIGNED
+global const int ZONE_CAPTURE_FRIENDLY_COLOR_ID = COLORID_STRONGHOLD_FRIENDLY
+global const int ZONE_CAPTURE_CONTESTED_COLOR_ID = COLORID_STRONGHOLD_CONTESTED
+global const int ZONE_CAPTURE_ENEMY_COLOR_ID = COLORID_STRONGHOLD_ENEMY
+
+
+const asset HUD_VAULT_CAPTURE_RUI = $"ui/vault_capture_progress_meter.rpak"
+const asset PING_VAULT_CAPTURE_RUI = $"ui/vault_capture_progress_far.rpak"
+const asset PING_VAULT_CONTENTS_RUI = $"ui/vault_capture_contents_rui.rpak"
+
+
+const float STRONGHOLD_WP_HP_DRAW_DIST_MIN = 65 * METERS_TO_INCHES
+
+const int MAX_STRONGHOLDS = 16
+
+const int BITS_PER_TIER = 6
+const int BITS_PER_DATA = 3
+
+const int WAYPOINT_CAPTURE_STATE_INT = 0
+const int WAYPOINT_LOOT_ARRAY_INT = 1
+const int WAYPOINT_UNIQUE_ID_INT = 2
+const int WAYPOINT_CAPTURING_TEAM_INT = 3
+const int WAYPOINT_CAPTURING_TEAMMATE_COUNT_INT = 4
+const int WAYPOINT_CAPTURE_ZONE_PLAYER_COUNT_INT = 5
+
+const int WAYPOINT_CAPTURE_PROGRESS_FLOAT = 0
+
+
+global const asset DYNAMIC_DROPS_STRONGHOLD_EXTERIOR = $"mdl/props/stronghold/stronghold_ext_b_01.rmdl"
+global const asset DYNAMIC_DROPS_STRONGHOLD_INTERIOR = $"mdl/props/stronghold/stronghold_int_b_02.rmdl"
+
+global const string DYNAMIC_DROPS_VAULT_ICON = $"rui/hud/strongholds/strongholds_icon"
+global const string DYNAMIC_DROPS_VAULT_ICON_AVAILABLE = $"rui/hud/gametype_icons/survival/stronghold_map_available_icon"
+global const string DYNAMIC_DROPS_VAULT_ICON_LOOTED = $"rui/hud/gametype_icons/survival/stronghold_map_looted_icon"
+
+global const asset STRONGHOLD_HARDLIGHT_FRAME_ASSET = $"mdl/props/stronghold_hardlight_frame.rmdl"
+global const string STRONGHOLD_HARDLIGHT_FRAME_OPEN_ANIM = "opening_stronghold_hardlight_frame"
+global const string STRONGHOLD_TRAIN_MOVER_NAME = "stronghold_barrier_train_mover"
+
+
+
+const string SCRIPTNAME_DYNAMIC_DROP_VAULT_ICON_MAP = "dynamic_drop_vault_icon_map"
+const string VAULT_OPENING_LOOP_SFX = "Lootbin_Mythic_Unlock_Loop"
+const string VAULT_CAPTURING_LOOP_SFX = "Survival_Stronghold_UI_Capture_Progress_LP_1p"
+const string VAULT_CAPTURING_LOOP_CONTESTED = "Survival_Stronghold_UI_Contested_1p"
+const asset CAPTURE_ZONE_BEAM_PULSATE_FX = $"P_stronghold_beacon_pulse"    
+const string VAULT_ALARM_SOUND = "Loba_Ultimate_Staff_VaultAlarm"
+
+const vector STATIC_STRONGHOLD_SPOTLIGHT_LOCAL_ORIGIN = < 0, 0, 236 >
+
+
+const float DEATHBOX_TRACE_PADDING = 5.0
+const float DEATHBOX_TRACE_UP = 20
+const float DEATHBOX_TRACE_DOWN = 1000
+const int DEATHBOX_TRACE_WALL_COUNT = 4
+const int DEATHBOX_TRACE_WALL_POINT_COUNT = 3
+const int DEATHBOX_MAX_TOUCH_COUNT = 3
+
+global enum eDroppedVaultAcessType
+{
+	CAPTURE, 
+	KEY, 
+	_count
+}
+
+global enum eDynamicDropType
+{
+	LOCKED_CRATE, 
+	GUN_BUNKER, 
+	VAULT, 
+	_count
+}
+
+
+enum CaptureZoneState
+{
+	UNASSIGNED,
+	CAPTURING,
+	CONTROLLED,
+	CONTESTED,
+	_count
+}
+
+enum SoundState
+{
+	NONE,
+	CAPTURING,
+	CONTESTED
+}
+
+const int CAPTURE_ZONE_STATE_ENEMY = 4 
+
+struct StrongholdCornerBarrier
+{
+	entity ent = null 
+	entity stronghold = null 
+	string attachPoint
+	vector startPos
+	vector groundPos = <0, 0, 0>
+	float yaw
+}
+
+struct StrongholdHardlightBarrier
+{
+	entity glass = null
+	entity frame = null
+	entity stronghold = null
+	string attachPoint
+	vector startPos
+	vector groundPos = <0, 0, 0>
+	float yaw
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+struct DynamicDropTheme
+{
+	asset iconDroppod
+	asset iconDroppodLooted
+	asset iconCarePackageAnnouncement
+	vector offsetDroppodPingIcon
+	string mapFeatureTitle
+	string mapFeatureDesc
+
+	float worldIconPingDistance
+	float worldIconMinAlphaDistance
+	float worldIconMaxAlphaDistance
+
+	int enumCommsAction
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		AnnouncementData announcementData
+
+}
+
+struct DynamicDropData
+{
+	int round
+	int dropCount
+	float preWait
+	bool startOnShrink
+	int lootQualityTier
+	array< array<string> > content
+
+	bool hasCrafter
+
+	int dropType
+
+	
+	
+}
+
+
+struct lootDataUnpacked
+{
+	int tier = 0
+	int numItems = 0
+	int totalItems = 0
+}
+
+
+struct
+{
+#if DEV
+		bool debugPrintsOn = false
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		var captureProgressRUI
+		entity captureProgressSoundEnt
+		bool insideCaptureZone = false
+		int soundPlaying = SoundState.NONE
+		int captureZoneID = -1
+
+
+	table < entity, int > airdropToWPUIId
+	table < int, entity > uniqueIDToWPUIDataEntity
+
+	DynamicDropTheme vaultTheme
+
+	array < string > blockedWeaponsForGoldUpgrades
+
+	int numStrongholdsSpawned = 0
+
+
+
+
+
+} file
+
+struct
+{
+	float capture_zone_capture_rate = 0.15
+	float capture_zone_decay_rate = 0.0
+	bool capture_zone_pulses_on_activation = true
+	float capture_zone_capture_rate_per_player = 0.15
+	float capture_zone_unlock_duration = 10.0
+
+	bool multiplePlayersAcceleratesCaptureProgress = true
+
+	float capture_zone_trigger_above_height = 10.25 * METERS_TO_INCHES
+	float capture_zone_trigger_below_height = 0.5 * METERS_TO_INCHES
+
+	bool show_capture_zone_on_map = false
+
+	bool capture_zone_client_side_vfx_circle = true
+	bool capture_zone_client_side_vfx_pulse = true
+
+	float capture_zone_pulse_duration = 1.5
+
+	bool vault_has_mapfeature_enabled = true
+	bool vault_refined_loot_offerings = true
+
+	bool vault_spawns_cover = true    
+	bool vault_spawns_hardlight_cover = true
+
+	float vault_captureRadius = 15.0 * METERS_TO_INCHES 
+	bool vault_awards_team_levelup = true
+	bool vault_alarm_triggers_onopen = true
+	int vault_access_type = eDroppedVaultAcessType.CAPTURE
+	bool vault_deploys_ziplines = true
+
+	bool vault_awards_team_smart_loot = true
+
+	bool vault_use_updated_loot_configurations = true
+
+	bool vault_spawns_goldguns = true
+	bool vault_spawns_ammo_with_goldguns = true
+	int vault_ammo_spawn_stack_count = 2
+	bool vault_spawns_survivalitems = true
+	bool vault_spawns_consumables = true
+	float vault_extra_cover_offset = 3 * METERS_TO_INCHES
+	float vault_hardlight_cover_offset = 2 * METERS_TO_INCHES
+	float vault_corner_cover_offset = 3.6 * METERS_TO_INCHES
+
+	bool vault_attach_airborne_kill_trigger = true
+	float vault_airborne_kill_trigger_radius = 285
+	float vault_airborne_kill_trigger_above_height = 256
+	float vault_airborne_kill_trigger_below_height = 128
+
+	bool vault_push_or_crush_on_landing = true
+	bool vault_can_crush_players = true
+	float vault_push_crush_trigger_radius = 265
+	float vault_push_crush_trigger_above_height = 256
+	float vault_push_crush_trigger_below_height = 32
+
+	bool vault_do_radius_damage_on_landing = true
+
+	bool vault_has_internal_killvolume = true
+	float vault_killvolume_radius = 4.25 * METERS_TO_INCHES
+	float vault_killvolume_trigger_above_height = 5.0 * METERS_TO_INCHES
+	float vault_killvolume_trigger_below_height = 0.25 * METERS_TO_INCHES
+
+	float stronghold_hatch_no_object_trigger_radius = 36.0
+	float stronghold_hatch_no_object_trigger_above  = 154.0
+	float stronghold_hatch_no_object_trigger_below = 26.0
+
+	float stronghold_legend_ability_blocking_trigger_radius = 250.0
+	float stronghold_legend_ability_blocking_trigger_above = 170.0
+	float stronghold_legend_ability_blocking_trigger_below = 28.0
+
+	float stronghold_clear_hatch_cylinder_radius = 56.0
+	float stronghold_clear_hatch_cylinder_above = 162.0
+	float stronghold_clear_hatch_cylinder_below = 10.0
+
+	float stronghold_hatch_wait_open_time = 2.0
+
+	bool vault_consumables_spawnallmeds = true
+	int vault_consumables_spawn_count = 4
+	bool vault_spawns_can_replenish = false
+	float vault_loot_replenish_time = 15.0
+
+	float vault_barrier_init_dist = 0.0
+	float vault_barrier_init_speed = 1900.0
+	float vault_barrier_goal_speed = 2500.0
+	float vault_barrier_accel = 700.0
+	float vault_barrier_travel_time = 1.0
+	int vault_barrier_num_nodes = 5
+	int vault_barrier_smooth_points = 10
+	float vault_barrier_init_speed_variance = 300.0
+	float stronghold_barrier_open_after_impact_delay = 0.0
+	float stronghold_barrier_max_vertical_delta = 394.0  
+
+	float vault_corner_barrier_min_dist = NAVMESH_TILE_HALF_SIZE * SQRT_TWO + 3 * METERS_TO_INCHES
+	float vault_corner_barrier_max_dist = 2 * (NAVMESH_TILE_HALF_SIZE * SQRT_TWO + 3 * METERS_TO_INCHES )
+	float vault_corner_barrier_wedge_half_fov = 20
+	float vault_hardlight_barrier_min_dist = NAVMESH_TILE_HALF_SIZE  + 3 * METERS_TO_INCHES
+	float vault_hardlight_barrier_max_dist = 2 * (NAVMESH_TILE_HALF_SIZE  + 3 * METERS_TO_INCHES )
+	float vault_hardlight_barrier_wedge_half_fov = 20
+	float vault_barrier_placement_max_attempts = 5
+
+	
+	bool stronghold_spawn_dynamic_light = true
+	vector stronghold_light_color = < 219.3, 214.2, 196.35 >
+	float stronghold_light_radius = 500.0
+	int stronghold_light_exponent = 1   
+	float stronghold_light_cone = 75.0
+	float stronghold_light_inner_cone = 50.0
+
+	bool stronghold_teleport_soundscape = true
+
+	float vault_npc_search_radius = 20 * METERS_TO_INCHES
+	float barrier_npc_search_radius = 5 * METERS_TO_INCHES
+	vector vault_npc_clamp_extents = < 5 * METERS_TO_INCHES, 5 * METERS_TO_INCHES, 5 * METERS_TO_INCHES >
+
+	string stronghold_exclusion_type_min_distance_override = ""
+	string stronghold_manual_exclusion_zones = ""
+
+	bool stronghold_use_max_distance_from_map_center = true
+
+} tuning
+
+void function Dynamic_Drops_Init()
+{
+	if ( !GetPlaylistVar_DynamicDrops_Enabled() )
+		return
+
+	RegisterTuningStruct( "tuning", "dynamic_drops_" )
+
+	DynamicDrops_SetupThemes()
+
+	
+	PrecacheParticleSystem( CAPTURE_ZONE_BEAM_PULSATE_FX )
+	PrecacheParticleSystem( CAPTUREZONE_RADIUS_VFX )
+	PrecacheParticleSystem( CAPTUREZONE_RADIUS_CAPTURING_VFX )
+	PrecacheParticleSystem( CAPTUREZONE_RADIUS_CONTESTED_VFX )
+	PrecacheParticleSystem( FX_STRONGHOLD_BARRIER_TRAIL )
+
+	PrecacheParticleSystem( FX_STRONGHOLD_GROUND_MARKER_DEFAULT_CP )
+	PrecacheParticleSystem( FX_STRONGHOLD_BEAM_CP )
+
+	RegisterSignal( "HaltCaptureZoneFX" )
+	RegisterSignal( "ManageClientSideCaptureZoneVFX_Circle" )
+	RegisterSignal( "ManageClientSideCaptureZoneVFX_Pulse" )
+	RegisterSignal( "CaptureContested" )
+	RegisterSignal( "PushOrCrushOnLanding" )
+	RegisterSignal( "StrongholdLanded" )
+	RegisterSignal( "StrongholdOpening" )
+	RegisterSignal( "StrongholdOpened" )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		RegisterMinimapPackage( "prop_script", eMinimapObject_prop_script.DROP_VAULT_WARNING,
+			MINIMAP_OBJ_AREA_RUI, void function( entity ent, var rui ) {
+				SetupMapRui_Vaults_IncomingLocation( ent, rui, false )
+			},
+			FULLMAP_OBJECTIVE_AREA_RUI, void function( entity ent, var rui ) {
+				SetupMapRui_Vaults_IncomingLocation( ent, rui, true )
+			}
+		)
+
+		if ( GetPlaylistVar_DynamicDrops_Vault_MapFeatureEnabled() )
+		{
+			SetMapFeatureItem( 500, Localize( file.vaultTheme.mapFeatureTitle ), Localize( file.vaultTheme.mapFeatureDesc ), file.vaultTheme.iconDroppod ) 
+		}
+
+		AddCreateCallback( PLAYER_WAYPOINT_CLASSNAME, DynamicDrops_OnWaypointCreated )
+
+
+	Remote_RegisterClientFunction( "ServerToClient_Dynamic_Drop_Announcement", "int", 0 , eDynamicDropType._count )
+	Remote_RegisterClientFunction( "ServerToClient_PlayerEnteredCaptureZone", "int", 0, MAX_STRONGHOLDS )
+	Remote_RegisterClientFunction( "ServerToClient_PlayerLeftCaptureZone" )
+	Remote_RegisterClientFunction( "ServerToClient_Dynamic_Drop_Obituary_Announcement", "int", 0 , eDynamicDropType._count )
+
+	DynamicDrops_Vault_RegisterWPObjective()
+
+	PrecacheScriptString( STRONGHOLD_TRAIN_MOVER_NAME )
+
+	Init_BlockedGoldWeaponRegistry()
+
+
+
+
+
+}
+
+void function Init_BlockedGoldWeaponRegistry()
+{
+	string blockedGoldWeaponStr = GetCurrentPlaylistVarString( "strongholds_blocked_gold_weapon_list", "" )
+	array< string > blockedGoldKeyValueStrs = GetTrimmedSplitString( blockedGoldWeaponStr, " " )
+
+	if ( blockedGoldKeyValueStrs.len() > 0 )
+	{
+		file.blockedWeaponsForGoldUpgrades = blockedGoldKeyValueStrs
+	}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function DynamicDrops_Is_Vault( entity airdrop )
+{
+	if ( !IsValid( airdrop ) )
+		return false
+
+	return airdrop.GetTargetName() == TARGETNAME_DYNAMIC_DROP_VAULT
+}
+
+ bool function DynamicDrops_Is_Vault_Landed( entity airdrop )
+ {
+	if ( !DynamicDrops_Is_Vault( airdrop ) )
+		return false
+
+	return airdrop in file.airdropToWPUIId
+ }
+
+bool function DynamicDrops_Is_Vault_Open( entity airdrop )
+{
+	if ( !DynamicDrops_Is_Vault( airdrop ) )
+		return false
+
+	if ( !( airdrop in file.airdropToWPUIId ) )
+		return false
+
+	int WPId = file.airdropToWPUIId[ airdrop ]
+	if ( file.uniqueIDToWPUIDataEntity[WPId].GetWaypointInt( WAYPOINT_CAPTURE_STATE_INT ) == CaptureZoneState.CONTROLLED )
+		return true
+
+	return false
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function DynamicDrops_StrongholdSpawnsCover()
+{
+	return tuning.vault_spawns_cover
+}
+
+bool function DynamicDrops_StrongholdSpawnsHardlightCover()
+{
+	return tuning.vault_spawns_cover && tuning.vault_spawns_hardlight_cover
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________AirdropSetup___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function DynamicDrops_SetupThemes()
+{
+	
+
+	
+	
+	file.vaultTheme.iconDroppod = DYNAMIC_DROPS_VAULT_ICON_AVAILABLE
+	file.vaultTheme.iconDroppodLooted = DYNAMIC_DROPS_VAULT_ICON_LOOTED
+
+	file.vaultTheme.mapFeatureTitle = "#DYNAMIC_DROPS_VAULT_MAP_FEATURE_TITLE"
+	file.vaultTheme.mapFeatureDesc = "#DYNAMIC_DROPS_VAULT_MAP_FEATURE_DESC"
+
+	file.vaultTheme.offsetDroppodPingIcon = < 0, 0, 75.0 >
+
+	file.vaultTheme.worldIconPingDistance = 3000.0
+	file.vaultTheme.worldIconMinAlphaDistance = 3000.0
+	file.vaultTheme.worldIconMaxAlphaDistance = 3500.0
+
+	file.vaultTheme.enumCommsAction = eCommsAction.PING_DYNAMIC_DROPS_VAULT
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		
+		file.vaultTheme.announcementData.messageText = "#DYNAMIC_DROPS_VAULT_ANNOUNCEMENT"
+		Announcement_SetIcon( file.vaultTheme.announcementData, file.vaultTheme.iconDroppod )
+		Announcement_SetIconAspect( file.vaultTheme.announcementData, <1, 1, 0> )
+		Announcement_SetVerticalOffset( file.vaultTheme.announcementData, 50 )
+		Announcement_SetTitleColor( file.vaultTheme.announcementData, DROPPED_VAULT_COLOR )
+		Announcement_SetStyle( file.vaultTheme.announcementData, ANNOUNCEMENT_STYLE_SWEEP )
+
+}
+
+int function Dynamic_Drops_Vault_GetCommsAction()
+{
+	return file.vaultTheme.enumCommsAction
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________AirdropDeploy___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+array < array < string > > function DynamicDrop_Vault_GenerateLootContents( entity dropPod, array< array<string> > podContents )
+{
+	array < array < string > > lootContents
+
+	
+
+	
+
+	return lootContents
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+array<lootDataUnpacked> function DynamicDrop_Data_UnpackLootInt( int lootDataPacked )
+{
+
+	array<lootDataUnpacked> lootArray = []
+
+	for ( int tier = 0; tier < 5; tier++ )
+	{
+		int baseShift = tier * BITS_PER_TIER
+
+		lootDataUnpacked loot
+		loot.tier = tier + 1
+		loot.numItems = ( lootDataPacked >> baseShift ) & 0x7
+		loot.totalItems = ( lootDataPacked >> ( baseShift + BITS_PER_DATA ) ) & 0x7
+
+		lootArray.append( loot )
+	}
+
+	return lootArray
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function IsLootRefAmmo( string lootRef )
+{
+
+
+
+		return lootRef == SHOTGUN_AMMO || lootRef == SNIPER_AMMO || lootRef == BULLET_AMMO || lootRef == HIGHCAL_AMMO || lootRef == SPECIAL_AMMO
+
+}
+
+int function GetAmmoStackCount( string ref )
+{
+	LootData data = SURVIVAL_Loot_GetLootDataByRef( ref )
+
+	if ( data.lootType == eLootType.MAINWEAPON )
+		return 1
+
+	bool isShotgunOrSniper = ref == SHOTGUN_AMMO || ref == SNIPER_AMMO
+
+	bool giveFullAmmo = true
+	if ( giveFullAmmo && isShotgunOrSniper )
+		return 2 * data.countPerDrop
+	else if ( giveFullAmmo )
+		return 3 * data.countPerDrop
+	else if ( isShotgunOrSniper )
+		return data.countPerDrop
+
+	return ( data.countPerDrop * 2 )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+entity function DynamicDrops_Vault_GetRestrictedLootPanelForVaultLoot( entity loot )
+{
+	entity droppod = loot.GetParent()
+
+	if ( IsValid( droppod ) && droppod.GetTargetName() == TARGETNAME_DYNAMIC_DROP_VAULT )
+	{
+		return droppod
+	}
+
+	return null
+}
+
+
+
+void function ServerToClient_Dynamic_Drop_Announcement( int dropType )
+{
+	CenterAnnouncementItem banner = CenterAnnouncements_CreateNotchedStyle()
+
+	Assert( dropType == eDynamicDropType.VAULT )
+	if ( dropType != eDynamicDropType.VAULT )
+		return
+
+	banner.mainText = Localize( file.vaultTheme.mapFeatureTitle )
+	banner.mainIcon1 = file.vaultTheme.iconDroppod
+	banner.frameColor = DROPPED_VAULT_COLOR / 255.0
+	banner.textureColor = DROPPED_VAULT_COLOR / 255.0
+	banner.imageContainerFrameColor = DROPPED_VAULT_COLOR / 255.0
+	banner.priority = eHudNotificationQueuePriority.HIGH
+
+	CenterAnnouncements_QueueItem( banner, ePersistenceContext.PLAYER )
+}
+
+void function ServerToClient_Dynamic_Drop_Obituary_Announcement( int dropType )
+{
+	string localizedMessage = ""
+
+	switch ( dropType )
+	{
+		case eDynamicDropType.VAULT:
+			localizedMessage = "#DYNAMIC_DROPS_VAULT_ANNOUNCEMENT"
+			break
+		default:
+			Assert( localizedMessage != "", "Dynamic Drop Obituary Announcement set to empty string" )
+	}
+
+	Obituary_Print_Localized(Localize( localizedMessage ), GetKeyColor( COLORID_MYTHIC_BIN_ICON ) )
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________CallbackHandling___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________Capture_Zones___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerToClient_PlayerLeftCaptureZone()
+{
+	file.insideCaptureZone = false
+	file.captureZoneID = -1
+}
+
+
+
+void function ServerToClient_PlayerEnteredCaptureZone( int triggerID )
+{
+	if ( !file.insideCaptureZone )
+	{
+		file.insideCaptureZone = true
+		file.captureZoneID = triggerID
+		if ( triggerID in file.uniqueIDToWPUIDataEntity )
+		{
+			entity wp = file.uniqueIDToWPUIDataEntity[ triggerID ]
+			thread DynamicDrops_CaptureProgressRUI_Thread( wp )
+		}
+	}
+}
+
+
+
+
+
+
+
+void function DynamicDrops_OnWaypointCreated( entity wp )
+{
+	int wpType = wp.GetWaypointType()
+
+	if ( wpType == eWaypoint.AIRDROP_VAULT )
+	{
+		int uniqueID = wp.GetWaypointInt( 2 )
+		entity airdrop = wp.GetOwner()
+
+		file.uniqueIDToWPUIDataEntity[ uniqueID ] <- wp
+		file.airdropToWPUIId[ airdrop ] <- uniqueID
+
+		if ( tuning.capture_zone_client_side_vfx_circle )
+		{
+			thread ManageClientSideCaptureZoneVFX_Circle_Thread( wp )
+		}
+
+		if ( tuning.capture_zone_client_side_vfx_pulse)
+		{
+			thread ManageClientSideCaptureZoneVFX_Pulse_Thread( wp )
+		}
+	}
+}
+
+
+
+void function ManageClientSideCaptureZoneVFX_Circle_Thread( entity wp )
+{
+	if ( !IsValid( wp ) )
+		return
+
+	entity stronghold = wp.GetOwner()
+	if ( !IsValid( stronghold ) )
+		return
+
+	wp.Signal( "ManageClientSideCaptureZoneVFX_Circle" )
+	wp.EndSignal( "ManageClientSideCaptureZoneVFX_Circle" )
+	wp.EndSignal( "OnDestroy" )
+	stronghold.EndSignal( "OnDestroy" )
+
+	PassByReferenceInt fx 
+	fx.value = -1
+
+	OnThreadEnd( 
+		function() : ( fx ) 
+		{
+			if ( EffectDoesExist( fx.value ) )
+			{
+				EffectStop( fx.value, false, true )
+			}
+		}
+	)
+
+	int oldState = -1
+	int oldCapturingTeam = -1
+
+	while ( true )
+	{
+		int curState = wp.GetWaypointInt( WAYPOINT_CAPTURE_STATE_INT )
+		int capturingTeam = curState == CaptureZoneState.CAPTURING ? wp.GetWaypointInt( WAYPOINT_CAPTURING_TEAM_INT ) : -1 
+		bool capturingTeamChange = capturingTeam >= 0 && capturingTeam != oldCapturingTeam 
+
+		if ( curState != oldState || capturingTeamChange )
+		{
+			if ( EffectDoesExist( fx.value ) )
+			{
+				EffectStop( fx.value, false, true )
+			}
+
+			if ( curState == CaptureZoneState.CONTROLLED )
+				break
+
+			int colorId = ZONE_CAPTURE_UNASSIGNED_COLOR_ID
+			int particleDefIndex = GetParticleSystemIndex( CAPTUREZONE_RADIUS_VFX )
+
+			switch ( curState )
+			{
+				case CaptureZoneState.UNASSIGNED:
+					colorId = ZONE_CAPTURE_UNASSIGNED_COLOR_ID
+					particleDefIndex = GetParticleSystemIndex( CAPTUREZONE_RADIUS_VFX )
+					break
+
+				case CaptureZoneState.CAPTURING:
+					particleDefIndex = GetParticleSystemIndex( CAPTUREZONE_RADIUS_CAPTURING_VFX )
+					entity player = GetLocalViewPlayer()
+					if ( IsValid( player ) )
+					{
+						colorId = player.GetTeam() == capturingTeam ? ZONE_CAPTURE_FRIENDLY_COLOR_ID : ZONE_CAPTURE_ENEMY_COLOR_ID
+					}
+					break
+
+				case CaptureZoneState.CONTESTED:
+					colorId = ZONE_CAPTURE_CONTESTED_COLOR_ID
+					particleDefIndex = GetParticleSystemIndex( CAPTUREZONE_RADIUS_CONTESTED_VFX )
+					break
+				default:
+					break
+			}
+
+			oldState = curState
+			oldCapturingTeam = capturingTeam
+
+			fx.value = StartParticleEffectOnEntity( stronghold, particleDefIndex, FX_PATTACH_ABSORIGIN_FOLLOW, ATTACHMENTID_INVALID )
+			EffectSetControlPointVector( fx.value, 1, <20.0, tuning.vault_captureRadius / 768.0, 40> )
+			EffectSetControlPointColorById( fx.value, 2, colorId )
+		}
+		WaitFrame()
+	}
+}
+
+
+
+void function ManageClientSideCaptureZoneVFX_Pulse_Thread( entity wp )
+{
+	if ( !IsValid( wp ) )
+		return
+
+	entity stronghold = wp.GetOwner()
+	if ( !IsValid( stronghold ) )
+		return
+
+	wp.Signal( "ManageClientSideCaptureZoneVFX_Pulse" )
+	wp.EndSignal( "ManageClientSideCaptureZoneVFX_Pulse" )
+	wp.EndSignal( "OnDestroy" )
+	stronghold.EndSignal( "OnDestroy" )
+
+	int fxId = GetParticleSystemIndex( CAPTURE_ZONE_BEAM_PULSATE_FX )
+
+	PassByReferenceInt fx 
+	fx.value = -1
+
+	OnThreadEnd( 
+		function() : ( fx ) 
+		{
+			if ( EffectDoesExist( fx.value ) )
+			{
+				EffectStop( fx.value, false, true )
+			}
+		}
+	)
+
+	while( true )
+	{
+		int state = wp.GetWaypointInt( WAYPOINT_CAPTURE_STATE_INT )
+
+		if ( state == CaptureZoneState.CONTROLLED )
+			break
+
+		if ( wp.GetWaypointInt( WAYPOINT_CAPTURE_ZONE_PLAYER_COUNT_INT ) > 0 )
+		{
+			int colorId = ZONE_CAPTURE_ENEMY_COLOR_ID
+			switch ( state )
+			{
+				case CaptureZoneState.UNASSIGNED:
+					colorId = ZONE_CAPTURE_UNASSIGNED_COLOR_ID
+					break
+				case CaptureZoneState.CAPTURING:
+					int capturingTeam = wp.GetWaypointInt( WAYPOINT_CAPTURING_TEAM_INT)
+					entity player = GetLocalViewPlayer()
+					if ( IsValid( player ) )
+					{
+						colorId = player.GetTeam() == capturingTeam ? ZONE_CAPTURE_FRIENDLY_COLOR_ID : ZONE_CAPTURE_ENEMY_COLOR_ID
+					}
+					break
+				case CaptureZoneState.CONTESTED:
+					colorId = ZONE_CAPTURE_CONTESTED_COLOR_ID
+					break
+				default:
+					break
+			}
+
+			fx.value = StartParticleEffectInWorldWithHandle( fxId, stronghold.GetOrigin(), stronghold.GetAngles() )
+			EffectSetControlPointColorById( fx.value, 5, colorId )	
+
+			wait tuning.capture_zone_pulse_duration
+
+			if ( EffectDoesExist( fx.value ) )
+			{
+				EffectStop( fx.value, false, true )
+			}
+
+			continue
+		}
+
+		wait tuning.capture_zone_pulse_duration
+	}
+}
+
+
+
+void function DynamicDrops_CaptureProgressRUI_Thread( entity wp )
+{
+	wp.SetDoDestroyCallback( true )
+	wp.EndSignal( "OnDestroy" )
+
+	OnThreadEnd(
+		function() : ( )
+		{
+			if ( IsValid( file.captureProgressSoundEnt ) )
+			{
+				StopSoundOnEntity( file.captureProgressSoundEnt, VAULT_CAPTURING_LOOP_SFX )
+				StopSoundOnEntity( file.captureProgressSoundEnt, VAULT_CAPTURING_LOOP_CONTESTED )
+				file.captureProgressSoundEnt.Destroy()
+				file.soundPlaying = SoundState.NONE
+			}
+
+			if ( file.captureProgressRUI != null )
+			{
+				RuiDestroyIfAlive( file.captureProgressRUI )
+				file.captureProgressRUI = null
+			}
+
+		}
+	)
+
+	if ( file.captureProgressRUI == null )
+	{
+		file.captureProgressRUI = CreateCockpitPostFXRui( HUD_VAULT_CAPTURE_RUI, HUD_Z_BASE )
+
+		RuiTrackFloat( file.captureProgressRUI, "capturePercent", wp, RUI_TRACK_WAYPOINT_FLOAT, WAYPOINT_CAPTURE_PROGRESS_FLOAT )
+		RuiTrackInt( file.captureProgressRUI, "captureStatus", wp, RUI_TRACK_WAYPOINT_INT, WAYPOINT_CAPTURE_STATE_INT )
+		RuiTrackInt( file.captureProgressRUI, "numTeammatesInCaptureZone", wp, RUI_TRACK_WAYPOINT_INT, WAYPOINT_CAPTURING_TEAMMATE_COUNT_INT )
+
+		entity player = GetLocalClientPlayer()
+		file.captureProgressSoundEnt = CreateClientsideScriptMover( $"mdl/dev/empty_model.rmdl", player.GetOrigin(), player.GetAngles() )
+		file.captureProgressSoundEnt.SetParent( player )
+		file.captureProgressSoundEnt.SetSoundCodeControllerValue( float( wp.GetWaypointInt( WAYPOINT_CAPTURING_TEAMMATE_COUNT_INT ) ) * 32 )
+		EmitSoundOnEntity( file.captureProgressSoundEnt, VAULT_CAPTURING_LOOP_SFX )
+		file.soundPlaying = SoundState.CAPTURING
+	}
+
+	while ( IsValid( wp ) && file.insideCaptureZone && file.captureZoneID == wp.GetWaypointInt( WAYPOINT_UNIQUE_ID_INT ) )
+	{
+		if ( wp.GetWaypointFloat( WAYPOINT_CAPTURE_PROGRESS_FLOAT ) >= 99.9 )
+		{
+			float startWaitTime = Time()
+			while( startWaitTime + 1.0 > Time() )
+			{
+				WaitFrame() 
+			}
+		}
+
+		if( IsValid( file.captureProgressSoundEnt ) )
+		{
+			if ( wp.GetWaypointInt( WAYPOINT_CAPTURE_STATE_INT ) == CaptureZoneState.CONTESTED && file.soundPlaying != SoundState.CONTESTED )
+			{
+				StopSoundOnEntity( file.captureProgressSoundEnt, VAULT_CAPTURING_LOOP_SFX )
+				EmitSoundOnEntity( file.captureProgressSoundEnt, VAULT_CAPTURING_LOOP_CONTESTED )
+				file.soundPlaying = SoundState.CONTESTED
+			}
+			else if( wp.GetWaypointInt( WAYPOINT_CAPTURE_STATE_INT ) == CaptureZoneState.CAPTURING )
+			{
+				if( file.soundPlaying != SoundState.CAPTURING )
+				{
+					EmitSoundOnEntity( file.captureProgressSoundEnt, VAULT_CAPTURING_LOOP_SFX )
+					file.soundPlaying = SoundState.CAPTURING
+				}
+
+				file.captureProgressSoundEnt.SetSoundCodeControllerValue( float( wp.GetWaypointInt( WAYPOINT_CAPTURING_TEAMMATE_COUNT_INT ) ) * 32 )
+			}
+		}
+
+		WaitFrame()
+	}
+
+	if ( file.captureProgressRUI != null )
+	{
+		RuiDestroyIfAlive( file.captureProgressRUI )
+		file.captureProgressRUI = null
+
+		if( file.captureProgressSoundEnt != null )
+		{
+			StopSoundOnEntity( file.captureProgressSoundEnt, VAULT_CAPTURING_LOOP_SFX )
+			StopSoundOnEntity( file.captureProgressSoundEnt, VAULT_CAPTURING_LOOP_CONTESTED )
+			file.captureProgressSoundEnt.Destroy()
+			file.captureProgressSoundEnt = null
+			file.soundPlaying = SoundState.NONE
+		}
+	}
+}
+
+
+
+void function DynamicDrops_PingRUI_Thread( var objectiveRui, entity wp )
+{
+	wp.SetDoDestroyCallback( true )
+	wp.EndSignal( "OnDestroy" )
+
+	if ( !RuiIsAlive( objectiveRui ) )
+		return
+
+	var nestedRui = RuiCreateNested( objectiveRui, "customRuiUIHandle", PING_VAULT_CAPTURE_RUI )
+
+	RuiTrackFloat( nestedRui, "capturePercent", wp, RUI_TRACK_WAYPOINT_FLOAT, WAYPOINT_CAPTURE_PROGRESS_FLOAT )
+	RuiTrackInt( nestedRui, "captureStatus", wp, RUI_TRACK_WAYPOINT_INT, WAYPOINT_CAPTURE_STATE_INT )
+	RuiTrackInt( nestedRui, "capturingTeam", wp, RUI_TRACK_WAYPOINT_INT, WAYPOINT_CAPTURING_TEAM_INT )
+	RuiTrackInt( nestedRui, "numTeammatesInCaptureZone", wp, RUI_TRACK_WAYPOINT_INT, WAYPOINT_CAPTURING_TEAMMATE_COUNT_INT )
+	RuiSetInt( nestedRui, "playerTeam", GetLocalClientPlayer().GetTeam() )
+
+	RuiTrackInt( objectiveRui, "captureStatus", wp, RUI_TRACK_WAYPOINT_INT, WAYPOINT_CAPTURE_STATE_INT )
+
+
+	while ( RuiIsAlive( objectiveRui ) )
+	{
+		int captureState = wp.GetWaypointInt( WAYPOINT_CAPTURE_STATE_INT ) 
+
+		if( captureState == CaptureZoneState.CONTROLLED )
+		{
+			RuiSetImageIfExists( objectiveRui, "beaconImage", file.vaultTheme.iconDroppodLooted )
+			RuiSetBoolIfExists( objectiveRui, "showCustomRui", false )
+			if( RuiIsAlive( nestedRui ) )
+			{
+				RuiDestroyNested( objectiveRui, "customRuiUIHandle" )
+			}
+		}
+		else if( captureState == CaptureZoneState.UNASSIGNED )
+		{
+			RuiSetBool( objectiveRui, "showCustomRui", false )
+		}
+		else
+		{
+			RuiSetBool( objectiveRui, "showCustomRui", !file.insideCaptureZone || file.captureZoneID != wp.GetWaypointInt( WAYPOINT_UNIQUE_ID_INT ) )
+		}
+
+		WaitFrame()
+	}
+
+
+}
+
+
+
+void function DynamicDrops_RingRUI_RevealContents_Thread( var objectiveRui, entity wp )
+{
+	wp.SetDoDestroyCallback( true )
+	wp.EndSignal( "OnDestroy" )
+
+	if( !RuiIsAlive( objectiveRui ) )
+		return
+
+	var nestedContentsRui = RuiCreateNested( objectiveRui, "customRuiInfoHandle", PING_VAULT_CONTENTS_RUI )
+
+	while ( RuiIsAlive( objectiveRui ) )
+	{
+		int lootInfoPacked = wp.GetWaypointInt( WAYPOINT_LOOT_ARRAY_INT ) 
+		array<lootDataUnpacked> vaultLootData =  DynamicDrop_Data_UnpackLootInt( lootInfoPacked )
+		int maxCount = 0
+		int itemCountTier1 = 0
+		int itemCountTier2 = 0
+		int itemCountTier3 = 0
+		int itemCountTier4 = 0
+		int itemCountTier5 = 0
+		foreach( dataUnpacked in vaultLootData )
+		{
+			maxCount += dataUnpacked.totalItems
+
+			switch ( dataUnpacked.tier )
+			{
+				case 1:
+					itemCountTier1 += dataUnpacked.numItems
+					break
+				case 2:
+					itemCountTier2 += dataUnpacked.numItems
+					break
+				case 3:
+					itemCountTier3 += dataUnpacked.numItems
+					break
+				case 4:
+					itemCountTier4 += dataUnpacked.numItems
+					break
+				case 5:
+					itemCountTier5 += dataUnpacked.numItems
+					break
+			}
+		}
+
+		RuiSetInt( nestedContentsRui, "maxCount", maxCount )
+		RuiSetInt( nestedContentsRui, "countTier1", itemCountTier1 )
+		RuiSetInt( nestedContentsRui, "countTier2", itemCountTier2 )
+		RuiSetInt( nestedContentsRui, "countTier3", itemCountTier3 )
+		RuiSetInt( nestedContentsRui, "countTier4", itemCountTier4 )
+		RuiSetInt( nestedContentsRui, "countTier5", itemCountTier5 )
+
+		WaitFrame()
+	}
+
+}
+
+
+
+void function DynamicDrops_UpdatePingInfo( var rui, entity airdrop )
+{
+	if ( !IsValid( airdrop ) )
+		return
+
+	airdrop.EndSignal( "OnDestroy" )
+
+	while( IsValid( airdrop ) )
+	{
+		if ( airdrop in file.airdropToWPUIId )
+		{
+			int wpID = file.airdropToWPUIId[ airdrop ]
+
+			if( wpID in file.uniqueIDToWPUIDataEntity )
+			{
+				entity wp = file.uniqueIDToWPUIDataEntity[wpID]
+				thread DynamicDrops_PingRUI_Thread( rui, wp )
+				thread DynamicDrops_RingRUI_RevealContents_Thread( rui, wp )
+				break
+			}
+
+		}
+
+		WaitFrame()
+	}
+}
+
+
+
+void function DynamicDrops_UpdateMapIcon_Thread( var mapRui, entity airdrop )
+{
+	if( !IsValid( airdrop ) )
+		return
+
+	airdrop.EndSignal( "OnDestroy" )
+
+	while( IsValid( airdrop ) )
+	{
+		if ( airdrop in file.airdropToWPUIId )
+		{
+			int wpID = file.airdropToWPUIId[ airdrop ]
+
+			if( wpID in file.uniqueIDToWPUIDataEntity )
+			{
+				DynamicDrops_UpdateMapIcon_Thread_Internal( mapRui, file.uniqueIDToWPUIDataEntity[ wpID ] )
+				break
+			}
+
+		}
+
+		WaitFrame()
+	}
+}
+
+
+
+void function DynamicDrops_UpdateMapIcon_Thread_Internal( var mapRui, entity wp )
+{
+	wp.SetDoDestroyCallback( true )
+	wp.EndSignal( "OnDestroy" )
+
+	while( RuiIsAlive( mapRui ) )
+	{
+		if ( wp.GetWaypointInt( WAYPOINT_CAPTURE_STATE_INT ) == CaptureZoneState.CONTROLLED )
+		{
+			RuiSetImage( mapRui, "defaultIcon", file.vaultTheme.iconDroppodLooted )
+			RuiSetBool( mapRui, "isGreyedOut", true )
+		}
+
+		WaitFrame()
+	}
+
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________WP_Objective___________________________(){}
+#endif
+
+void function DynamicDrops_Vault_RegisterWPObjective()
+{
+	WPObjective_Settings settings
+	settings.scriptName = SCRIPTNAME_DYNAMIC_DROP_VAULT_ICON_MAP
+
+	
+	settings.enumWaypoint = eWaypoint.AIRDROP_UNHINGED
+	settings.enumPingType = ePingType.DYNAMIC_DROPS_VAULT
+	settings.enumCommsAction = file.vaultTheme.enumCommsAction
+	
+	settings.enumMinimapObject_prop_script = eMinimapObject_prop_script.AIRDROP_UNHINGED
+
+	settings.iconInWorld = file.vaultTheme.iconDroppod
+	settings.iconMap = file.vaultTheme.iconDroppod
+	settings.iconScale = 0.66
+
+	settings.worldIconPingDistance = file.vaultTheme.worldIconPingDistance
+	settings.worldIconMinAlphaDistance = file.vaultTheme.worldIconMinAlphaDistance
+	settings.worldIconMaxAlphaDistance = file.vaultTheme.worldIconMaxAlphaDistance
+
+	settings.pingText = file.vaultTheme.mapFeatureTitle
+
+
+	settings.customRuiThinkThread = void function( var rui, entity ent ) 
+	{
+		entity airdrop = ent.GetOwner()
+
+		airdrop.EndSignal( "OnDestroy" )
+
+		while( IsValid( airdrop ) )
+		{
+			if ( airdrop in file.airdropToWPUIId )
+			{
+				int wpID = file.airdropToWPUIId[ airdrop ]
+
+				if( wpID in file.uniqueIDToWPUIDataEntity )
+				{
+					thread DynamicDrops_PingRUI_Thread( rui, file.uniqueIDToWPUIDataEntity[ wpID ] )
+					thread DynamicDrops_RingRUI_RevealContents_Thread( rui, file.uniqueIDToWPUIDataEntity[ wpID ] )
+					RuiSetBool( rui, "completelyFadeWhenNear", true )
+					break
+				}
+
+			}
+
+			WaitFrame()
+		}
+	}
+
+
+	WPObjective_Register( settings ) 
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function SetupMapRui_Vaults_IncomingLocation( entity ent, var rui, bool isFullMap )
+{
+	RuiSetAsset( rui, "areaImage", $"" )
+	RuiSetImage( rui, "centerImage", $"" )
+	RuiSetImage( rui, "clampedImage", $"" )
+	RuiSetFloat( rui, "areaImageAlpha", 0 )
+
+	string areaColorArgName = "objColor"
+	if ( !isFullMap )
+	{
+		RuiSetBool( rui, "useOverrideColor", true )
+		areaColorArgName = "overrideColor"
+	}
+
+	RuiSetColorAlpha( rui, areaColorArgName, SrgbToLinear( GetKeyColor( COLORID_MYTHIC_BIN_ICON ) / 255.0 ), 0 )
+
+	RuiSetFloat( rui, "objectRadius", 70 * METERS_TO_INCHES / 16384 )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________DEV_Commands___________________________(){}
+#endif
+
+#if DEV
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#endif
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________PlaylistVariables___________________________(){}
+#endif
+
+bool function GetPlaylistVar_DynamicDrops_Enabled()
+{
+	return GetCurrentPlaylistVarBool( "dynamic_drops_system_enabled", false )
+}
+
+bool function GetPlaylistVar_DynamicDrops_Vault_Enabled()
+{
+	return GetCurrentPlaylistVarBool( "dynamic_drops_vault_enabled", false ) && GetPlaylistVar_DynamicDrops_Enabled()
+}
+
+bool function GetPlaylistVar_DynamicDrops_CrateAirdrops_Allowed()
+{
+	return GetCurrentPlaylistVarBool( "dynamic_drops_crateairdrops_allowed", true )
+}
+
+bool function GetPlaylistVar_DynamicDrops_CaptureZone_PulsesOnActivation()
+{
+	return tuning.capture_zone_pulses_on_activation
+}
+
+bool function GetPlaylistVar_DynamicDrops_Vault_MapFeatureEnabled()
+{
+	return tuning.vault_has_mapfeature_enabled
+}
+
+bool function GetPlaylistVar_DynamicDrops_Vault_AlwaysDestroyDeathbox()
+{
+	return GetCurrentPlaylistVarBool( "dynamic_drops_vault_always_destroy_deathbox", false )
+}

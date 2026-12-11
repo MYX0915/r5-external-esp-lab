@@ -1,0 +1,19 @@
+global function Beamstick_Endorsements_Init
+global function Beamstick_Endorsements_IsEnabled
+
+
+const asset ASSET_BEAMSTICK_ENDORSEMENTS_CRAFTER_MODEL = $"mdl/props/crafting_replicator/uh_endorsement_unit_02_beamstick.rmdl"
+
+
+void function Beamstick_Endorsements_Init()
+{
+	if ( !Beamstick_Endorsements_IsEnabled() )
+		return
+
+	Endorsements_Delivery_SetCrafterModel( ASSET_BEAMSTICK_ENDORSEMENTS_CRAFTER_MODEL )
+}
+
+bool function Beamstick_Endorsements_IsEnabled()
+{
+	return GetCurrentPlaylistVarBool( "buster_rifle_is_enabled", false ) && GetCurrentPlaylistVarBool( "beamstick_stave_enabled", false )
+}

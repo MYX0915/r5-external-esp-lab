@@ -1,0 +1,205 @@
+global function ShPassiveMantleBoost_Init
+
+const string MANTLE_BOOST_MOD_NAME = "enable_mantle_boost"
+const JET_DRIVE_LAUNCH_FX = $"P_sprw_passive_jet_burst"
+
+const int MANTLE_BOOST_RUI_STATE_UNBUFFERED = 0
+const int MANTLE_BOOST_RUI_STATE_HIT = 1
+const int MANTLE_BOOST_RUI_STATE_MISSED = 2
+const MANTLE_BOOST_SCREEN_FX = $"P_van_tac_launch_screen"
+int MANTLE_BOOST_SCREEN_FX_ID = 0
+
+struct {
+
+	var mantleBoostRui
+
+
+
+
+}file
+
+
+void function ShPassiveMantleBoost_Init()
+{
+	if ( !GetCurrentPlaylistVarBool( "mantle_boost_enabled", true ) )
+		return
+
+
+
+
+
+
+	AddCallback_OnPlayerMantleBoosted( ShPassiveMantleBoost_MantleBoost )
+
+		MANTLE_BOOST_SCREEN_FX_ID = PrecacheParticleSystem( MANTLE_BOOST_SCREEN_FX )
+
+
+
+		AddCallback_CreatePlayerPassiveRui( PassiveMantleBoost_CreateHintRui )
+
+}
+
+void function ShPassiveMantleBoost_MantleBoost( entity player )
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	thread PassiveMantleBoost_Play1PVfx_Thread( player )
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function PassiveMantleBoost_Play1PVfx_Thread( entity player )
+{
+	player.EndSignal( "OnDestroy", "OnDeath" )
+
+	int screenFXHandle = StartParticleEffectOnEntityWithPos( player, MANTLE_BOOST_SCREEN_FX_ID, FX_PATTACH_ABSORIGIN_FOLLOW, ATTACHMENTID_INVALID, player.EyePosition(), <0, 0, 0> )
+	EmitSoundOnEntity( player, "MantleBoost_1p" )
+
+	OnThreadEnd(
+		function(): ( player, screenFXHandle )
+		{
+			if ( EffectDoesExist( screenFXHandle ) )
+				EffectStop( screenFXHandle, false, true )
+		}
+	)
+
+	EffectSetIsWithCockpit( screenFXHandle, true )
+	wait .25
+}
+
+void function PassiveMantleBoost_ShowHint_Thread( entity player )
+{
+	player.EndSignal( "OnDestroy", "OnDeath" )
+
+	OnThreadEnd(
+		function() : ()
+		{
+			RuiDestroyIfAlive( file.mantleBoostRui )
+			file.mantleBoostRui = null
+		}
+	)
+
+	
+	
+	
+
+	
+	
+	
+	
+	
+	
+
+	float showRuiPersistTime = GetCurrentPlaylistVarFloat( "mantle_boost_rui_persist_time", .25 )
+
+	float traversalProgress = 0.0
+	float lastMantleTime = 0.0
+ 	int mantleBoostState = MANTLE_BOOST_STATE_UNBUFFERED
+
+	while( true )
+	{
+		bool showHint = false
+		int inputSetting = GetConVarInt( "mantle_boost_input_setting" )
+		int uiSetting = GetMantleBoostUiSetting()
+		if( IsValid( player ) )
+		{
+			bool isMantling = player.IsMantling()
+			if( isMantling )
+			{
+				lastMantleTime = Time()
+				mantleBoostState = player.GetMantleBoostState()
+				RuiSetFloat( file.mantleBoostRui, "viewBasedOffset", player.GetViewAngleMantleBoostRuiOffset() )
+				float verticalOffset = player.GetVerticalCrosshairRuiOffset()
+				RuiSetFloat( file.mantleBoostRui, "sweetSpotFrac", player.GetMantleBoostSweetSpotStartFractionThreshold() )
+			}
+			else
+			{
+				traversalProgress = 0.0
+				if( player.GetMantleBoostState() > MANTLE_BOOST_STATE_UNBUFFERED )
+				{
+					mantleBoostState = player.GetMantleBoostState()
+				}
+			}
+
+			entity weapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+			bool shouldHideFromFiredWeapon = false
+			if ( IsValid( weapon ) )
+			{
+				float lastFireTimeWeapon = weapon.GetLastWeaponFireTime()
+				shouldHideFromFiredWeapon = lastFireTimeWeapon > lastMantleTime
+			}
+			showHint = inputSetting != 0 && mantleBoostState != MANTLE_BOOST_STATE_INVALID && !shouldHideFromFiredWeapon && ( isMantling || ( mantleBoostState != MANTLE_BOOST_STATE_UNBUFFERED && ( Time() - lastMantleTime ) < showRuiPersistTime ) )
+
+			if( mantleBoostState == MANTLE_BOOST_STATE_UNBUFFERED && isMantling )
+			{
+				float curProgress = player.GetTraversalAnimFrac()
+				if( curProgress > traversalProgress )
+				{
+					RuiSetFloat( file.mantleBoostRui, "progress", curProgress )
+					traversalProgress = curProgress
+				}
+				RuiSetFloat( file.mantleBoostRui, "inputOffset", player.GetVerticalCrosshairRuiOffset() )
+			}
+		}
+
+
+
+
+
+
+
+
+		RuiSetInt( file.mantleBoostRui, "uiMode", uiSetting )
+		RuiSetInt( file.mantleBoostRui, "state", mantleBoostState )
+		RuiSetBool( file.mantleBoostRui, "isWallHang", showHint )
+		RuiSetInt( file.mantleBoostRui, "inputSetting", inputSetting )
+
+		WaitFrame()
+	}
+}
+
+void function PassiveMantleBoost_CreateHintRui( entity player )
+{
+	if ( file.mantleBoostRui == null )
+	{
+		file.mantleBoostRui = CreateCockpitRui( $"ui/mantle_boost.rpak", 32000 )
+		thread PassiveMantleBoost_ShowHint_Thread( player )
+	}
+}
+

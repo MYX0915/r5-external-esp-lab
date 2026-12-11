@@ -1,0 +1,438 @@
+global function StimShared_Init
+global function StimPlayer
+global function StimPlayerWithOffhandWeapon
+
+
+
+
+
+
+
+
+
+
+
+const float USE_TIME_INFINITE 				= -1.0
+
+
+const float STIM_EFFECT_DEFAULT_SEVERITY 	= 0.2	
+const asset STIM_1P_FX 						= $"P_pilot_stim_hld_FP"
+const asset STIM_HEAD_3P_FX 				= $"P_stim_3p_head"
+const asset STIM_BODY_3P_FX 				= $"P_stim_3p_body"
+
+
+const string STIM_1P_LOOP_AUDIO				= "octane_stimpack_loop_1P"
+const string STIM_3P_LOOP_AUDIO				= "octane_stimpack_loop_3P"
+const string STIM_1P_END_AUDIO				= "octane_stimpack_deactivate_1P"
+const string STIM_3P_END_AUDIO				= "octane_stimpack_deactivate_3P"
+const string STIM_SURGE_LOOP_1P_AUDIO		= "octane_stimpack_loop_upgraded_1P"
+const string STIM_SURGE_LOOP_3P_AUDIO		= "octane_stimpack_loop_upgraded_3P"
+
+struct
+{
+	int stim1pFx
+	int stimHead3pFx
+	int stimBody3pFx
+	int stimSurge1pFx
+} file
+
+void function StimShared_Init()
+{
+	file.stim1pFx = PrecacheParticleSystem( STIM_1P_FX )
+	file.stimHead3pFx = PrecacheParticleSystem( STIM_HEAD_3P_FX )
+	file.stimBody3pFx = PrecacheParticleSystem( STIM_BODY_3P_FX )
+
+
+
+
+	StatusEffect_RegisterEnabledCallback( eStatusEffect.stim_visual_effect, StimVisualsEnabled )
+	StatusEffect_RegisterDisabledCallback( eStatusEffect.stim_visual_effect, StimVisualsDisabled )
+
+
+	RegisterSignal( "EndStim" )
+}
+
+float function Stim_GetSeverity()
+{
+	return GetCurrentPlaylistVarFloat( "stim_severity", STIM_EFFECT_DEFAULT_SEVERITY )
+}
+
+void function StimPlayer( entity player, float duration )
+{
+	StimPlayer_Internal( player, duration, Stim_GetSeverity(), null )
+}
+
+
+
+
+
+
+
+
+void function StimPlayerWithOffhandWeapon( entity player, float duration, entity offhandWeapon )
+{
+	StimPlayer_Internal( player, duration, Stim_GetSeverity(), offhandWeapon )
+}
+
+void function StimPlayer_Internal( entity player, float duration, float effectSeverity, entity offhandWeapon )
+{
+	if ( duration != USE_TIME_INFINITE )
+	{
+
+		if ( InPrediction() )
+
+		{
+			GivePlayerSettingsMods( player, [ "stim_sprint" ] )
+		}
+		thread RemovePlayerClassModAfterDuration( player, "stim_sprint", duration )
+	}
+
+
+
+
+
+
+	entity cockpit = player.GetCockpit()
+	if ( !IsValid( cockpit ) )
+		return
+
+	HealthHUD_ClearFX( player )
+
+}
+
+void function RemovePlayerClassModAfterDuration( entity player, string mod, float duration )
+{
+	player.EndSignal( "OnDeath" )
+	player.EndSignal( "EndStim" )
+
+	OnThreadEnd(
+		function() : ( player, mod )
+		{
+			TakePlayerSettingsMods( player, [ "stim_sprint" ] )
+		}
+	)
+
+	wait duration
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function StimVisualsEnabled( entity ent, int statusEffect, bool actuallyChanged )
+{
+	if ( ent != GetLocalViewPlayer() )
+		return
+
+	entity player = ent
+
+	entity cockpit = player.GetCockpit()
+	if ( !IsValid( cockpit ) )
+		return
+
+	if( StatusEffect_HasSeverity( player, eStatusEffect.octane_stim_surge ) )
+		return
+
+	ScreenFlash( 2, 3.5, 2, 0.15, 0.3 )
+
+	Signal( player, "WreckingBall_CleanupFX" )
+
+	Chroma_StartStimEffect()
+	int fxHandle = StartParticleEffectOnEntity( cockpit, file.stim1pFx, FX_PATTACH_ABSORIGIN_FOLLOW, ATTACHMENTID_INVALID )
+	thread StimScreenFXThink( player, fxHandle, cockpit )
+}
+
+void function StimVisualsDisabled( entity ent, int statusEffect, bool actuallyChanged )
+{
+	if ( ent != GetLocalViewPlayer() )
+		return
+
+	Chroma_EndStimEffect()
+
+	ent.Signal( "EndStim" )
+}
+
+void function StimScreenFXThink( entity player, int fxHandle, entity cockpit )
+{
+	player.EndSignal( "EndStim" )
+	player.EndSignal( "OnDeath" )
+	cockpit.EndSignal( "OnDestroy" )
+
+	OnThreadEnd(
+		function() : ( fxHandle )
+		{
+			if ( !EffectDoesExist( fxHandle ) )
+				return
+
+			EffectStop( fxHandle, false, true )
+			ScreenFlash( 2, 2, 2, 0.2, 0.2 )
+		}
+	)
+
+	while( !StatusEffect_HasSeverity( player, eStatusEffect.octane_stim_surge ) )
+	{
+		float velocityX = Length( player.GetVelocity() )
+
+		if ( !EffectDoesExist( fxHandle ) )
+			break
+
+		velocityX = GraphCapped( velocityX, 0.0, 360, 5, 200 )
+		EffectSetControlPointVector( fxHandle, 1, <velocityX,999,0> )
+		WaitFrame()
+	}
+}
+

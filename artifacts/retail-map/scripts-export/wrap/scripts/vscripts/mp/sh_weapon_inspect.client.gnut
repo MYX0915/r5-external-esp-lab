@@ -1,0 +1,224 @@
+global function ShWeaponInspect_Init
+
+global function SCB_WeaponInspectHint
+global function SCB_AttemptWeaponInspect
+
+
+const float GLADIATOR_CARD_INSPECT_SHOW_TIME = 5.0
+
+struct
+{
+
+		var gladiatorCardRui
+		bool dontHideHUDDuringWeaponInspectForPMObserver
+
+} file
+
+void function ShWeaponInspect_Init()
+{
+	Remote_RegisterClientFunction( "SCB_WeaponInspectHint" )
+	Remote_RegisterClientFunction( "SCB_AttemptWeaponInspect" )
+
+
+		RegisterConCommandTriggeredCallback( "weapon_inspect", OnInspectKeyPressed )
+
+		RegisterConCommandTriggeredCallback( "scoreboard_profile", function( entity ply ) {
+			GetLocalClientPlayer().ClientCommand( "weapon_inspect" )
+		} )
+
+		RegisterSignal( "EndHUDInvisThread" )
+
+		file.dontHideHUDDuringWeaponInspectForPMObserver = GetPlaylistVarBool( GetCurrentPlaylistName(), "dont_hide_HUD_during_weapon_inspect_for_pm_observer", false )
+
+		AddCallback_OnInspectWeaponActivity( WeaponInspect_OnWeaponInspectSpectatorHideHUD )
+
+}
+
+
+void function WeaponInspect_OnWeaponInspectSpectatorHideHUD( entity player )
+{
+	entity localClientPlayer = GetLocalClientPlayer()
+
+	if( !IsValid( localClientPlayer ) )
+		return
+
+	if( file.dontHideHUDDuringWeaponInspectForPMObserver && IsObserverInPrivateGame() )
+		return
+
+	if( !IsSpectatorSpectatingPlayer( player ) )
+		return
+
+	
+	Minimap_ForceDisableDraw()
+	Crosshair_SetState( CROSSHAIR_STATE_HIDE_ALL )
+	WeaponInspectHideHudElements( true )
+
+	thread WeaponInspect_Spectator_Think( localClientPlayer, player )
+}
+
+
+void function WeaponInspect_Spectator_Think( entity localClientPlayer, entity viewPlayer )
+{
+	localClientPlayer.Signal( "EndHUDInvisThread" )
+	localClientPlayer.EndSignal( "OnDestroy" )
+	localClientPlayer.EndSignal( "EndHUDInvisThread" )
+
+	OnThreadEnd(
+		function() : ()
+		{
+			if( Minimap_IsForceDisabled() )
+				Minimap_ForceEnableDraw()
+			Crosshair_SetState( CROSSHAIR_STATE_SHOW_ALL )
+			WeaponInspectHideHudElements( false )
+
+			HideGladiatorCardSidePane()
+		}
+	)
+
+	bool lastInspectingWeapon = false
+
+	while( IsValid( viewPlayer ) )
+	{
+		entity viewWeapon = viewPlayer.GetActiveWeapon( eActiveInventorySlot.mainHand )
+		bool isInspectingWeapon = ( IsValid( viewWeapon ) ) && ( viewWeapon.GetWeaponActivity() == ACT_VM_WEAPON_INSPECT )
+		if( !isInspectingWeapon )
+			return
+
+		WaitFrame()
+	}
+}
+
+void function SCB_WeaponInspectHint()
+{
+	if ( GetLocalViewPlayer() != GetLocalClientPlayer() )
+		return
+
+	if ( IsControllerModeActive() )
+	{
+		AddPlayerHint( 4.0, 0.25, $"", "HINT_WEAPON_INSPECT_CONTROLLER" )
+	}
+	else
+		AddPlayerHint( 4.0, 0.25, $"", "#HINT_WEAPON_INSPECT" )
+
+}
+
+void function OnInspectKeyPressed( entity localPlayer )
+{
+	entity weapon = localPlayer.GetActiveWeapon( eActiveInventorySlot.mainHand )
+	if ( !IsValid( weapon ) )
+		return
+
+	if ( !weapon.Anim_HasActivity( "ACT_VM_WEAPON_INSPECT" ) )
+		return
+
+	if( IsPlayerInCryptoDroneCameraView(localPlayer ) )
+		return
+
+
+	if ( localPlayer.IsPilotModeActive() )
+		return
+
+
+	
+
+
+
+
+
+
+
+
+
+
+	thread WatchWeaponInspectState( GetLocalViewPlayer(), weapon )
+}
+
+void function SCB_AttemptWeaponInspect()
+{
+	if ( GetLocalViewPlayer() != GetLocalClientPlayer() )
+		return
+
+	GetLocalClientPlayer().ClientCommand( "weapon_inspect" )
+}
+
+void function ShowGladiatorCard( entity weapon, entity owner )
+{
+	thread DisplayGladiatorCardSidePane( eGladCardDisplaySituation.WEAPON_INSPECT_OVERLAY_ANIMATED,
+		ToEHI( owner ), $"rui/gladiator_cards/header/icon_inspect_temp", "WEAPON OWNED BY", "[INSERT SKIN NAME HERE]" )
+}
+
+
+void function WatchWeaponInspectState( entity player, entity weapon )
+{
+	
+	
+	Minimap_ForceDisableDraw()
+	Crosshair_SetState( CROSSHAIR_STATE_HIDE_ALL )
+	WeaponInspectHideHudElements( true )
+
+	OnThreadEnd(
+		function() : ()
+		{
+			if( Minimap_IsForceDisabled() )
+				Minimap_ForceEnableDraw()
+			Crosshair_SetState( CROSSHAIR_STATE_SHOW_ALL )
+			WeaponInspectHideHudElements( false )
+
+			HideGladiatorCardSidePane()
+		}
+	)
+
+	while( true )
+	{
+		entity viewPlayer = GetLocalViewPlayer()
+		if ( viewPlayer != player )
+			break
+
+		entity viewWeapon = viewPlayer.GetActiveWeapon( eActiveInventorySlot.mainHand )
+		if ( viewWeapon != weapon )
+			break
+
+		if ( weapon.GetWeaponActivity() != ACT_VM_WEAPON_INSPECT )
+			break
+
+		WaitFrame()
+	}
+}
+
+void function WeaponInspectHideHudElements( bool hide )
+{
+	var gamestateRui = ClGameState_GetRui()
+	if( RuiIsAlive( gamestateRui ) )
+		RuiSetBool( gamestateRui, "weaponInspect", hide )
+
+	PlayerHudSetWeaponInspect( hide )
+	WeaponStatusSetWeaponInspect( hide )
+	HideControllerRuiDuringWeaponInspect( hide )
+
+	var customGadgetRui = GetCustomGadgetRui()
+	if ( customGadgetRui != null && RuiIsAlive( customGadgetRui ) )
+	{
+		RuiSetBoolIfExists( customGadgetRui, "weaponInspect", hide )
+	}
+
+
+	if( EvoWeapons_IsEnabled() )
+	{
+		HideEvoRuiDuringWeaponInspect( hide )
+	}
+
+
+
+
+
+	MatchModifiers_View_SetWeaponInspect( hide )
+
+
+	if ( TwoStepUltUI_IsEnabled() && TwoStepUltUI_IsActive() )
+	{
+		TwoStepUltUI_ToggleVisibility( !hide )
+	}
+
+}
+
+

@@ -1,0 +1,44 @@
+
+global function CodeCallback_ZiplineMount
+
+
+
+
+void function CodeCallback_ZiplineMount( entity player, entity zipline )
+{
+	thread Chroma_ZiplineThread()
+
+
+		if ( IsZiprail( zipline ) )
+		{
+			CustomTutorialPopup ( "ziprail_use" )
+		}
+		else
+
+		{
+			if ( zipline.GetScriptName() == "skydive_tower" )
+ 			{
+				CustomTutorialPopup ( "jump_tower" )
+			}
+			else
+			{
+				CustomTutorialPopup ( "zipline_use" )
+			}
+		}
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

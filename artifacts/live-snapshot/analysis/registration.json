@@ -1,0 +1,43 @@
+{
+ "snapshot": "2026-12-08T17:11:03",
+ "level": "mp_rr_canyonlands_staging_mu1",
+ "entities": 84,
+ "markers": 183,
+ "tol": 60.0,
+ "candidates": [
+  {
+   "offset": "0xb14",
+   "inliers": 3,
+   "of": 83,
+   "one_to_one": true,
+   "rms": 19.863,
+   "T": [
+    7664.0,
+    6841.92,
+    20.0
+   ],
+   "markers": [
+    "cloot4_health.start",
+    "cloot4_scopes_basic.end",
+    "gear_vending"
+   ]
+  },
+  {
+   "offset": "0x8ac",
+   "inliers": 3,
+   "of": 84,
+   "one_to_one": true,
+   "rms": 21.748,
+   "T": [
+    2303.78,
+    -958.71,
+    17.29
+   ],
+   "markers": [
+    "ammo_sniper",
+    "cloot4_mags_sniper.end",
+    "cloot4_mags_sniper.start"
+   ]
+  }
+ ]
+}

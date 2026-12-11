@@ -1,0 +1,123 @@
+global function Endorsements_RegisterCommonEndorsements
+
+void function Endorsements_RegisterCommonEndorsements()
+{
+	{
+		Endorsement_Pilot_Init()
+
+		Passive_MoveShieldRegen_Init()
+		Passive_ExtraMeleeKnockback_Init()
+		Passive_ExtraMeleeDamage_Init()
+
+
+			{
+				ShPassiveAugmentCombatAwareness_Init()
+			}
+
+	}
+
+	{
+		Endorsement_ReviveOnKnock_Init()
+		Endorsement_ReloadOnKnock_Init()
+		Endorsement_DamageBoost_Init()
+		Endorsement_CritChance_Init()
+		Endorsement_SpeedBoost_Init()
+		Endorsement_Vampirism_Init()
+		Endorsement_FastReloadFastHeals_Init()
+		Endorsement_ArcRounds_Init()
+		Passive_SmokeCover_Init()
+		Passive_GasCover_Init()
+
+		
+		ShPassiveAugmentReloadExpert_Init()
+		ShPassiveAugmentScans_Init()
+
+		{
+			Passive_UpgradeArmor_Init()
+			Passive_ExplosiveKnockback_Init()
+			Passive_ExplosiveScan_Init()
+			Passive_ExtraGrenades_Init()
+			Endorsement_ExplosionOnKnock_Init()
+		}
+
+
+			{
+				ShPassiveAugmentInfiniteAmmo_Init()
+			}
+
+	}
+
+	{
+		Endorsement_HotSlide_Init()
+		Endorsement_SelfResByKnock_Init()
+		Endorsement_FastZiplineAndShields_Init()
+		Endorsement_FastSlide_Init()
+		Endorsement_Revive_SpeedBoost_Init()
+		Endorsement_SilenceOnShieldBreak_Init()
+		Endorsement_AirborneScan_Init()
+		Endorsement_SpeedScan_Init()
+	}
+
+	{
+		Endorsement_BrainFreeze_Init()
+		Endorsement_JumpCannonShieldRegen_Init()
+		Endorsement_SquadHeal_Init()
+	}
+
+
+		Endorsement_SelfDestruct_Init()
+		Endorsement_PilotHover_Init()
+		ShPassiveAugmentSchmovement_Init()
+		Endorsement_OrbitalSupport_Init()
+		Endorsement_PhasePull_Init()
+		Endorsement_ExtraStave_Init()
+
+
+
+
+
+
+
+		Endorsement_ProgressiveHipfire_Init()
+		Endorsement_ProgressiveVampirism_Init()
+		Endorsement_ProgressiveShields_Init()
+		Endorsement_ProgressiveMantleBoost_Init()
+		Endorsement_ProgressiveSlide_Init()
+		Endorsement_ProgressiveCrits_Init()
+
+
+
+		Endorsement_InfiniteSelfRes_Init()
+		Passive_ExplosiveDamage_Init()
+		Passive_MeleeRunspeed_Init()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}

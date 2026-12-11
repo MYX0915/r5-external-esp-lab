@@ -1,0 +1,254 @@
+
+global function EnemyAssistHighlight_Init
+global function IsEnemyAssistHighlightEnabled
+
+
+global function ManageHighlightOtherPlayers
+global function SetEnemyHighLightOnOff
+global function GetEnemyAssistHighlightFarFadeDistance
+global function SetEnemyAssistHighlightFarFadeDistance
+global function EnemyAssistHighlight_SV2CL_ManageHighlightOtherPlayers
+global function GetAlwaysOnHighlightRadius
+#if DEV
+global function DEV_EnemyAssistHighlight_EnableDebugDraw
+global function DEV_SetEnemyDistanceWeight
+global function DEV_SetEnemyFOVWeight
+global function DEV_SetFOVScaleFactor
+#endif
+
+
+
+const int MAX_ENEMIES_TO_HIGHLIGHT = 10
+
+
+struct
+{
+
+	int numEnemiesToHighlight = 5
+	float farFadeDistance = 30.0 * METERS_TO_INCHES
+	float radius = 1.5
+	float fovScaleFactor = 1.3 
+	float enemyDistanceWeight = 1.0
+	float enemyFOVWeight = 0.5
+#if DEV
+	bool debugDrawEnemyScore = false
+#endif
+
+} tuning
+
+void function EnemyAssistHighlight_Init()
+{
+	RegisterTuningStruct( "tuning", "enemy_assist_highlight_" )
+	Remote_RegisterClientFunction( "EnemyAssistHighlight_SV2CL_ManageHighlightOtherPlayers" )
+
+		AddCreateCallback( "player", OnPlayerCreated )
+		AddCallback_OnPlayerChangedTeam( OnPlayerChangedTeam )
+		RegisterSignal( "EndEnemyAssistHighlightThread" )
+		InitHighlightRadius()
+
+}
+
+bool function IsEnemyAssistHighlightEnabled()
+{
+	bool highlightDisabled = GetCurrentPlaylistVarBool( "always_on_highlight_disable", false )
+	return !highlightDisabled && GetConVarBool( "hud_setting_showEnemyHighlight" )
+}
+
+
+void function SetEnemyHighLightOnOff( string OnOff )
+{
+	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
+
+	if ( OnOff == "Off" )
+	{
+		Signal( player, "EndEnemyAssistHighlightThread" )
+		ManageHighlightOtherPlayers( player )
+	}
+	else if ( OnOff == "On" )
+	{
+		Signal( player, "EndEnemyAssistHighlightThread" )
+		thread EnemyAssistHighlight_MainThread( player )
+		ManageHighlightOtherPlayers( player )
+	}
+}
+
+void function OnPlayerCreated( entity player )
+{
+	if 	( !IsValid( player ) || player != GetLocalViewPlayer() )
+		return
+
+	if ( IsEnemyAssistHighlightEnabled() )
+		thread EnemyAssistHighlight_MainThread( player )
+}
+
+void function OnPlayerChangedTeam( entity player, int oldTeam, int newTeam)
+{
+	if ( !IsValid( player ) || oldTeam == newTeam )
+		return
+
+	if ( player != GetLocalViewPlayer() )
+		ManageHighlightEntity( player )
+	else
+		ManageHighlightOtherPlayers( player )
+}
+
+void function ManageHighlightOtherPlayers( entity player )
+{
+	array<entity> players = GetPlayerArray_Alive()
+	players.extend( GetPlayerDecoyArray() )
+	foreach ( entity ent in players )
+	{
+		if( !IsValid( ent ) || ent == player )
+			continue
+		ManageHighlightEntity( ent )
+	}
+}
+
+void function EnemyAssistHighlight_SV2CL_ManageHighlightOtherPlayers()
+{
+	entity player = GetLocalViewPlayer()
+	if ( IsValid( player ) )
+		ManageHighlightOtherPlayers( player )
+}
+
+void function EnemyAssistHighlight_MainThread( entity player )
+{
+	if ( !IsValid( player ) || !player.IsPlayer() )
+		return
+
+	Signal( player, "EndEnemyAssistHighlightThread" )
+	EndSignal( player, "EndEnemyAssistHighlightThread" )
+	EndSignal( player, "OnDestroy" )
+
+	float maxEnemyDistance = GetEnemyAssistHighlightFarFadeDistance()
+	int maxEnemiesHighlighted = minint( MAX_ENEMIES_TO_HIGHLIGHT, tuning.numEnemiesToHighlight )
+
+	while ( true )
+	{
+		if ( !IsValid( player ) )
+			return
+
+		float scalar = GetFovScalar( player )
+		Assert( scalar > 0 )
+		float playerFOV = DEG_TO_RAD * player.GetDefaultFOV() * tuning.fovScaleFactor / scalar;
+
+		
+		
+		array<EnemyDotDistanceSqrStruct> enemiesDotDistSqr = GetArrayOfEnemies_ScoredByDistanceAndFOV(
+																	  player,
+																	  playerFOV,
+																	  maxEnemyDistance,
+																	  tuning.enemyDistanceWeight,
+																	  tuning.enemyFOVWeight,
+																	  true,   
+																	  true    
+																	  )
+
+		int numEnemiesHighlighted = 0
+
+		for ( int i = 0; i < enemiesDotDistSqr.len() ; i++  )
+		{
+			entity enemy = enemiesDotDistSqr[i].enemy
+			if ( !IsValid( enemy ) )
+				continue
+
+			float enemyScore = enemiesDotDistSqr[i].score   
+#if DEV
+				if ( tuning.debugDrawEnemyScore )
+					DEV_EnemyAssistHighlight_DebugDrawScore( enemiesDotDistSqr[i] )
+#endif
+			if (  numEnemiesHighlighted >= maxEnemiesHighlighted || enemyScore < 0.0 )
+			{
+				for ( ; i < enemiesDotDistSqr.len(); i++ )
+					enemiesDotDistSqr[i].enemy.Highlight_SetFlag( HIGHLIGHT_FLAG_CULL_ENTITY, true )
+				break
+			}
+
+			if ( Bleedout_IsBleedingOut( enemy ) )  
+			{
+				enemy.Highlight_SetFlag( HIGHLIGHT_FLAG_CULL_ENTITY, true )
+				continue
+			}
+
+			
+			if ( !enemy.Highlight_GetFlag( HIGHLIGHT_FLAG_PASSED_VISIBILITY_TEST ) )
+			{
+				enemy.Highlight_SetFlag( HIGHLIGHT_FLAG_CULL_ENTITY, true )
+				continue
+			}
+
+			if ( enemy.Highlight_GetFlag( HIGHLIGHT_FLAG_CULL_ENTITY ) )
+				enemy.Highlight_SetFlag( HIGHLIGHT_FLAG_CHECK_NEXT_FRAME, true )
+			enemy.Highlight_SetFlag( HIGHLIGHT_FLAG_CULL_ENTITY, false )
+			numEnemiesHighlighted += 1
+		}
+		wait 0.1
+	}
+}
+
+float function GetEnemyAssistHighlightFarFadeDistance()
+{
+	return tuning.farFadeDistance
+}
+
+void function SetEnemyAssistHighlightFarFadeDistance( float distance )
+{
+	tuning.farFadeDistance = distance
+}
+
+float function GetAlwaysOnHighlightRadius()
+{
+	return tuning.radius
+}
+
+void function InitHighlightRadius()
+{
+	int contextId = HighlightContext_GetId( "always_on_enemy_assist" )
+	if ( contextId == HIGHLIGHT_INVALID_ID )
+		return
+	HighlightContext_SetParam( contextId, 1, < 85, GetAlwaysOnHighlightRadius(), 0 > )
+}
+
+#if DEV
+void function DEV_SetEnemyDistanceWeight( float weight )
+{
+	tuning.enemyDistanceWeight = weight
+}
+
+void function DEV_SetEnemyFOVWeight( float weight )
+{
+	tuning.enemyFOVWeight = weight
+}
+
+void function DEV_EnemyAssistHighlight_EnableDebugDraw( bool val )
+{
+	tuning.debugDrawEnemyScore = val
+}
+
+void function DEV_EnemyAssistHighlight_DebugDrawScore( EnemyDotDistanceSqrStruct enemyStruct )
+{
+	if ( !IsValid( enemyStruct.enemy ) )
+		return
+
+	float maxDistanceSqr = tuning.farFadeDistance * tuning.farFadeDistance
+	if ( enemyStruct.score < 0.0 )
+		return
+
+	string distStr = "dist [" + tuning.enemyDistanceWeight + "]: " + ( 1.0 - ( enemyStruct.distanceSqr / maxDistanceSqr ) ) + "\n"
+	string cosStr = "cos [" + tuning.enemyFOVWeight + "]: " + enemyStruct.viewCos + "\n"
+	string scoreStr = "score: "	+ enemyStruct.score
+
+	DebugDrawText( enemyStruct.enemy.GetOrigin() + < 0.0, 0.0, 100.0 >, distStr + cosStr + scoreStr, true, 0.3 )
+}
+
+void function DEV_SetFOVScaleFactor( float scale )
+{
+	tuning.fovScaleFactor = scale
+}
+#endif
+
+
+
+                                 

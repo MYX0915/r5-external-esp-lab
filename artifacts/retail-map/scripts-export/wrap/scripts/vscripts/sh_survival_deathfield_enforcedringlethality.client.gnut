@@ -1,0 +1,1439 @@
+global function Sh_DeathField_EnforcedRingLethality_Init
+
+global function Deathfield_EnforcedRingLethality_Enabled
+global function Deathfield_EnforcedRingLethality_FirstTimeThreshold
+global function Deathfield_EnforcedRingLethality_SecondTimeThreshold
+global function Deathfield_EnforcedRingLethality_LethalityEffectDuration
+global function Deathfield_EnforcedRingLethality_LowerIconEnabled
+
+global function SimplifiedRingLethality_Enabled
+global function SimplifiedRingLethality_RingoutTime
+global function SimplifiedRingLethality_WarningTime
+global function SimplifiedRingLethality_ResetTime
+global function SimplifiedRingLethality_ShouldShowWarning
+
+global function RingLethality_Is_Player_InDeathfield
+global function RingLethality_Is_Player_InRingOutWarning
+
+
+
+
+
+
+
+
+
+#if DEV
+
+
+
+
+
+
+
+
+#endif
+
+const string DEATHFIELD_RING_LETHALITY_1P_ACTIVATION_SOUND 	= "ui_revshellseeker_aggressor_targetlock_1p"
+const string SIMPLIFIEDRINGLETHALITY_SOUND_RINGOUT_LOOP 	= "Boundary_Warning_Loop"
+const string SIMPLIFIEDRINGLETHALITY_SOUND_RINGOUT_WARNING 	= "Survival_Circle_Ringout_Warning_Stinger"
+
+global const float DEATHFIELD_RING_LETHALITY_STATUS_DURATION = 45 
+global const float DEATHFIELD_RING_LETHALITY_WARNING_DURATION = 90 
+
+const int ID_INVALID = -1
+const float TIME_INVALID = -1 
+
+struct sDeathFieldPlayerTrackData
+{
+	bool playerInDeathField
+	float timeInDeathField_All
+	float timeInDeathField_Continuous
+	float lastTimeInField
+	float timeExitedField
+	int damageSustainedFromRing
+
+	
+	float timeInRing_Continuous
+	table< int, bool > soundIsPlaying 
+
+	float timeThreshold_Warning		= TIME_INVALID
+	float timeThreshold_RingOut 	= TIME_INVALID
+}
+
+enum eRingLethality_StatusEffectType
+{
+	WARNING,
+	LETHAL,
+	COUNT_
+}
+
+enum eRingLethality_SoundTypes
+{
+	RINGOUT_WARNING,
+	LETHAL,
+	COUNT_
+}
+
+struct sRingLethality_StatusEffectIDs
+{
+	int statusID_Warning = ID_INVALID
+	int statusID_Lethal = ID_INVALID
+}
+
+struct 
+{
+	
+	float time_RingOut = 240.0	
+	float time_Warning = 180.0	
+
+	
+	bool byStageRingOutLimits_Enabled = true
+
+	string byStageLimits_RingOut_String = "240 210 180 120 120 120 120"	
+	array< float > byStageLimits_Ringouts
+	string byStageLimits_Warning_String = "180 150 120 60 60 60 60"		
+	array< float > byStageLimits_Warnings
+
+	float 	respawnTimeAllowance_Max = 20.0 			
+	bool 	respawnTimeAllowance_Decay_Enabled = true 	
+	float 	respawnTimeAllowance_Decay = 5.0			
+	float 	respawnTimeAllowance_Min = 5.0				
+} tuning
+
+struct
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		bool snd_RingWarnLoopPlaying = false
+
+
+#if DEV
+		bool devPrint = true
+		bool devDraw = true
+#endif
+
+} file
+
+void function Sh_DeathField_EnforcedRingLethality_Init()
+{
+#if DEV
+		printt( FUNC_NAME() + "(): Enforced Ring Lethality Enabled: " + Deathfield_EnforcedRingLethality_Enabled() )
+		printt( FUNC_NAME() + "(): Enforced Ring Lethality- Simplified Enabled: " + SimplifiedRingLethality_Enabled() )
+#endif
+
+	Tunings_Init()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		RegisterSignal( "RingoutLoop_Sound_Stop" )
+		AddCreateCallback( "player", CL_Manage_RingOutLoopSound )
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function Tunings_Init()
+{
+	
+	tuning.time_Warning = GetCurrentPlaylistVarFloat( "simplifiedringlethality_warningtime", tuning.time_Warning ) 
+	tuning.time_RingOut = GetCurrentPlaylistVarFloat( "simplifiedringlethality_ringouttime", tuning.time_RingOut )
+
+	
+	tuning.byStageRingOutLimits_Enabled = GetCurrentPlaylistVarBool( "simplifiedringlethality_bystagetimes_enabled", tuning.byStageRingOutLimits_Enabled )
+	tuning.byStageLimits_Warning_String = GetCurrentPlaylistVarString( "simplifiedringlethality_bystagelimits_warning", tuning.byStageLimits_Warning_String )
+	array< string > parseMe = GetTrimmedSplitString( tuning.byStageLimits_Warning_String, " " )
+	foreach ( string str in parseMe )
+	{
+		tuning.byStageLimits_Warnings.append( float( str ) )
+	}
+	tuning.byStageLimits_RingOut_String = GetCurrentPlaylistVarString( "simplifiedringlethality_bystagelimits_ringout", tuning.byStageLimits_RingOut_String )
+	parseMe = GetTrimmedSplitString( tuning.byStageLimits_RingOut_String, " " )
+	foreach ( string str in parseMe )
+	{
+		tuning.byStageLimits_Ringouts.append( float( str ) )
+	}
+
+	
+
+	tuning.respawnTimeAllowance_Max 			= GetCurrentPlaylistVarFloat( "simplifiedringlethality_respawntimeallowance_max", tuning.respawnTimeAllowance_Max )
+	tuning.respawnTimeAllowance_Decay_Enabled 	= GetCurrentPlaylistVarBool( "simplifiedringlethality_respawntimeallowance_decay_enabled", tuning.respawnTimeAllowance_Decay_Enabled )
+	tuning.respawnTimeAllowance_Decay 			= GetCurrentPlaylistVarFloat( "simplifiedringlethality_respawntimeallowance_decay", tuning.respawnTimeAllowance_Decay )
+	tuning.respawnTimeAllowance_Min				= GetCurrentPlaylistVarFloat( "simplifiedringlethality_respawntimeallowance_min", tuning.respawnTimeAllowance_Min )
+}
+
+bool function Deathfield_EnforcedRingLethality_Enabled()
+{
+	return GetCurrentPlaylistVarBool( "deathfield_enforced_ring_lethality_enabled", true )
+}
+
+bool function Deathfield_EnforcedRingLethality_TrackByTotalRingDamage()
+{
+	return GetCurrentPlaylistVarBool( "deathfield_enforced_ring_lethality_trackby_totalringdamage", false )
+}
+
+int function Deathfield_EnforcedRingLethality_First_DamageThreshold()
+{
+	return GetCurrentPlaylistVarInt( "deathfield_enforced_ring_lethality_first_damage_threshold", 200 )
+}
+
+int function Deathfield_EnforcedRingLethality_Second_DamageThreshold()
+{
+	return GetCurrentPlaylistVarInt( "deathfield_enforced_ring_lethality_second_damage_threshold", 500 )
+}
+
+float function Deathfield_EnforcedRingLethality_DamagePercent()
+{
+	return GetCurrentPlaylistVarFloat( "deathfield_enforced_ring_lethality_damage_percent", 0.5 )
+}
+
+float function Deathfield_EnforcedRingLethality_FirstTimeThreshold()
+{
+	return SimplifiedRingLethality_Enabled() ? 0.0 : GetCurrentPlaylistVarFloat( "deathfield_enforced_ring_lethality_first_threshold", 120.0 )
+}
+
+float function Deathfield_EnforcedRingLethality_SecondTimeThreshold()
+{
+	float secondThreshold = SimplifiedRingLethality_Enabled() ? SimplifiedRingLethality_RingoutTime() : GetCurrentPlaylistVarFloat( "deathfield_enforced_ring_lethality_second_threshold", 90.0 )
+	return secondThreshold
+}
+
+float function Deathfield_EnforcedRingLethality_LethalityEffectDuration()
+{
+	return GetCurrentPlaylistVarFloat( "deathfield_enforced_ring_lethality_effect_duration", 45.0 )
+}
+
+bool function Deathfield_EnforcedRingLethality_LowerIconEnabled()
+{
+	return GetCurrentPlaylistVarBool( "deathfield_enforcedringlethality_lowericon_enabled", false )
+}
+
+
+
+bool function SimplifiedRingLethality_Enabled()
+{
+	
+	return GetCurrentPlaylistVarBool( "simplifiedringlethality_enabled", true )
+}
+
+float function SimplifiedRingLethality_RingoutTime( int stageIndex = -1 )
+{
+	if ( tuning.byStageRingOutLimits_Enabled )
+	{
+		int currentStage = ( stageIndex >= 0 ) ? stageIndex : maxint( 0, SURVIVAL_GetCurrentDeathFieldStage() )
+		Assert( currentStage < tuning.byStageLimits_Ringouts.len(), FUNC_NAME() + "(): given stage index " + stageIndex + " out of range." )
+		return tuning.byStageLimits_Ringouts[ currentStage ]
+	}
+
+	return tuning.time_RingOut
+}
+
+float function SimplifiedRingLethality_WarningTime( int stageIndex = -1 )
+{
+	if ( tuning.byStageRingOutLimits_Enabled )
+	{
+		int currentStage = ( stageIndex >= 0 ) ? stageIndex : maxint( 0, SURVIVAL_GetCurrentDeathFieldStage() )
+		Assert( currentStage < tuning.byStageLimits_Warnings.len(), FUNC_NAME() + "(): given stage index " + stageIndex + " out of range." )
+		return tuning.byStageLimits_Warnings[ currentStage ]
+	}
+
+	return tuning.time_Warning
+}
+
+float function SimplifiedRingLethality_ResetTime()
+{
+	
+	float resetTime = GetCurrentPlaylistVarFloat( "simplifiedringlethality_resettime", 45.0 )
+	return resetTime
+}
+
+bool function SimplifiedRingLethality_ShouldSkipRound1()
+{
+	
+	return GetCurrentPlaylistVarBool( "simplifiedringlethality_shouldskipround1", false ) 
+}
+
+
+bool function SimplifiedRingLethality_Respawn_Continues_RingOutTimer()
+{
+	return GetCurrentPlaylistVarBool( "simplifiedringlethality_respawn_continues_ringouttimer", true )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function SimplifiedRingLethality_ShouldShowWarning( entity player )
+{
+	if ( !IsValid( player ) )
+		return false
+
+	bool simplifiedLethality = SimplifiedRingLethality_Enabled()
+	bool shouldWarn = false
+	if ( simplifiedLethality )
+	{
+		if ( !StatusEffect_HasSeverity( player, eStatusEffect.ring_lethality_warning ) )
+			return false
+
+		float ringOutTime = SimplifiedRingLethality_RingoutTime()
+		float warningTime = SimplifiedRingLethality_WarningTime()
+		float threshold = ringOutTime - warningTime
+		float timeRemaining = StatusEffect_GetTimeRemaining( player, eStatusEffect.ring_lethality_warning )
+		shouldWarn = timeRemaining <= threshold
+	}
+	else
+	{
+		shouldWarn = true
+	}
+
+	return shouldWarn
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function RingLethality_Is_Player_InDeathfield( entity player )
+{
+	if ( !IsValid( player ) )
+		return false
+
+	if ( !IsAlive( player ) )
+		return false
+
+
+
+
+
+
+	bool isInsideRing = DeathField_IsPointInsideRing( player.GetOrigin(), player.DeathFieldIndex() )
+	return !isInsideRing
+}
+
+bool function RingLethality_Is_Player_InRingOutWarning( entity player )
+{
+	if ( !RingLethality_Is_Player_InDeathfield( player ) )
+		return false
+
+	return SimplifiedRingLethality_ShouldShowWarning( player )
+}
+
+
+void function CL_Manage_RingOutLoopSound( entity player )
+{
+	if ( player.IsBot() )
+		return
+
+	thread CL_Manage_RingOutLoopSound_Thread()
+}
+
+
+void function CL_Manage_RingOutLoopSound_Thread()
+{
+	entity player = GetLocalViewPlayer()
+
+	if ( !IsValid( player ) )
+		return
+
+	player.Signal( "RingoutLoop_Sound_Stop" )
+	EndSignal( player, "RingoutLoop_Sound_Stop" )
+
+	bool simplifiedLethality = SimplifiedRingLethality_Enabled()
+	if ( !simplifiedLethality )
+		return
+
+#if DEV
+		string playerName = player.GetPlayerName()
+		string debugStr_Play = format( "%s(): RingOut Loop Playing for Player: %s", FUNC_NAME(), playerName )
+		string debugStr_Stop = format( "%s(): RingOut Loop Stopping for Player: %s", FUNC_NAME(), playerName )
+#endif
+
+	while ( GetGameState() <= eGameState.Playing && IsValid( player )  )
+	{
+		if ( GetGameState() != eGameState.Playing )
+		{
+			WaitFrame()
+			continue
+		}
+
+		
+		bool shouldWarn = RingLethality_Is_Player_InRingOutWarning( player )
+		if ( shouldWarn && !file.snd_RingWarnLoopPlaying )
+		{
+			file.snd_RingWarnLoopPlaying = true
+			wait 0.5 
+			if ( IsValid( player ) )
+				EmitSoundOnEntity( player, SIMPLIFIEDRINGLETHALITY_SOUND_RINGOUT_LOOP )
+
+			
+			
+			
+			
+		}
+		else if ( !shouldWarn && file.snd_RingWarnLoopPlaying )
+		{
+			file.snd_RingWarnLoopPlaying = false
+
+			if ( IsValid( player ) )
+				StopSoundOnEntity( player, SIMPLIFIEDRINGLETHALITY_SOUND_RINGOUT_LOOP )
+
+			
+			
+			
+			
+		}
+		wait 0.1
+	}
+}
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________Improved_Warning_And_Ringout(){}
+#endif
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________DEV(){}
+#endif
+
+#if DEV
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function _DevOut( string printMe, bool forceOut = false )
+{
+	if ( file.devPrint || forceOut )
+	{
+		printt( printMe )
+	}
+}
+
+#endif
+

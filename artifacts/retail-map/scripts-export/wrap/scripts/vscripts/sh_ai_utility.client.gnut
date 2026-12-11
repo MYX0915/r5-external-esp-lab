@@ -1,0 +1,302 @@
+globalize_all_functions
+
+global const string AI_SOLDIER_NPC = "npc_soldier"
+global const string AI_SPECTRE_NPC = "npc_spectre"
+global const string AI_STALKER_NPC = "npc_stalker"
+global const string AI_TURRET_NPC = "npc_turret_mega"
+global const string AI_DRONE_NPC = "npc_drone"
+global const string AI_DRONE_ROCKET_NPC = "npc_drone_rocket"
+global const string AI_DRONE_SHIELD_NPC = "npc_drone_shield"
+global const string AI_REAPER_NPC = "npc_super_spectre"
+global const string AI_PROWLER_NPC = "npc_prowler"
+
+
+
+
+
+
+global const string AI_GUNSHIP_NPC = "npc_gunship"
+
+
+
+
+string function GetNPCClassName( entity victim )
+{
+	if ( !IsValid( victim ) )
+		return ""
+
+	if ( victim.IsPlayer() )
+		return "player"
+	else if ( IsGrunt( victim ) )
+		return AI_SOLDIER_NPC
+	else if ( IsSpectre( victim ) )
+		return AI_SPECTRE_NPC
+	else if ( IsStalker( victim ) )
+		return AI_STALKER_NPC
+	else if ( IsTurret( victim ) && !IsHumanSized( victim ) )
+		return AI_TURRET_NPC
+	else if ( IsAirDrone( victim ) )
+		return AI_DRONE_ROCKET_NPC
+	else if ( IsSuperSpectre( victim ) )
+		return AI_REAPER_NPC
+	else if ( IsProwler( victim ) )
+		return AI_PROWLER_NPC
+
+
+
+
+
+
+
+
+
+
+
+	return ""
+}
+
+bool function IsFragDrone( entity npc )
+{
+	return npc.GetNetworkedClassName() == "npc_frag_drone"
+}
+
+
+array<entity> function GetAllSoldiers()
+{
+	return GetNPCArrayByClass( "npc_soldier" )
+}
+
+bool function IsTitanNPC( entity ent )
+{
+	return ent.IsTitan() && ent.IsNPC()
+}
+
+bool function IsPlayerControlledSpectre( entity ent )
+{
+	return ent.GetNetworkedClassName() == "npc_spectre" && ent.GetBossPlayer() != null
+}
+
+bool function IsPlayerControlledTurret( entity ent )
+{
+	return IsTurret( ent ) && ent.GetBossPlayer() != null
+}
+
+bool function IsSpecialist( entity ent )
+{
+	return ent.IsNPC() && ent.IsMechanical() && ent.GetNetworkedClassName() == "npc_soldier"
+}
+
+bool function IsGrunt( entity ent )
+{
+	return ent.IsNPC() && !ent.IsMechanical() && !IsCreature( ent ) && ent.GetNetworkedClassName() == "npc_soldier"
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function IsMarvin( entity ent )
+{
+	return ent.IsNPC() && ent.GetAIClass() == AIC_MARVIN
+}
+
+bool function IsCreature( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return false
+
+	if ( !ent.IsNPC() )
+		return false
+
+	return ent.GetAISettingByKeyFieldBool( "creature", false )
+}
+
+bool function IsSpectre( entity ent )
+{
+	return ent.IsNPC() && ent.GetAIClass() == AIC_SPECTRE
+}
+
+
+
+
+
+
+
+
+
+bool function IsDropship( entity ent )
+{
+
+		if ( !ent.IsNPC() )
+			return false
+
+
+	return ent.GetNetworkedClassName() == "npc_dropship"
+}
+
+
+bool function IsWorldSpawn( entity ent )
+{
+	return ent.GetNetworkedClassName() == "worldspawn"
+}
+
+
+bool function IsSuperSpectre( entity ent )
+{
+	return ent.GetNetworkedClassName() == "npc_super_spectre"
+}
+
+
+bool function IsAndroidNPC( entity ent )
+{
+	return (IsSpectre( ent ) || IsStalker( ent ) || IsMarvin( ent ))
+}
+
+
+bool function IsBiologicalNPC( entity ent )
+{
+	if ( IsNessie( ent ) )
+		return true
+	return (IsProwler( ent ) || IsSpider( ent ))
+}
+
+bool function IsStalker( entity ent )
+{
+	return ent.IsNPC() && (ent.GetAIClass() == AIC_STALKER || ent.GetAIClass() == AIC_STALKER_CRAWLING)
+}
+
+
+bool function IsProwler( entity ent )
+{
+	return ent.GetNetworkedClassName() == "npc_prowler"
+}
+
+bool function IsSpider( entity ent )
+{
+	if ( IsNessie( ent ) )
+		return false
+	return ent.GetNetworkedClassName() == "npc_spider" || ent.GetNetworkedClassName() == "npc_spider_ranged"
+}
+
+bool function IsNessie( entity ent )
+{
+	return (ent.IsNPC() && ent.GetAISettingsName() == "npc_nessie")
+}
+
+bool function IsAirDrone( entity ent )
+{
+	return ent.GetNetworkedClassName() == "npc_drone"
+}
+
+
+bool function IsAttackDrone( entity ent )
+{
+	return (ent.IsNPC() && !ent.IsNonCombatAI() && IsAirDrone( ent ))
+}
+
+
+bool function IsGunship( entity ent )
+{
+	return ent.GetNetworkedClassName() == "npc_gunship"
+}
+
+bool function IsPhasePilot( entity ent )
+{
+	return ( ent.GetAISettingByKeyFieldBool( "phase_pilot", false ) )
+}
+
+bool function IsCloakPilot( entity ent )
+{
+	return ( ent.GetAISettingByKeyFieldBool( "cloak_pilot", false ) )
+}
+
+bool function IsTrainingDummie( entity ent )
+{
+	string ornull networkedClassName = ent.GetNetworkedClassName()
+
+	if( networkedClassName == null )
+		return false
+
+	expect string( networkedClassName )
+	return (( networkedClassName == "npc_training_dummy" ) || ( networkedClassName == "npc_combatrange_dummy" ) || ( networkedClassName == "npc_dummie" ))
+}
+
+
+
+
+
+
+
+bool function IsCombatNPC( entity ent )
+{
+	return ( ent.IsNPC() && !ent.IsNonCombatAI() )
+}
+
+bool function IsMinion( entity ent )
+{
+	if ( IsGrunt( ent ) )
+		return true
+
+	if ( IsSpectre( ent ) )
+		return true
+
+	return false
+}
+
+
+bool function IsShieldDrone( entity ent )
+{
+	return GetDroneType( ent ) == "drone_type_shield"
+}
+
+
+bool function IsEnvDecoy( entity ent )
+{
+	return ent.GetNetworkedClassName() == "env_decoy"
+}
+
+bool function CanNPCDoDamageOnBehalfOfPlayer( entity ent )
+{
+	if (!IsValid(ent))
+		return false
+
+	if ( IsNessie( ent ) )
+		return true
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	return false
+}
+
+string function GetDroneType( entity npc )
+{
+	var droneType = npc.GetAISettingByKeyField( "drone_type" )
+	if ( droneType == null )
+		return ""
+
+	return expect string( droneType )
+}

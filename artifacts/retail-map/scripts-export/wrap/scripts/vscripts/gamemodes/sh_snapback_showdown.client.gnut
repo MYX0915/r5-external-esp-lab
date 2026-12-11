@@ -1,0 +1,954 @@
+
+
+
+
+
+
+
+
+
+
+
+global function SnapBack_Showdown_Init
+global function SnapBack_Showdown_IsEnabled
+global function SnapBack_Showdown_IsShowdownActive
+
+
+
+global function SnapBack_Showdown_IsPerfectFinish
+global function SnapBack_Showdown_GetPerfectFinishSoundItem
+
+
+
+global function ClientToUI_SnapBack_Showdown_SetPerfectFinish
+
+
+global function ServerToClient_SnapBack_Showdown_WarningAnnouncement
+global function ServerToClient_SnapBack_Showdown_StartedAnnouncement
+global function ServerToClient_SnapBack_Showdown_SetIsPerfectFinish
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const string SFX_SNAPBACK_SHOWDOWN_START_BANNER = "Snbk_UI_Banner_Showdown_Start_1p"
+
+
+
+const int SHOWDOWN_DISABLED_WEAPON_TYPES = WPT_ALL_EXCEPT_VIEWHANDS_OR_INCAP & ~WPT_CONSUMABLE & ~WPT_MELEE
+const int SHOWDOWN_DISABLED_WEAPON_TYPES_EXCEPT_ABILITIES = WPT_ALL_EXCEPT_VIEWHANDS_OR_INCAP & ~WPT_CONSUMABLE & ~WPT_MELEE & ~WPT_TACTICAL & ~WPT_ULTIMATE
+const float WINNER_DETERMINED_WAIT_DURATION = 4.0
+const float SHOWDOWN_RESPAWN_WAIT_DURATION = 1.0
+const float SHOWDOWN_TRACKER_OUTRO_TIME = 1.5
+
+
+const string NETVAR_SNAPBACK_SHOWDOWN_START_TIME = "snapback_showdown_start_time"
+
+
+const string SIG_SHOWDOWN_START = "SignalShowdownStarted"
+const string SIG_SHOWDOWN_ENDED = "SignalShowdownEnded"
+
+
+struct
+{
+	int showdownTriggerStage = 3
+	bool disableShields = false
+	bool disableHealthRegen = false
+
+	bool destroyAllLoot = false
+	bool destroyDoors = false
+	bool destroyLootbins = false
+
+	float blackMarketRadius = 4500.0 
+	float warningTimeBeforeStart = 15.0
+
+	int lootIterationsMax = 5
+	int lootbinsIterationsMax = 20
+
+	string perfectFinishSoundLine = "diag_ap_aiNotifyHype_snapbackPerfect"
+	float perfectFinishSoundDelay = 3.0
+
+	string showdownBattleChatterLine = "bc_snbk_showdown_start"
+	float showdownBattleChatterDelay = 13.0
+}
+tuning
+
+global struct SnapBackShowdownData
+{
+	int playersRevived = 0
+	int playersRespawned = 0
+}
+
+struct
+{
+
+
+
+
+
+
+
+#if DEV
+		bool debugShowdown = false
+#endif
+
+
+		var showdownTrackerRui = null
+		var showdownKnockedNotifyRUI = null
+
+
+
+		bool isPerfectFinish = false
+
+} file
+
+void function SnapBack_Showdown_Init()
+{
+	if ( !SnapBack_Showdown_IsEnabled() )
+		return
+
+	RegisterTuningStruct( "tuning", "snapback_showdown_" )
+
+
+	SnapBack_Showdown_PrecacheAssets()
+
+
+	Remote_RegisterClientFunction( string( ServerToClient_SnapBack_Showdown_WarningAnnouncement ) )
+	Remote_RegisterClientFunction( string( ServerToClient_SnapBack_Showdown_StartedAnnouncement ) )
+	Remote_RegisterClientFunction( string( ServerToClient_SnapBack_Showdown_SetIsPerfectFinish ) )
+
+
+	
+	RegisterNetworkedVariable( NETVAR_SNAPBACK_SHOWDOWN_START_TIME, SNDC_GLOBAL, SNVT_TIME, -1.0 )
+
+
+
+
+
+
+
+
+
+
+		AddCallback_GameStateEnter( eGameState.WinnerDetermined, SnapBack_Showdown_OnWinnerDetermined_Client )
+		AddOnSpectatorTargetChangedCallback( SnapBack_Showdown_OnSpectatorTargetChanged )
+
+
+	tuning.blackMarketRadius = GetBlackMarketNearbyLootRadius()
+}
+
+bool function SnapBack_Showdown_IsEnabled()
+{
+	return GetCurrentPlaylistVarBool( "snapback_showdown_enabled", false )
+}
+
+
+void function SnapBack_Showdown_PrecacheAssets()
+{
+	RegisterSignal( SIG_SHOWDOWN_START )
+	RegisterSignal( SIG_SHOWDOWN_ENDED )
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____CALLBACKS___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____PERFECT_FINISH___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerToClient_SnapBack_Showdown_SetIsPerfectFinish()
+{
+
+	file.isPerfectFinish = true;
+	RunUIScript( "ClientToUI_SnapBack_Showdown_SetPerfectFinish" )
+
+}
+
+
+bool function SnapBack_Showdown_IsPerfectFinish()
+{
+	return file.isPerfectFinish
+}
+
+
+
+void function ClientToUI_SnapBack_Showdown_SetPerfectFinish()
+{
+	file.isPerfectFinish = true;
+}
+
+
+
+VictorySoundItem function SnapBack_Showdown_GetPerfectFinishSoundItem()
+{
+	VictorySoundItem perfectFinishSoundItem
+	perfectFinishSoundItem.soundLine = tuning.perfectFinishSoundLine
+	perfectFinishSoundItem.delay = tuning.perfectFinishSoundDelay
+
+	return perfectFinishSoundItem
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____SHOWDOWN___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____HANDLE_PLAYERS___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____PLAYER_UPDATES___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____HANDLE_HUD___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____GETTERS___________________________(){}
+#endif
+
+
+bool function SnapBack_Showdown_IsShowdownActive()
+{
+	if ( !SnapBack_Showdown_IsEnabled() )
+		return false
+
+	float showdownStartTime = GetGlobalNetTime( NETVAR_SNAPBACK_SHOWDOWN_START_TIME )
+	if ( showdownStartTime < FLT_EPSILON )
+		return false
+
+	return Time() >= showdownStartTime
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____HANDLE_WORLD___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____ANNOUNCEMENTS___________________________(){}
+#endif
+
+
+void function ServerToClient_SnapBack_Showdown_WarningAnnouncement()
+{
+
+	CenterAnnouncementItem mainBanner = CenterAnnouncements_CreateNotchedStyle()
+	mainBanner.mainText = Localize( "#SNAPBACK_SHOWDOWN_WARNING" )
+	mainBanner.frameColor = SNAPBACK_COLOR_PURPLE_UI
+	mainBanner.textureColor = SNAPBACK_COLOR_PURPLE_UI
+	mainBanner.rightTexture = $"rui/hud/splash/splash_snapback_texture"
+	mainBanner.leftTexture = $"rui/hud/splash/splash_snapback_texture"
+	mainBanner.imageContainerFrameColor = SNAPBACK_COLOR_PURPLE_UI
+	mainBanner.priority = eHudNotificationQueuePriority.HIGH
+	mainBanner.paddingTop = 0
+
+	CenterAnnouncementItem subBanner = CenterAnnouncements_CreateGradientStyle()
+	subBanner.mainText = Localize ( "#SNAPBACK_SHOWDOWN_WARNING_SUBTEXT" )
+	subBanner.subText = Localize ( "#SNAPBACK_SHOWDOWN_WARNING_SUBTEXT_2" )
+	subBanner.subTextFontFace = TITLE_BOLD_FONT
+	subBanner.subTextIsUpper = true
+	subBanner.subTextColor = COLOR_WHITE / 255.0
+	subBanner.scalar = 0.8
+	subBanner.paddingTop = 10
+	subBanner.leftEndPadding = 200
+	subBanner.rightEndPadding = 200
+
+	AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ mainBanner, subBanner ] )
+	builder.priority = eHudNotificationQueuePriority.HIGH
+	CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.PLAYER )
+
+	SnapBack_Showdown_CreateTrackerWidget()
+
+	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsAlive( localPlayer ) )
+	{
+		SnapBack_Showdown_DisplayKnockedWidget()
+	}
+
+}
+
+
+void function ServerToClient_SnapBack_Showdown_StartedAnnouncement()
+{
+
+	CenterAnnouncementItem mainBanner = CenterAnnouncements_CreateNotchedStyle()
+	mainBanner.mainText = Localize( "#SNAPBACK_SHOWDOWN_RUI_TEXT_HEADER" )
+	mainBanner.frameColor = SNAPBACK_COLOR_PURPLE_UI
+	mainBanner.textureColor = SNAPBACK_COLOR_PURPLE_UI
+	mainBanner.rightTexture = $"rui/hud/splash/splash_snapback_texture"
+	mainBanner.leftTexture = $"rui/hud/splash/splash_snapback_texture"
+	mainBanner.imageContainerFrameColor = SNAPBACK_COLOR_PURPLE_UI
+	mainBanner.priority = eHudNotificationQueuePriority.HIGH
+
+	AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ mainBanner ] )
+	builder.priority = eHudNotificationQueuePriority.HIGH
+	builder.soundAliases = [ SFX_SNAPBACK_SHOWDOWN_START_BANNER ]
+	CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.PLAYER )
+
+	SnapBack_Showdown_UpdateTrackerToActive()
+
+	entity player = GetLocalViewPlayer()
+	thread function() : ( player )
+	{
+		if ( !IsValid(player) )
+			return
+
+		EndSignal( player, "OnDeath", "OnDestroy" )
+
+		wait tuning.showdownBattleChatterDelay
+		PlayBattleChatterToSelfOnClient( player, tuning.showdownBattleChatterLine )
+	}()
+
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____SHOWDOWN_TRACKER_WIDGET___________________________(){}
+#endif
+
+
+void function SnapBack_Showdown_InitTrackerRui()
+{
+	file.showdownTrackerRui = CreatePermanentCockpitPostFXRui( $"ui/objective_race_common.rpak", HUD_Z_BASE )
+	RuiSetBool( file.showdownTrackerRui, "splitMode", true )
+	RuiSetColorAlpha( file.showdownTrackerRui, "glowTintColor", SrgbToLinear( SNAPBACK_COLOR_PURPLE_UI ), 1.0 )
+	RuiSetImage( file.showdownTrackerRui, "icon", $"rui/hud/wildcard_huds/snapback/icon_snapback_logo" )
+	RuiSetGameTime( file.showdownTrackerRui, "startTime", Time() )
+}
+
+void function SnapBack_Showdown_CreateTrackerWidget()
+{
+	if ( file.showdownTrackerRui != null )
+		return
+
+	SnapBack_Showdown_InitTrackerRui()
+	RuiSetString( file.showdownTrackerRui, "challengeTitle", Localize( "#SNAPBACK_SHOWDOWN_WARNING" ) )
+	RuiSetString( file.showdownTrackerRui, "rewardText", "#SNAPBACK_SHOWDOWN_WARNING_SUBTEXT" )
+
+	thread SnapBack_Showdown_Countdown_Thread()
+}
+
+void function SnapBack_Showdown_Countdown_Thread()
+{
+	AssertIsNewThread()
+
+	entity player = GetLocalClientPlayer()
+	EndSignal( player, "OnDeath", "OnDestroy" )
+
+	float showdownStartTime = GetGlobalNetTime( NETVAR_SNAPBACK_SHOWDOWN_START_TIME )
+	float countdownDuration = showdownStartTime - Time()
+
+	while ( file.showdownTrackerRui != null && Time() < showdownStartTime )
+	{
+		float remaining = showdownStartTime - Time()
+		int seconds = int( remaining )
+		RuiSetString( file.showdownTrackerRui, "timeRemaining", seconds + "s" )
+
+		float elapsed = countdownDuration - remaining
+		float progressFraction = countdownDuration > 0.0 ? ( elapsed / countdownDuration ) : 0.0
+		RuiSetFloat( file.showdownTrackerRui, "progressFraction", progressFraction )
+
+		WaitFrame()
+	}
+
+	if ( file.showdownTrackerRui != null )
+	{
+		RuiSetFloat( file.showdownTrackerRui, "progressFraction", 1.0 )
+	}
+}
+
+void function SnapBack_Showdown_UpdateTrackerToActive()
+{
+	if ( file.showdownTrackerRui == null )
+	{
+		SnapBack_Showdown_InitTrackerRui()
+	}
+
+	RuiSetString( file.showdownTrackerRui, "challengeTitle", Localize( "#SNAPBACK_SHOWDOWN_RUI_TEXT_HEADER" ) )
+	RuiSetString( file.showdownTrackerRui, "timeRemaining", "" )
+	RuiSetGameTime( file.showdownTrackerRui, "bottomOutroTime", Time() )
+}
+
+void function SnapBack_Showdown_DestroyTrackerWidget()
+{
+	if ( file.showdownTrackerRui == null )
+		return
+
+	var rui = file.showdownTrackerRui
+	file.showdownTrackerRui = null
+
+	thread SnapBack_Showdown_DestroyTrackerWidget_Thread( rui )
+}
+
+void function SnapBack_Showdown_DestroyTrackerWidget_Thread( var rui )
+{
+	RuiSetGameTime( rui, "outroTime", Time() )
+
+	wait( SHOWDOWN_TRACKER_OUTRO_TIME )
+
+	RuiDestroyIfAlive( rui )
+}
+
+void function SnapBack_Showdown_OnWinnerDetermined_Client()
+{
+	SnapBack_Showdown_DestroyTrackerWidget()
+	SnapBack_Showdown_DestroyKnockedWidget()
+}
+
+void function SnapBack_Showdown_OnSpectatorTargetChanged( entity localPlayer, entity prev, entity current )
+{
+	float showdownStartTime = GetGlobalNetTime( NETVAR_SNAPBACK_SHOWDOWN_START_TIME )
+	if ( showdownStartTime < FLT_EPSILON )
+		return
+
+	if ( Time() < showdownStartTime && !IsAlive( localPlayer ) )
+	{
+		SnapBack_Showdown_DisplayKnockedWidget()
+	}
+	else
+	{
+		SnapBack_Showdown_DestroyKnockedWidget()
+	}
+}
+
+void function SnapBack_Showdown_DisplayKnockedWidget()
+{
+	if ( file.showdownKnockedNotifyRUI != null )
+	{
+		RuiDestroyIfAlive( file.showdownKnockedNotifyRUI )
+		file.showdownKnockedNotifyRUI = null
+	}
+
+	file.showdownKnockedNotifyRUI = CreateCockpitPostFXRui( $"ui/gamestate_survival_knocked_notification.rpak", HUD_Z_BASE )
+	thread SnapBack_Showdown_UpdateKnockedWidget_Thread()
+}
+
+void function SnapBack_Showdown_UpdateKnockedWidget_Thread()
+{
+	AssertIsNewThread()
+
+	entity player = GetLocalClientPlayer()
+	EndSignal( player, "OnDeath", "OnDestroy" )
+
+	float showdownStartTime = GetGlobalNetTime( NETVAR_SNAPBACK_SHOWDOWN_START_TIME )
+
+	while ( file.showdownKnockedNotifyRUI != null && RuiIsAlive( file.showdownKnockedNotifyRUI ) )
+	{
+		float remaining = showdownStartTime - Time()
+		if ( remaining <= 0 )
+			break
+
+		int seconds = int( remaining )
+		RuiSetString( file.showdownKnockedNotifyRUI, "headerText", Localize( "#SNAPBACK_SHOWDOWN_KNOCKED_HEADER", string( seconds ) ) )
+		RuiSetString( file.showdownKnockedNotifyRUI, "bodyText", Localize( "#SNAPBACK_SHOWDOWN_KNOCKED_BODY" ) )
+		RuiSetColorAlpha( file.showdownKnockedNotifyRUI, "backgroundColor", SrgbToLinear( SNAPBACK_COLOR_PURPLE_UI ), 1.0 )
+		RuiSetString( file.showdownKnockedNotifyRUI, "bleedoutPromptText", "" )
+
+		WaitFrame()
+	}
+
+	SnapBack_Showdown_DestroyKnockedWidget()
+}
+
+void function SnapBack_Showdown_DestroyKnockedWidget()
+{
+	if ( file.showdownKnockedNotifyRUI == null )
+		return
+
+	RuiDestroyIfAlive( file.showdownKnockedNotifyRUI )
+	file.showdownKnockedNotifyRUI = null
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____DEV___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

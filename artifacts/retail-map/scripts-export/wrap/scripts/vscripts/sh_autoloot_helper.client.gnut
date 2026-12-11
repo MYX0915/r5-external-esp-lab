@@ -1,0 +1,330 @@
+
+global function AutoLootHelper_Init
+global function AutoLootHelper_IsEnabled
+global function AutoLootHelper_IsAutoLootEnabledForItem
+global function AutoLootHelper_CanPlayerAutoLootItem
+global function AutoLootHelper_IsDeathBoxAutoLootEnabled
+global function AutoLootHelper_IsRemoteDeathBoxAutoLootEnabled
+global function AutoLootHelper_IsBlackMarketAutoLootEnabled
+global function AutoLootHelper_AutoLootItemsFreeInBlackMarket
+global function AutoLootHelper_ReplaceOffhandWeaponOnAutoLoot
+
+
+
+
+
+
+
+
+
+
+
+
+struct
+{
+	bool ammo = false
+	bool health = false
+	bool ordnance = false
+
+
+	bool selfResKit = false
+
+
+
+
+
+	bool snapbackFighterGaugeToken = false
+
+
+	bool hopscotchMonsterShard = false
+
+
+
+	bool tinyXPCache = false
+
+
+	bool deathboxAutoLoot = false
+	bool remoteDeathBoxAutoLoot = false
+	bool blackMarketAutoLoot = false
+	bool autoLootItemsFreeInBlackMarket = false
+} enabled
+
+struct
+{
+	float defaultAutolootDistance = 64.0
+
+
+	float tinyXPCacheAutolootDistance = 64.0
+
+
+	bool ammoIsRestricted = false  
+
+	float lootBinItemUsableDelay = 0.5
+	bool replaceOffhandWeaponOnAutoLoot = false
+
+	float snapbackFighterGaugeTokenUsableDelay = 1.0
+
+
+	float hopscotchMonsterShardUsableDelay = 1.0
+
+} tuning
+
+struct 
+{
+	int enabled = eCachedBool.NOT_CACHED
+} file
+
+bool function AutoLootHelper_IsEnabled()
+{
+	if ( file.enabled == eCachedBool.NOT_CACHED )
+	{
+		bool enabled = GetCurrentPlaylistVarBool( "autoloot_helper_enabled", false)
+
+		file.enabled = enabled ? eCachedBool.TRUE : eCachedBool.FALSE
+	}
+
+	return bool(file.enabled)
+}
+
+void function AutoLootHelper_Init()
+{
+	if ( !AutoLootHelper_IsEnabled() )
+		return
+
+	enabled.ammo = GetCurrentPlaylistVarBool( "autoloot_helper_autoloot_ammo", enabled.ammo  )
+	enabled.health = GetCurrentPlaylistVarBool( "autoloot_helper_autoloot_health", enabled.health )
+	enabled.ordnance = GetCurrentPlaylistVarBool( "autoloot_helper_autoloot_ordnance", enabled.ordnance )
+
+	enabled.deathboxAutoLoot = GetCurrentPlaylistVarBool( "autoloot_helper_deathbox_autoloot", enabled.deathboxAutoLoot )
+	enabled.remoteDeathBoxAutoLoot = GetCurrentPlaylistVarBool( "autoloot_helper_remote_deathbox_autoloot", enabled.remoteDeathBoxAutoLoot )
+	enabled.blackMarketAutoLoot = GetCurrentPlaylistVarBool( "autoloot_helper_blackMarket_autoloot", enabled.blackMarketAutoLoot )
+	enabled.autoLootItemsFreeInBlackMarket = GetCurrentPlaylistVarBool( "autoloot_helper_autoloot_items_free_in_black_market", enabled.autoLootItemsFreeInBlackMarket )
+
+	enabled.selfResKit = GetCurrentPlaylistVarBool( "autoloot_helper_autoloot_selfResKit", enabled.selfResKit )
+
+
+
+
+
+	enabled.snapbackFighterGaugeToken = GetCurrentPlaylistVarBool( "autoloot_helper_autoloot_snapbackFighterGaugeToken", enabled.snapbackFighterGaugeToken )
+
+
+	enabled.hopscotchMonsterShard = GetCurrentPlaylistVarBool( "autoloot_helper_autoloot_hopscotchMonsterShard", enabled.hopscotchMonsterShard )
+
+
+	enabled.tinyXPCache = GetCurrentPlaylistVarBool( "autoloot_helper_autoloot_tinyXPCache", enabled.tinyXPCache )
+
+
+	tuning.defaultAutolootDistance = GetCurrentPlaylistVarFloat( "autoloot_helper_distance_default", tuning.defaultAutolootDistance )
+
+
+	tuning.tinyXPCacheAutolootDistance = GetCurrentPlaylistVarFloat( "autoloot_helper_distance_xpCache", tuning.tinyXPCacheAutolootDistance )
+
+
+	tuning.ammoIsRestricted = GetCurrentPlaylistVarBool( "autoloot_helper_ammo_autoloot_restricted", tuning.ammoIsRestricted )
+	tuning.lootBinItemUsableDelay = GetCurrentPlaylistVarFloat( "autoloot_helper_lootbin_item_usable_delay", tuning.lootBinItemUsableDelay )
+	tuning.replaceOffhandWeaponOnAutoLoot = GetCurrentPlaylistVarBool( "autoloot_helper_replace_offhand_weapon_on_autoloot", tuning.replaceOffhandWeaponOnAutoLoot )
+
+	tuning.snapbackFighterGaugeTokenUsableDelay = GetCurrentPlaylistVarFloat( "autoloot_helper_snapback_fighter_gauge_token_usable_delay", tuning.snapbackFighterGaugeTokenUsableDelay )
+
+
+	tuning.hopscotchMonsterShardUsableDelay = GetCurrentPlaylistVarFloat( "autoloot_helper_hopscotch_monster_shard_usable_delay", tuning.hopscotchMonsterShardUsableDelay )
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function AutoLootHelper_IsAutoLootEnabledForItem( LootData data )
+{
+	if ( !AutoLootHelper_IsEnabled() )
+		return false
+
+	switch ( data.lootType )
+	{
+		case eLootType.AMMO:
+			return enabled.ammo
+		case eLootType.HEALTH:
+			return enabled.health
+		case eLootType.ORDNANCE:
+			return enabled.ordnance
+
+		case eLootType.SELF_RES_KIT:
+			return enabled.selfResKit
+
+
+
+
+
+
+		case eLootType.SNAPBACK_FIGHTER_GAUGE_TOKEN:
+			return enabled.snapbackFighterGaugeToken
+
+
+		case eLootType.HOPSCOTCH_MONSTER_SHARD:
+			return enabled.hopscotchMonsterShard
+
+
+
+
+
+
+		case eLootType.EVO_CACHE:
+			return XPCache_IsTinyXPCache( data ) ? enabled.tinyXPCache : false
+
+		default:
+			break
+	}
+
+	return false
+}
+
+bool function AutoLootHelper_CanPlayerAutoLootItem( entity player, LootData data )
+{
+	if ( !IsValidPlayer( player ) )
+		return false
+
+	if ( !AutoLootHelper_IsAutoLootEnabledForItem( data ) )
+		return false
+
+	if ( data.lootType == eLootType.AMMO )
+		return CanPlayerAutoLootAmmoItem( player, data )
+
+	return true
+}
+
+bool function CanPlayerAutoLootAmmoItem( entity player, LootData ammoData )
+{
+	if ( !IsValidPlayer( player ) )
+		return false
+
+	if ( !tuning.ammoIsRestricted )
+		return true
+
+	int ammoType = AmmoType_GetTypeFromRef( ammoData.ref )
+
+	foreach( entity weapon in SURVIVAL_GetPrimaryWeaponsIncludingSling( player ) )
+	{
+		
+		if ( weapon.HasMod( "crate" ) && weapon.GetWeaponClassName().find( BOW_WEAPON_NAME_CRATE ) == -1 )
+			continue
+
+		int weaponAmmoType = weapon.GetWeaponAmmoPoolType()
+		if ( weaponAmmoType == ammoType )
+			return true
+
+		string weaponClassName = weapon.GetWeaponClassName()
+		if ( IsWeaponKeyFieldDefined( weaponClassName, "secondary_ammo_pool_type" ) )
+		{
+			LootData weaponData = SURVIVAL_Loot_GetLootDataByRef( weaponClassName )
+			if ( weaponData.ammoType == ammoData.ref || weaponData.secondaryAmmoType == ammoData.ref )
+				return true
+		}
+	}
+
+	return false
+}
+
+bool function AutoLootHelper_IsDeathBoxAutoLootEnabled()
+{
+	return enabled.deathboxAutoLoot
+}
+
+bool function AutoLootHelper_IsRemoteDeathBoxAutoLootEnabled()
+{
+	return enabled.remoteDeathBoxAutoLoot
+}
+
+bool function AutoLootHelper_IsBlackMarketAutoLootEnabled()
+{
+	return enabled.blackMarketAutoLoot
+}
+
+bool function AutoLootHelper_AutoLootItemsFreeInBlackMarket()
+{
+	return enabled.autoLootItemsFreeInBlackMarket
+}
+
+bool function AutoLootHelper_ReplaceOffhandWeaponOnAutoLoot()
+{
+	return tuning.replaceOffhandWeaponOnAutoLoot
+}
+

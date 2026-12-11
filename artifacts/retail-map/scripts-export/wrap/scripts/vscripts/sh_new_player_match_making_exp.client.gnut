@@ -1,0 +1,491 @@
+
+global function NewPlayerMatchMaking_IsEnabled
+
+global function NewPlayerMatchMaking_IsPreInitializationPlayer
+global function NewPlayerMatchMaking_IsInMatchMakingFlow
+global function NewPlayerMatchMaking_GetMatchMakingStage
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const int NEW_PLAYER_MATCH_MAKING_REQUIRED_MATCHES = 5
+
+const string NEW_PLAYER_MATCH_MAKING_FLOW_CONVAR_KILLSWITCH = "new_player_match_making_enabled"
+
+global enum eNewPlayerMatchMakingStage
+{
+	NONE = 0,
+    HIDDEN_SINGLE_MATCH = 1,
+    HIDDEN_CONTINUOUS_MATCH = 2,
+    VISIBLE_CONTINUOUS_MATCH = 3,
+    OLD = 4,
+    COUNT = 5,
+}
+
+global enum eNewPlayerMatchMakingExperiment
+{
+    NONE = 0,
+    HIDDEN_SINGLE_MATCH = 1,
+    HIDDEN_CONTINUOUS_MATCH = 2,
+    VISIBLE_CONTINUOUS_MATCH = 3,
+}
+
+global enum eNewPlayerMatchMakingExperimentInitializationStage
+{
+    NONE = 0,
+    PRE_INITIALIZATION = 1,
+}
+
+struct
+{
+	bool treatmentCForceTiosSelection = true 
+} file
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int function NewPlayerMatchMaking_GetMatchMakingStage( entity player )
+{
+#if UI_AUTOMATION
+		
+		if ( UIAutomation_IsAutomateQueueForPlaylists() )
+		{
+			return eNewPlayerMatchMakingStage.OLD
+		}
+#endif
+
+    if ( !NewPlayerMatchMaking_IsEnabled( player ) )
+    {
+        return eNewPlayerMatchMakingStage.NONE
+    }
+
+	if ( NewPlayerMatchMaking_IsPreInitializationPlayer( player ) )
+	{
+		return eNewPlayerMatchMakingStage.OLD 
+	}
+
+	return player.GetPersistentVarAsInt( "activeNewPlayerMatchMakingStage" )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function NewPlayerMatchMaking_IsPreInitializationPlayer( entity player )
+{
+	return player.GetPersistentVar( "preNewPlayerMatchMakingInitPlayer" ) == eNewPlayerMatchMakingExperimentInitializationStage.PRE_INITIALIZATION
+}
+
+
+
+
+
+
+
+
+
+
+bool function NewPlayerMatchMaking_IsInMatchMakingFlow( entity player )
+{
+	if ( !NewPlayerMatchMaking_IsEnabled( player ) )
+	{
+		return false
+	}
+
+	if ( FTUEFlow_IsInFTUEFlow( player ) )
+	{
+		return false 
+	}
+
+	if ( NewPlayerMatchMaking_IsPreInitializationPlayer( player ) )
+	{
+		return true
+	}
+
+	int flowStage = NewPlayerMatchMaking_GetMatchMakingStage( player )
+	return flowStage > eNewPlayerMatchMakingStage.NONE && flowStage < eNewPlayerMatchMakingStage.OLD
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function NewPlayerMatchMaking_IsEnabled( entity player )
+{
+	if ( NewPlayerMatchMaking_IsConVarDisabled() )
+	{
+		return false
+	}
+
+
+		if ( !IsFullyConnected() )
+			return true
+
+
+	return true
+}
+
+
+
+bool function NewPlayerMatchMaking_IsConVarDisabled()
+{
+	if ( !GetConVarBool( NEW_PLAYER_MATCH_MAKING_FLOW_CONVAR_KILLSWITCH ) || FTUEFlow_IsGenericSkipConVarActive() )
+	{
+		return true
+	}
+
+	return false
+}
+
+
+
+
+
+
+
+

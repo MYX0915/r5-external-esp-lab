@@ -1,0 +1,2898 @@
+
+
+
+
+
+
+globalize_all_functions
+
+global const ANALYSIS_PREVIEW_TIME = 5.0
+global const float DEFAULT_MIN_AIRDROP_DISTANCE = 3000.0
+global const float DEFAULT_MAX_AIRDROP_SEARCH_RUNTIME = 10
+global const float FLIGHTPATH_ELEVATION_VALIDATION_OFFSET = 7500.0
+global const int MAX_AIRDROP_BAD_PLACES = 10000
+
+
+
+
+
+
+
+global struct AirdropBadPlace
+{
+	int    id
+	vector origin
+	int    radius
+	entity ownerEnt
+}
+
+
+global enum eStrongholdDropPointResult
+{
+	OK,
+	ORIGIN_OUT_OF_BOUNDS,
+	HULL_TRACE_NO_HIT,
+	HULL_TRACE_TOO_FAR_FROM_ORIGIN,
+	ANGLE_TRACE_NO_HIT,
+	ANGLE_TRACE_EXCEEDS_MAX_ANGLE,
+	GROUND_TRACE_HIT_INVALID_ENT,
+	GROUND_TRACE_HIT_ABOVE_FLOOR,
+	GROUND_TRACE_HIT_BELOW_BASE,
+	DOOR_TRACE_HIT_INVALID_ENT,
+	DOOR_TRACE_DOOR_BLOCKED,
+	DOOR_TRACE_DOOR_RAMP_NOT_GROUNDED,
+	DOOR_TRACE_NEAR_HAZARD,
+	CORNER_TRACE_RAMP_BELOW_GROUND,
+	CORNER_TRACE_RAMP_NOT_GROUNDED,
+	CORNER_TRACE_RAMP_HIT_INVALID_ENTITY,
+	CORNER_TRACE_ARCH_NOT_GROUNDED,
+	CORNER_TRACE_ARCH_HIT_INVALID_ENTITY,
+	PILLAR_TRACE_HIT_INVALID_ENT,
+	PILLAR_TRACE_HIT_ABOVE_FLOOR,
+	PILLAR_TRACE_HIT_BELOW_BASE,
+	ARCH_TRACE_HIT_INVALID_ENT,
+	ARCH_TRACE_ARCH_BLOCKED,
+	ARCH_TRACE_ARCH_NOT_GROUNDED,
+	ARCH_TRACE_NEAR_HAZARD
+}
+
+const bool STRONGHOLD_OUT_OF_BOUNDS_CHECK = true
+const bool STRONGHOLD_HULL_TRACE = true
+const bool STRONGHOLD_SURFACE_ANGLE_CHECK = true
+const bool STRONGHOLD_GROUND_TRACES = true
+const bool STRONGHOLD_RAMP_CORNER_CHECK = true
+const bool STRONGHOLD_ARCH_CORNER_CHECK = true
+const bool STRONGHOLD_CORNER_PILLAR_CHECK = true
+const bool STRONGHOLD_DOOR_TRACE = true
+const bool STRONGHOLD_ARCH_TRACE = true
+
+global const float STRONGHOLD_MODEL_RADIUS = 250.0  
+global const float STRONGHOLD_MODEL_INNER_RADIUS = 176.0  
+const float STRONGHOLD_MODEL_ORIGIN_TO_TOP = 414.0
+const float STRONGHOLD_MODEL_BASE_RADIUS = 128 
+const float STRONGHOLD_MODEL_BASE_DEPTH = 118.0 
+const float STRONGHOLD_MODEL_FLOOR_HEIGHT = 24.0  
+const float STRONGHOLD_MODEL_FLOOR_TO_BASE = STRONGHOLD_MODEL_BASE_DEPTH + STRONGHOLD_MODEL_FLOOR_HEIGHT
+
+const float STRONGHOLD_MODEL_HALF_DOOR_WIDTH = 50.0
+const float STRONGHOLD_MODEL_DOOR_HEIGHT = 104.0
+
+const float STRONGHOLD_MODEL_DOOR_LANDING_DEPTH = 16.0
+const float STRONGHOLD_MODEL_RAMP_DEPTH = 20.0 
+const float STRONGHOLD_MODEL_FLOOT_TO_RAMP_DEPTH = STRONGHOLD_MODEL_FLOOR_HEIGHT + STRONGHOLD_MODEL_RAMP_DEPTH
+const float STRONGHOLD_MODEL_ORIGIN_TO_RAMP_EDGE = 266.0
+
+const float STRONGHOLD_MODEL_ARCH_DEPTH = 28.0  
+const float STRONGHOLD_MODEL_FLOOR_TO_ARCH_DEPTH = STRONGHOLD_MODEL_FLOOR_HEIGHT + STRONGHOLD_MODEL_ARCH_DEPTH
+const float STRONGHOLD_MODEL_HALF_ARC_WIDTH = 67.0
+const float STRONGHOLD_MODEL_ORIGIN_TO_ARCH_EDGE = 258
+const float STRONGHOLD_MODEL_ARCH_INNER_HEIGHT_ABOVE_ORIGIN = 170.0
+
+global enum eStrongholdBarrierDropPointResult
+{
+	OK,
+	ORIGIN_OUT_OF_BOUNDS,
+	HULL_TRACE_START_SOLID,
+	HULL_TRACE_MISSED_WORLD,
+	HULL_TRACE_CLIPPING,
+	HULL_TRACE_BARRIER_NOT_GROUNDED,
+	BARRIER_NEAR_HAZARD
+}
+
+
+
+struct
+{
+	array<AirdropBadPlace> airdropBadPlaceArray
+
+
+
+
+
+	array<entity> airdropTraceIgnoreEntArray
+	array<entity> airdropAllowedDynamicEnts
+} file
+
+void function FlightpathUtil_Init()
+{
+	Remote_RegisterClientFunction( "ServerCallback_CreateAirdropBadPlace", "int", 0, MAX_AIRDROP_BAD_PLACES, "vector", -MAX_WORLD_COORD, MAX_WORLD_COORD, 32, "int", 0, 32000, "entity" )
+	Remote_RegisterClientFunction( "ServerCallback_CreateAirdropBadPlaceNoEnt", "int", 0, MAX_AIRDROP_BAD_PLACES, "vector", -MAX_WORLD_COORD, MAX_WORLD_COORD, 32, "int", 0, 32000 )
+	Remote_RegisterClientFunction( "ServerCallback_DestroyAirdropBadPlace", "int", 0, MAX_AIRDROP_BAD_PLACES )
+}
+
+vector function GetOriginFromAttachPoint( AttachPoint point, vector origin, vector forward, vector right )
+{
+	origin += forward * point.origin.x
+	origin += right * -point.origin.y
+	origin += <0, 0, point.origin.z>
+	return origin
+}
+
+
+vector function GetOriginFromPoint( Point point, vector origin, vector forward, vector right )
+{
+	origin += forward * point.origin.x
+	origin += right * -point.origin.y
+	origin += <0, 0, point.origin.z>
+	return origin
+}
+
+
+vector function GetAnglesFromAttachPoint( AttachPoint point, vector angles )
+{
+	return AnglesCompose( angles, point.angles )
+}
+
+
+vector function GetAnglesFromPoint( Point point, vector angles )
+{
+	return AnglesCompose( angles, point.angles )
+}
+
+
+array<vector> function GetFlightPathPoints( FlightPath flightPath, vector origin, vector forward, vector right )
+{
+	array<vector> orgs = []
+	for ( int i = 0; i < flightPath.points.len(); i++ )
+	{
+		AttachPoint point  = flightPath.points[i]
+		vector foundOrigin = GetOriginFromAttachPoint( point, origin, forward, right )
+
+		orgs.append( foundOrigin )
+	}
+
+	return orgs
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function IsLegalFlightPath( FlightPath flightPath, vector origin, vector forward, vector right, bool draw = false )
+{
+	array<vector> orgs = GetFlightPathPoints( flightPath, origin, forward, right )
+
+	vector endPos = orgs[ orgs.len() - 1 ]
+
+	DoTraceCoordCheck( false )
+
+	for ( int i = 1; i < orgs.len(); i++ )
+	{
+		TraceResults result = TraceHull( orgs[i - 1], orgs[i], flightPath.mins, flightPath.maxs, null, flightPath.traceMask, TRACE_COLLISION_GROUP_NONE )
+		if ( result.fraction < 1 )
+		{
+			if ( result.hitSky )
+			{
+				
+				continue
+			}
+
+			if ( Distance( result.endPos, endPos ) > 16 )
+			{
+				
+				
+
+				DoTraceCoordCheck( true )
+				return false
+			}
+		}
+
+		
+		
+	}
+
+	
+	DoTraceCoordCheck( true )
+	return true
+}
+
+
+bool function IsLegalFlightPath_OverTime( FlightPath flightPath, vector origin, vector forward, vector right, bool draw = false )
+{
+	array<vector> orgs = GetFlightPathPoints( flightPath, origin, forward, right )
+
+	vector endPos = orgs[ orgs.len() - 1 ]
+
+	DoTraceCoordCheck( false )
+
+	for ( int i = 1; i < orgs.len(); i++ )
+	{
+		TraceResults result = TraceHull( orgs[i - 1], orgs[i], flightPath.mins, flightPath.maxs, null, flightPath.traceMask, TRACE_COLLISION_GROUP_NONE )
+		if ( result.fraction < 1 )
+		{
+			if ( result.hitSky )
+			{
+				if ( draw )
+					DebugDrawLine( orgs[i - 1], orgs[i], COLOR_GREEN, true, ANALYSIS_PREVIEW_TIME )
+				continue
+			}
+
+			if ( Distance( result.endPos, endPos ) > 16 )
+			{
+				if ( draw )
+					DebugDrawLine( orgs[i - 1], orgs[i], COLOR_RED, true, ANALYSIS_PREVIEW_TIME )
+
+				DoTraceCoordCheck( true )
+				return false
+			}
+		}
+
+		if ( draw )
+			DebugDrawLine( orgs[i - 1], orgs[i], COLOR_GREEN, true, ANALYSIS_PREVIEW_TIME )
+
+		WaitFrame()
+	}
+
+	
+	DoTraceCoordCheck( true )
+	return true
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+float function FixYaw( float yaw )
+{
+	yaw %= 360
+	if ( yaw < 0 )
+		yaw += 360
+	return yaw
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const bool DEBUG_DROP_POINTS = false
+const bool DEBUG_DROP_POINTS_LINES = false
+const DEBUG_DRAW_TIME = 0.02
+const vector AIRDROP_MAXS = <80, 80, 256>
+const vector AIRDROP_MINS = <-80, -80, 0>
+
+bool function VerifyAirdropPoint( vector baseOrigin, float yaw, bool isCarePackage = false, entity realmEnt = null )
+{
+	const MAX_DIST_TO_GROUND_SQR = 16 * 16
+	const DOOR_UP_OFFSET = 64
+	const LEDGE_DOWN_OFFSET = 96
+	const EDGE_TRACE_HEIGHT = 48
+
+	int door_space_distance = isCarePackage ? 64 : 128
+	int edge_trace_dist     = isCarePackage ? 64 : 96
+	int maxSurfaceAngle     = isCarePackage ? 55 : 20
+
+	int failCode = 0
+
+	entity edgeGroundEnt
+	float edgeDistDiff
+
+	vector startOrigin = baseOrigin + <0, 0, 10000>
+	vector endOrigin   = baseOrigin + <0, 0, -128>
+	vector forward     = AnglesToForward( < 0, yaw, 0 > )
+	vector up          = <0, 0, 1>
+
+	
+	vector maxs = !isCarePackage ? AIRDROP_MAXS : AIRDROP_MAXS * 0.65
+	vector mins = !isCarePackage ? AIRDROP_MINS : AIRDROP_MINS * 0.65
+
+	if ( IsNearAirdropBadPlace( baseOrigin, realmEnt ) )
+		failCode = failCode | 0x0040
+
+	TraceResults trace = TraceHull( startOrigin, endOrigin, mins, maxs, file.airdropTraceIgnoreEntArray, (TRACE_MASK_PLAYERSOLID | TRACE_MASK_TITANSOLID | CONTENTS_NOAIRDROP), TRACE_COLLISION_GROUP_NONE, UP_VECTOR, realmEnt )
+	float dot          = DotProduct( up, trace.surfaceNormal )
+	
+	if ( dot != 0 && DotToAngle( dot ) > maxSurfaceAngle )
+	{
+		failCode = failCode | 0x0001
+#if DEBUG_DROP_POINTS_LINES
+			vector right = CrossProduct( AnglesToForward( <0, yaw, 0> ), trace.surfaceNormal )
+			DebugDrawLine( trace.endPos, trace.endPos + right * 64, COLOR_GREEN, true, DEBUG_DRAW_TIME )
+			DebugDrawLine( trace.endPos, trace.endPos + trace.surfaceNormal * 64, COLOR_BLUE, true, DEBUG_DRAW_TIME )
+			DebugDrawArrow( trace.endPos, baseOrigin, 2, COLOR_WHITE, true, DEBUG_DRAW_TIME )
+#endif
+	}
+
+	
+	entity groundEnt = trace.hitEnt
+	if ( IsValid( groundEnt ) && !groundEnt.IsWorld() && !file.airdropAllowedDynamicEnts.contains( groundEnt ) )
+		failCode = failCode | 0x0002
+
+	if ( trace.startSolid )
+		failCode = failCode | 0x0200
+
+	
+	float distToNodeSqr = DistanceSqr( trace.endPos, baseOrigin )
+	float distToNode    = Distance( trace.endPos, baseOrigin )
+	if ( distToNodeSqr > MAX_DIST_TO_GROUND_SQR )
+		failCode = failCode | 0x0004
+
+
+	
+	vector traceOrigin                  = trace.endPos
+	array<vector> ridgeTraceVectorArray = [ <1, 0, 0>, <-0.5, 0.86, 0>, <-0.5, -0.86, 0> ]
+	foreach ( traceVector in ridgeTraceVectorArray )
+	{
+		vector ridgeOrigin      = traceOrigin + <0, 0, 16> + traceVector * 18
+		vector ridgeTraceOrigin = baseOrigin + <0, 0, -12> + traceVector * 18
+
+		TraceResults ridgeTrace = TraceLine( ridgeOrigin, ridgeTraceOrigin, file.airdropTraceIgnoreEntArray, (TRACE_MASK_PLAYERSOLID | TRACE_MASK_TITANSOLID | CONTENTS_NOAIRDROP), TRACE_COLLISION_GROUP_NONE, realmEnt )
+		float fraction          = ridgeTrace.fraction
+		if ( fraction == 1 )
+		{
+			failCode = failCode | 0x0080
+#if DEBUG_DROP_POINTS_LINES
+				DebugDrawArrow( ridgeOrigin, ridgeTrace.endPos, 4, <0, 128, 128>, true, DEBUG_DRAW_TIME )
+#endif
+			break
+		}
+	}
+
+
+	
+	array<vector> edgeTraceVectorArray = [ <1, 0, 0>, <0.5, 0.86, 0>, <-0.5, 0.86, 0>, <-1, 0, 0>, <-0.5, -0.86, 0>, <0.5, -0.86, 0> ]
+	foreach ( traceVector in edgeTraceVectorArray )
+	{
+		vector edgeOrigin      = baseOrigin + <0, 0, EDGE_TRACE_HEIGHT> + traceVector * edge_trace_dist
+		vector edgeTraceOrigin = baseOrigin + <0, 0, -EDGE_TRACE_HEIGHT> + traceVector * edge_trace_dist
+
+		TraceResults sightTrace = TraceLine( baseOrigin + <0, 0, EDGE_TRACE_HEIGHT>, edgeOrigin, file.airdropTraceIgnoreEntArray, (TRACE_MASK_PLAYERSOLID | TRACE_MASK_TITANSOLID | CONTENTS_NOAIRDROP), TRACE_COLLISION_GROUP_NONE, realmEnt )
+		if ( sightTrace.fraction < 1 )
+		{
+#if DEBUG_DROP_POINTS_LINES
+				 DebugDrawArrow( baseOrigin + <0, 0, EDGE_TRACE_HEIGHT>, sightTrace.endPos, 4, COLOR_GREEN, true, DEBUG_DRAW_TIME )
+#endif
+			continue    
+		}
+
+		TraceResults edgeTrace = TraceLine( edgeOrigin, edgeTraceOrigin, file.airdropTraceIgnoreEntArray, (TRACE_MASK_PLAYERSOLID | TRACE_MASK_TITANSOLID | CONTENTS_NOAIRDROP), TRACE_COLLISION_GROUP_NONE, realmEnt )
+		float fraction         = edgeTrace.fraction
+		if ( fraction == 1 )
+		{
+			failCode = failCode | 0x0020
+#if DEBUG_DROP_POINTS_LINES
+				DebugDrawArrow( edgeOrigin, edgeTraceOrigin, 4, COLOR_RED, true, DEBUG_DRAW_TIME )
+#endif
+			break
+		}
+	}
+
+	
+	array< int > realmsToTest = IsValid( realmEnt ) ? realmEnt.GetRealms() : [ eRealms.DEFAULT ]
+	foreach ( entity trigger in GetTriggersByClassesInRealms_HullSize(
+		["trigger_slip", "trigger_out_of_bounds", "trigger_networked_out_of_bounds"],
+		baseOrigin, baseOrigin,
+		realmsToTest, TRACE_MASK_PLAYERSOLID,
+		< -1, -1, -1 >, < 1, 1, 1 > ) )
+	{
+		failCode = failCode | 0x0100
+#if DEBUG_DROP_POINTS_LINES
+			DebugDrawArrow( baseOrigin, baseOrigin + < 0, 0, 100 >, 4, COLOR_RED, true, DEBUG_DRAW_TIME )
+#endif
+		break
+	}
+
+	
+	vector playerMins = <-16, -16, 0>
+	vector playerMaxs = <16, 16, 72>
+	vector doorOrigin = baseOrigin + <0, 0, DOOR_UP_OFFSET>
+
+	vector base     = <0, yaw, 0>
+	float yawOffset = 360.0 / 3.0
+
+	array<vector> anglesToTest = [ base, AnglesCompose( base, <0, yawOffset, 0> ), AnglesCompose( base, <0, -yawOffset, 0> ) ]
+	if ( isCarePackage )
+		anglesToTest = []
+
+	foreach ( angles in anglesToTest )
+	{
+		forward = AnglesToForward( angles )
+		array<vector> openingTraceVectorArray = [ forward, VectorRotate( forward, <0, 30, 0> ), VectorRotate( forward, <0, -30, 0> ) ]
+		bool failed                           = false
+		foreach ( traceVector in openingTraceVectorArray )
+		{
+			vector doorEndOrigin = doorOrigin + traceVector * door_space_distance
+			vector ledgeOrigin   = doorEndOrigin + <0, 0, -LEDGE_DOWN_OFFSET>
+
+			
+			float fraction = TraceHullSimple( doorOrigin, doorEndOrigin, playerMins, playerMaxs, null )
+			if ( fraction != 1 )
+			{
+				failCode = failCode | 0x0008
+				failed = true
+
+#if DEBUG_DROP_POINTS_LINES
+					DebugDrawArrow( doorOrigin, doorEndOrigin, 4, COLOR_RED, true, DEBUG_DRAW_TIME )
+#endif
+				break
+			}
+
+			
+			fraction = TraceHullSimple( doorEndOrigin, ledgeOrigin, playerMins, playerMaxs, null )
+			if ( fraction == 1 )
+			{
+				failCode = failCode | 0x0010
+				failed = true
+
+#if DEBUG_DROP_POINTS_LINES
+					DebugDrawArrow( doorOrigin, doorEndOrigin, 4, COLOR_RED, true, DEBUG_DRAW_TIME )
+					DebugDrawArrow( doorEndOrigin, ledgeOrigin, 4, COLOR_MAGENTA, true, DEBUG_DRAW_TIME )
+#endif
+				break
+			}
+		}
+
+		foreach ( entity trigger in GetTriggersByClassesInRealms(
+			["trigger_hurt"],
+			baseOrigin + < 0, 0, 512>, baseOrigin, realmsToTest
+			, TRACE_MASK_PLAYERSOLID ) )
+		{
+			if ( trigger.HasKey( "damageSourceId" ) && trigger.GetValueForKey( "damageSourceId" ) != "" )
+			{
+				failCode = failCode | 0x0400
+				failed = true
+				break
+			}
+		}
+
+		if ( failed )
+			break
+	}
+
+
+
+
+#if DEBUG_DROP_POINTS
+		if ( DEBUG_DROP_POINTS_LINES && (failCode & 0x0005) != 0 )
+		{
+			DebugDrawCylinder( trace.endPos, < -90, 0, 0 >, maxs.x, maxs.z, <250, 50, 0>, false, DEBUG_DRAW_TIME )
+			DebugDrawCylinder( baseOrigin, < -90, 0, 0 >, maxs.x, maxs.z, <70, 70, 70>, false, DEBUG_DRAW_TIME )
+		}
+
+		if ( failCode != 0 )
+			printt( "dropPoint check faild at origin:", baseOrigin, "yaw:", yaw )
+		if ( IsBitFlagSet( failCode, 0x0001 ) )
+			printt( "\t- Surface angle to steep. Slope angle:", DotToAngle( dot ) )
+		if ( IsBitFlagSet( failCode, 0x0002 ) )
+			printt( "\t- Didn't land on the worldspawn entity. Ground Ent:", groundEnt )
+		if ( IsBitFlagSet( failCode, 0x0004 ) )
+			printt( "\t- Didn't reach the ground. Dist from ground:", sqrt( distToNodeSqr ), distToNode )
+		if ( IsBitFlagSet( failCode, 0x0008 ) )
+			printt( "\t- Door area was not clear." )
+		if ( IsBitFlagSet( failCode, 0x0010 ) )
+			printt( "\t- Door opened towards a ledge." )
+		if ( IsBitFlagSet( failCode, 0x0020 ) )
+			printt( "\t- Part of the Pod was sticking out over an ledge." )
+		if ( IsBitFlagSet( failCode, 0x0040 ) )
+			printt( "\t- To close to an Airdrop Bad Place." )
+		if ( IsBitFlagSet( failCode, 0x0080 ) )
+			printt( "\t- Part might have been on a narrow ridge or low wall etc." )
+		if ( IsBitFlagSet( failCode, 0x0100 ) )
+			printt( "\t- Point was touching out of bound trigger." )
+		if ( IsBitFlagSet( failCode, 0x0200 ) )
+			printt( "\t- Trace started in solid." )
+		if ( IsBitFlagSet( failCode, 0x0400 ) )
+			printt( "\t- Trace passes through a hurt trigger." )
+#endif
+
+	if ( failCode != 0 )
+		return false
+
+	
+	return true
+}
+
+
+
+bool function HullCheckNearHurtTrigger( vector startPos, vector endPos, array<int> realmsToTest, int traceMask, vector traceMins, vector traceMaxs )
+{
+	foreach ( entity trigger in GetTriggersByClassesInRealms_HullSize(
+	["trigger_hurt"],
+	startPos, endPos,
+	realmsToTest, traceMask,
+	traceMins, traceMaxs ) )
+	{
+		if ( trigger.HasKey( "damageSourceId" ) && trigger.GetValueForKey( "damageSourceId" ) != "" )
+		{
+			return true
+		}
+	}
+	return false
+}
+
+int function DynamicDrops_VerifyStrongholdDropPoint( vector baseOrigin, float yaw, int analysisIndex, bool debugDraw = false, float dur = 10.0, bool debugPrint = false )
+{
+	Assert( analysisIndex == eFlightPathAnalysisIndex.STRONGHOLD_1B )
+
+	const float SQRT_TWO = 1.41421356
+
+	int failCode = eStrongholdDropPointResult.OK
+	float cornerPillarRadius = 70 * SQRT_TWO 
+
+	float maxSurfaceAngle = atan( STRONGHOLD_MODEL_FLOOR_HEIGHT / STRONGHOLD_MODEL_INNER_RADIUS ) * RAD_TO_DEG
+
+#if DEV
+		if ( debugDraw )
+		{
+			DebugDrawSphere( baseOrigin, 12, COLOR_BLUE, true, dur )
+		}
+#endif
+
+	float surfaceAngle = 0.0
+	TraceResults hullTrace
+	TraceResults groundTrace
+	TraceResults doorTrace		
+	TraceResults cornerTrace
+	TraceResults archTrace
+	array< int > realmsToTest = [ eRealms.DEFAULT ]
+	int traceMask = TRACE_MASK_PLAYERSOLID | TRACE_MASK_TITANSOLID | CONTENTS_NOAIRDROP
+
+	vector cornerVec
+	vector modelDoorDir = <0, 1, 0>
+	vector doorDir = VectorRotate( modelDoorDir, <0, yaw, 0> ) 
+	vector archDir = VectorRotate( doorDir, <0, -90, 0> )    
+	vector pillarDir = VectorRotate( doorDir, <0, 45, 0> )
+	vector archTraceOrigin
+	bool cornerTraceFailed = false
+
+
+	while( true )
+	{
+#if STRONGHOLD_OUT_OF_BOUNDS_CHECK
+		foreach ( entity trigger in GetTriggersByClassesInRealms_HullSize(
+			["trigger_slip", "trigger_out_of_bounds", "trigger_networked_out_of_bounds"],
+			baseOrigin + <0, 0, STRONGHOLD_MODEL_ORIGIN_TO_TOP>, baseOrigin,
+			realmsToTest, TRACE_MASK_PLAYERSOLID,
+			< -STRONGHOLD_MODEL_RADIUS, -STRONGHOLD_MODEL_RADIUS, -STRONGHOLD_MODEL_RADIUS >, < STRONGHOLD_MODEL_RADIUS, STRONGHOLD_MODEL_RADIUS, STRONGHOLD_MODEL_RADIUS> ) )
+		{
+			failCode = eStrongholdDropPointResult.ORIGIN_OUT_OF_BOUNDS
+			break
+		}
+
+		if ( failCode != eStrongholdDropPointResult.OK )
+			break
+#endif
+
+#if STRONGHOLD_HULL_TRACE
+		vector hullTraceMins = <-STRONGHOLD_MODEL_RADIUS, -STRONGHOLD_MODEL_RADIUS, 0>
+		vector hullTraceMaxs = <STRONGHOLD_MODEL_RADIUS, STRONGHOLD_MODEL_RADIUS, 2 * STRONGHOLD_MODEL_RADIUS>
+		vector hullTraceStart = baseOrigin + <0, 0, 10000>
+		vector hullTraceEnd = baseOrigin + <0, 0, -128>
+		hullTrace = TraceHull( hullTraceStart, hullTraceEnd, hullTraceMins, hullTraceMaxs, null, traceMask, TRACE_COLLISION_GROUP_NONE, UP_VECTOR, null )  
+
+		if ( hullTrace.fraction == 1.0 || hullTrace.startSolid || (IsValid( hullTrace.hitEnt) && !hullTrace.hitEnt.IsWorld()) )
+		{
+			failCode = eStrongholdDropPointResult.HULL_TRACE_NO_HIT
+#if DEV
+				if ( debugDraw )
+				{
+					DebugDrawSphere( hullTrace.endPos, 16, COLOR_RED, false, dur, 16 )
+				}
+#endif
+			break
+		}
+
+		if ( fabs( baseOrigin.z - hullTrace.endPos.z ) > STRONGHOLD_MODEL_FLOOR_HEIGHT )
+		{
+			failCode = eStrongholdDropPointResult.HULL_TRACE_TOO_FAR_FROM_ORIGIN
+#if DEV
+				if ( debugDraw )
+				{
+					vector hullTraceCenter = hullTrace.endPos + < 0, 0, STRONGHOLD_MODEL_RADIUS >
+					vector traceHitPoint = hullTraceCenter - hullTrace.surfaceNormal * STRONGHOLD_MODEL_RADIUS
+					DebugDrawSphere( hullTraceCenter, STRONGHOLD_MODEL_RADIUS, COLOR_YELLOW, false, dur, 12 )
+					DebugDrawSphere( traceHitPoint, 16, COLOR_RED, false, dur, 12 )
+				}
+#endif
+			break
+		}
+#endif
+
+#if STRONGHOLD_SURFACE_ANGLE_CHECK
+		float angleTraceDist = 40.0
+		vector baseVector = STRONGHOLD_MODEL_BASE_RADIUS *  <0, 1, 0>
+		array< vector > angleTracePoints = [baseOrigin + baseVector, baseOrigin + VectorRotate( baseVector, <0, 120, 0>) , baseOrigin + VectorRotate( baseVector, <0,-120,0> )]
+		array< vector > angleTraceHits= []
+		TraceResults angleTrace
+		foreach ( vector point in angleTracePoints )
+		{
+			vector angleTraceStart = point + angleTraceDist * UP_VECTOR
+			vector angleTraceEnd = point - angleTraceDist * UP_VECTOR
+			angleTrace = TraceLine( angleTraceStart, angleTraceEnd, null, traceMask )
+			if ( angleTrace.fraction == 1.0 || angleTrace.startSolid || (IsValid( angleTrace.hitEnt) && !angleTrace.hitEnt.IsWorld()) )
+			{
+				failCode = eStrongholdDropPointResult.ANGLE_TRACE_NO_HIT
+#if DEV
+					if ( debugDraw )
+					{
+						DebugDrawArrow( angleTraceStart, angleTraceEnd, 10, COLOR_YELLOW, false, dur )
+					}
+#endif
+				break
+			}
+
+			angleTraceHits.append( angleTrace.endPos )
+		}
+
+		if ( angleTraceHits.len() < 3 )
+			break
+
+		vector a = Normalize( angleTraceHits[1] - angleTraceHits[0] )
+		vector b = Normalize( angleTraceHits[2] - angleTraceHits[0] )
+
+		vector planeNormal = Normalize( CrossProduct( b, a ) ) 
+		if ( DotProduct( planeNormal, UP_VECTOR ) < 0.0 )
+		{
+			planeNormal *= -1.0
+		}
+
+		float dot = DotProduct( UP_VECTOR, planeNormal )
+		surfaceAngle = DotToAngle( dot )
+
+		if ( surfaceAngle > maxSurfaceAngle )
+		{
+			failCode = eStrongholdDropPointResult.ANGLE_TRACE_EXCEEDS_MAX_ANGLE
+#if DEV
+				if ( debugDraw )
+				{
+					vector center = ( angleTraceHits[0] + angleTraceHits[1] + angleTraceHits[2] )  / 3.0
+					DebugDrawArrow( center, center + angleTraceDist * planeNormal, 2, COLOR_RED, true, dur )
+					DebugDrawArrow( center, center + angleTraceDist * UP_VECTOR, 2, COLOR_YELLOW, true, dur)
+					DebugDrawLine( angleTraceHits[0], angleTraceHits[1], COLOR_YELLOW, true, dur)
+					DebugDrawLine( angleTraceHits[1], angleTraceHits[2], COLOR_YELLOW, true, dur)
+					DebugDrawLine( angleTraceHits[2], angleTraceHits[0], COLOR_YELLOW, true, dur)
+				}
+#endif
+			break
+		}
+#endif
+
+#if STRONGHOLD_GROUND_TRACES
+		array< vector > groundTracePoints = [ baseOrigin ]
+
+		int numGroundTraces = 8
+		float dTheta = 45.0
+		vector groundTraceDir = doorDir
+		for ( int i = 0; i < numGroundTraces; i++ )
+		{
+			vector groundTraceVec = groundTraceDir * (i % 2 == 0 ? STRONGHOLD_MODEL_INNER_RADIUS : STRONGHOLD_MODEL_RADIUS )
+			groundTracePoints.append( baseOrigin + groundTraceVec )
+			groundTraceDir = VectorRotate( groundTraceDir, < 0, dTheta, 0> )
+		}
+
+		float groundTraceDepth = STRONGHOLD_MODEL_BASE_DEPTH * 1.1
+		int i = 0
+		bool groundTraceSuccess = true
+		for ( ; i < groundTracePoints.len(); i++ )
+		{
+			groundTrace = TraceLine( groundTracePoints[i] + STRONGHOLD_MODEL_ORIGIN_TO_TOP * UP_VECTOR, groundTracePoints[i] - groundTraceDepth * UP_VECTOR, null, traceMask, TRACE_COLLISION_GROUP_NONE, null )
+			bool hitAboveFloor = groundTrace.endPos.z - baseOrigin.z > STRONGHOLD_MODEL_FLOOR_HEIGHT
+			bool hitBelowBase = baseOrigin.z - groundTrace.endPos.z > STRONGHOLD_MODEL_BASE_DEPTH
+			bool hitInvalidEnt = groundTrace.startSolid || (IsValid( groundTrace.hitEnt ) && !groundTrace.hitEnt.IsWorld())
+			if ( hitAboveFloor || hitBelowBase || hitInvalidEnt )
+			{
+				failCode = hitInvalidEnt ? eStrongholdDropPointResult.GROUND_TRACE_HIT_INVALID_ENT : ( hitBelowBase ? eStrongholdDropPointResult.GROUND_TRACE_HIT_BELOW_BASE : eStrongholdDropPointResult.GROUND_TRACE_HIT_ABOVE_FLOOR )
+				groundTraceSuccess = false
+				break
+			}
+		}
+
+		if ( !groundTraceSuccess )
+		{
+#if DEV
+				if ( debugDraw )
+				{
+					for ( int j = 0; j < i; j++ )
+					{
+						
+						DebugDrawArrow( groundTracePoints[j] + STRONGHOLD_MODEL_ORIGIN_TO_TOP * UP_VECTOR, groundTracePoints[j] - groundTraceDepth * UP_VECTOR, 2, COLOR_GREEN, true, dur )
+					}
+
+					
+					DebugDrawArrow( groundTracePoints[i] + STRONGHOLD_MODEL_ORIGIN_TO_TOP * UP_VECTOR, groundTrace.endPos, 2, groundTrace.fraction == 1.0 ? COLOR_RED : COLOR_YELLOW, true, dur )
+					if ( groundTrace.fraction < 1.0 )
+					{
+						DebugDrawSphere( groundTrace.endPos, 16, COLOR_RED, false, dur, 12 )
+					}
+				}
+#endif
+			break
+		}
+#endif
+
+#if STRONGHOLD_RAMP_CORNER_CHECK
+		
+		array< vector > upperRampCorners
+		cornerVec = archDir * STRONGHOLD_MODEL_HALF_DOOR_WIDTH
+		vector cornerTraceOrigin = baseOrigin + STRONGHOLD_MODEL_FLOOR_HEIGHT * UP_VECTOR
+		upperRampCorners.append( cornerTraceOrigin + doorDir * (STRONGHOLD_MODEL_INNER_RADIUS + STRONGHOLD_MODEL_DOOR_LANDING_DEPTH) + cornerVec )
+		upperRampCorners.append( cornerTraceOrigin + doorDir * (STRONGHOLD_MODEL_INNER_RADIUS + STRONGHOLD_MODEL_DOOR_LANDING_DEPTH) - cornerVec )
+		upperRampCorners.append( cornerTraceOrigin - doorDir * (STRONGHOLD_MODEL_INNER_RADIUS + STRONGHOLD_MODEL_DOOR_LANDING_DEPTH) + cornerVec )
+		upperRampCorners.append( cornerTraceOrigin - doorDir * (STRONGHOLD_MODEL_INNER_RADIUS + STRONGHOLD_MODEL_DOOR_LANDING_DEPTH) - cornerVec )
+		foreach ( vector corner in upperRampCorners )
+		{
+			vector startPos = corner + <0, 0, STRONGHOLD_MODEL_ORIGIN_TO_TOP >
+			cornerTrace = TraceLine( startPos, corner, null, traceMask, TRACE_COLLISION_GROUP_NONE, null )
+
+			if ( cornerTrace.fraction < 1.0 || cornerTrace.startSolid )
+			{
+				cornerTraceFailed = true
+				failCode = eStrongholdDropPointResult.CORNER_TRACE_RAMP_BELOW_GROUND
+#if DEV
+					if ( debugDraw )
+					{
+
+						DebugDrawArrow( startPos, cornerTrace.endPos, 2, COLOR_YELLOW, true, dur )
+						DebugDrawSphere( cornerTrace.endPos, 12, COLOR_RED, false, dur, 12 )
+					}
+#endif
+				break
+			}
+		}
+
+		if ( cornerTraceFailed )
+			break
+
+		
+		array< vector > lowerRampCorners
+		cornerTraceOrigin = baseOrigin - STRONGHOLD_MODEL_RAMP_DEPTH * UP_VECTOR
+		lowerRampCorners.append( cornerTraceOrigin + doorDir * STRONGHOLD_MODEL_ORIGIN_TO_RAMP_EDGE + cornerVec )
+		lowerRampCorners.append( cornerTraceOrigin + doorDir * STRONGHOLD_MODEL_ORIGIN_TO_RAMP_EDGE - cornerVec )
+		lowerRampCorners.append( cornerTraceOrigin - doorDir * STRONGHOLD_MODEL_ORIGIN_TO_RAMP_EDGE + cornerVec )
+		lowerRampCorners.append( cornerTraceOrigin - doorDir * STRONGHOLD_MODEL_ORIGIN_TO_RAMP_EDGE - cornerVec )
+		foreach ( vector corner in lowerRampCorners )
+		{
+			vector startPos = corner + <0, 0, STRONGHOLD_MODEL_ORIGIN_TO_TOP >
+			cornerTrace = TraceLine( startPos, corner, null, traceMask, TRACE_COLLISION_GROUP_NONE, null )
+
+			if ( cornerTrace.fraction == 1.0 || cornerTrace.startSolid || (IsValid( cornerTrace.hitEnt ) && !cornerTrace.hitEnt.IsWorld()) )
+			{
+				cornerTraceFailed = true
+				failCode =  cornerTrace.fraction == 1.0 ? eStrongholdDropPointResult.CORNER_TRACE_RAMP_NOT_GROUNDED : eStrongholdDropPointResult.CORNER_TRACE_RAMP_HIT_INVALID_ENTITY
+#if DEV
+					if ( debugDraw )
+					{
+						DebugDrawArrow( startPos, cornerTrace.endPos, 2, COLOR_RED, true, dur )
+						DebugDrawSphere( cornerTrace.endPos, 12, COLOR_RED, false, dur, 12 )
+					}
+#endif
+				break
+			}
+		}
+
+		if ( cornerTraceFailed )
+			break
+#endif
+
+#if STRONGHOLD_ARCH_CORNER_CHECK
+		
+		array< vector > lowerArchCorners
+		archTraceOrigin = baseOrigin - STRONGHOLD_MODEL_ARCH_DEPTH * UP_VECTOR
+		cornerVec = doorDir * STRONGHOLD_MODEL_HALF_ARC_WIDTH
+		lowerArchCorners.append( archTraceOrigin + archDir * STRONGHOLD_MODEL_ORIGIN_TO_ARCH_EDGE + cornerVec )
+		lowerArchCorners.append( archTraceOrigin + archDir * STRONGHOLD_MODEL_ORIGIN_TO_ARCH_EDGE - cornerVec )
+		lowerArchCorners.append( archTraceOrigin - archDir * STRONGHOLD_MODEL_ORIGIN_TO_ARCH_EDGE + cornerVec )
+		lowerArchCorners.append( archTraceOrigin - archDir * STRONGHOLD_MODEL_ORIGIN_TO_ARCH_EDGE - cornerVec )
+		foreach ( vector corner in lowerArchCorners )
+		{
+			vector startPos = corner + <0, 0, STRONGHOLD_MODEL_ORIGIN_TO_TOP >
+			cornerTrace = TraceLine( startPos, corner, null, traceMask, TRACE_COLLISION_GROUP_NONE, null )
+
+			if ( cornerTrace.fraction == 1.0 || cornerTrace.startSolid || (IsValid( cornerTrace.hitEnt ) && !cornerTrace.hitEnt.IsWorld()) )
+			{
+				cornerTraceFailed = true
+				failCode = cornerTrace.fraction == 1.0 ? eStrongholdDropPointResult.CORNER_TRACE_ARCH_NOT_GROUNDED : eStrongholdDropPointResult.CORNER_TRACE_ARCH_HIT_INVALID_ENTITY
+#if DEV
+				if ( debugDraw )
+				{
+					DebugDrawArrow( startPos, cornerTrace.endPos, 2, COLOR_RED, true, dur )
+					DebugDrawSphere( cornerTrace.endPos, 12, COLOR_YELLOW, false, dur, 12 )
+				}
+#endif
+				break
+			}
+		}
+
+		if ( cornerTraceFailed )
+			break
+#endif
+
+#if STRONGHOLD_CORNER_PILLAR_CHECK
+		if ( analysisIndex == eFlightPathAnalysisIndex.STRONGHOLD_1B )
+		{
+			Assert( !cornerTraceFailed )
+			vector pillarTraceMins = <-cornerPillarRadius, -cornerPillarRadius, 0>
+			vector pillarTraceMaxs = <cornerPillarRadius, cornerPillarRadius, 2 * cornerPillarRadius>
+			array< vector > pillarVecs
+			cornerVec = pillarDir * (STRONGHOLD_MODEL_INNER_RADIUS + 24.0)
+			pillarVecs.append( cornerVec )
+			pillarVecs.append( VectorRotate( cornerVec, <0, 90.0, 0> ) )
+			pillarVecs.append( VectorRotate( cornerVec, <0, 180.0, 0> ) )
+			pillarVecs.append( VectorRotate( cornerVec, <0, 270.0, 0> ) )
+
+			foreach( vector pillarVec in pillarVecs )
+			{
+#if DEV
+					if ( debugDraw )	
+					{
+						DebugDrawSphere( baseOrigin + pillarVec + <0, 0, STRONGHOLD_MODEL_ORIGIN_TO_TOP>, 25, COLOR_BLUE, true, dur, 12 )
+					}
+#endif
+				vector startPos = baseOrigin + pillarVec + <0, 0, STRONGHOLD_MODEL_ORIGIN_TO_TOP>
+				vector endPos = baseOrigin + pillarVec - <0, 0, STRONGHOLD_MODEL_BASE_DEPTH>
+				cornerTrace = TraceHull( startPos, endPos, pillarTraceMins, pillarTraceMaxs, null, traceMask, TRACE_COLLISION_GROUP_NONE, UP_VECTOR, null )	
+				vector cornerTraceCenter = cornerTrace.endPos + <0, 0, cornerPillarRadius>   
+				vector cornerTraceHitPoint = cornerTraceCenter - cornerTrace.surfaceNormal * cornerPillarRadius 
+				bool hitInvalidEnt = cornerTrace.startSolid || (IsValid( cornerTrace.hitEnt ) && !cornerTrace.hitEnt.IsWorld())  
+				bool hitAboveFloor = cornerTraceHitPoint.z - (baseOrigin.z + STRONGHOLD_MODEL_FLOOR_HEIGHT) > 0.0
+				bool hitBelowBase = cornerTrace.fraction == 1.0
+
+				if ( hitInvalidEnt || hitAboveFloor || hitBelowBase )
+				{
+					failCode = hitInvalidEnt ? eStrongholdDropPointResult.PILLAR_TRACE_HIT_INVALID_ENT : (hitAboveFloor ? eStrongholdDropPointResult.PILLAR_TRACE_HIT_ABOVE_FLOOR : eStrongholdDropPointResult.PILLAR_TRACE_HIT_BELOW_BASE)
+					cornerTraceFailed = true
+#if DEV
+						if ( debugDraw )
+						{
+							DebugDrawSphere( cornerTraceCenter, cornerPillarRadius, COLOR_YELLOW, false, dur, 12 )
+							if ( !hitInvalidEnt )
+							{
+								DebugDrawSphere( cornerTraceHitPoint, 12, COLOR_RED, false, dur, 12 )
+							}
+							else 
+							{
+								DebugDrawSphere( cornerTrace.endPos, 16, COLOR_RED, false, dur, 12 )
+							}
+						}
+#endif
+					break
+				}
+			}
+			if ( cornerTraceFailed )
+			break
+		}
+
+#endif
+
+#if STRONGHOLD_DOOR_TRACE
+		vector doorTraceMins = <-STRONGHOLD_MODEL_HALF_DOOR_WIDTH, -STRONGHOLD_MODEL_HALF_DOOR_WIDTH, 0>
+		vector doorTraceMaxs = < STRONGHOLD_MODEL_HALF_DOOR_WIDTH, STRONGHOLD_MODEL_HALF_DOOR_WIDTH, 2 * STRONGHOLD_MODEL_HALF_DOOR_WIDTH>
+		vector doorTraceVec = doorDir * (STRONGHOLD_MODEL_INNER_RADIUS + STRONGHOLD_MODEL_HALF_DOOR_WIDTH)
+		vector doorTraceOrigin = baseOrigin + <0, 0, STRONGHOLD_MODEL_FLOOR_HEIGHT>
+
+		array< vector > doorTraceEndPositions = [doorTraceOrigin + doorTraceVec - <0, 0, STRONGHOLD_MODEL_FLOOR_TO_BASE> , doorTraceOrigin - doorTraceVec - <0, 0, STRONGHOLD_MODEL_FLOOR_TO_BASE>]
+		bool doorTraceSuccess = true
+		foreach ( vector endPos in doorTraceEndPositions )
+		{
+			vector startPos = endPos + <0, 0, STRONGHOLD_MODEL_ORIGIN_TO_TOP >
+			doorTrace = TraceHull( startPos, endPos, doorTraceMins, doorTraceMaxs, null, traceMask, TRACE_COLLISION_GROUP_NONE, UP_VECTOR, null )
+			bool hitInvalidEnt = doorTrace.startSolid || (IsValid( doorTrace.hitEnt ) && !doorTrace.hitEnt.IsWorld())
+			bool hitAboveThreshold = doorTrace.endPos.z - doorTraceOrigin.z > 0.0
+			bool hitBelowRamp = doorTraceOrigin.z - doorTrace.endPos.z > STRONGHOLD_MODEL_FLOOT_TO_RAMP_DEPTH
+			if ( hitInvalidEnt || hitAboveThreshold || hitBelowRamp )
+			{
+				failCode = hitInvalidEnt ? eStrongholdDropPointResult.DOOR_TRACE_HIT_INVALID_ENT : ( hitAboveThreshold ? eStrongholdDropPointResult.DOOR_TRACE_DOOR_BLOCKED : eStrongholdDropPointResult.DOOR_TRACE_DOOR_RAMP_NOT_GROUNDED )
+				doorTraceSuccess = false
+#if DEV
+					if ( debugDraw )
+					{
+						vector doorTraceCenter = doorTrace.endPos + <0, 0, STRONGHOLD_MODEL_HALF_DOOR_WIDTH>
+						DebugDrawSphere( doorTraceCenter, STRONGHOLD_MODEL_HALF_DOOR_WIDTH, COLOR_YELLOW, false, dur, 12 )
+						if ( !hitInvalidEnt )
+						{
+							vector traceHitPoint = doorTraceCenter - doorTrace.surfaceNormal * STRONGHOLD_MODEL_HALF_DOOR_WIDTH
+							DebugDrawSphere( traceHitPoint, 12, COLOR_RED, false, dur, 12 )
+						}
+						else
+						{
+							DebugDrawSphere( doorTrace.endPos, 16, COLOR_RED, false, dur, 12 )
+						}
+					}
+#endif
+				break
+			}
+
+			
+			if ( HullCheckNearHurtTrigger( startPos, endPos, realmsToTest, traceMask, doorTraceMins, doorTraceMaxs ) )
+			{
+				failCode = eStrongholdDropPointResult.DOOR_TRACE_NEAR_HAZARD
+				doorTraceSuccess = false
+				break
+			}
+		}
+		if ( !doorTraceSuccess )
+			break
+#endif
+
+#if STRONGHOLD_ARCH_TRACE
+		vector archTraceMins = <-STRONGHOLD_MODEL_HALF_ARC_WIDTH, -STRONGHOLD_MODEL_HALF_ARC_WIDTH, 0>
+		vector archTraceMaxs = < STRONGHOLD_MODEL_HALF_ARC_WIDTH, STRONGHOLD_MODEL_HALF_ARC_WIDTH, 2 * STRONGHOLD_MODEL_HALF_ARC_WIDTH>
+		vector archTraceVec = archDir * (STRONGHOLD_MODEL_INNER_RADIUS + STRONGHOLD_MODEL_HALF_DOOR_WIDTH)
+		archTraceOrigin = baseOrigin - <0, 0, STRONGHOLD_MODEL_ARCH_DEPTH>  
+
+		array< vector > archTraceEndPositions = [archTraceOrigin + archTraceVec - <0, 0, STRONGHOLD_MODEL_FLOOR_TO_BASE> , archTraceOrigin - archTraceVec - <0, 0, STRONGHOLD_MODEL_FLOOR_TO_BASE>]
+		bool archTraceSuccess = true
+		foreach ( vector endPos in archTraceEndPositions )
+		{
+			vector startPos = endPos + <0, 0, STRONGHOLD_MODEL_ORIGIN_TO_TOP + STRONGHOLD_MODEL_ARCH_DEPTH >
+			archTrace = TraceHull( startPos, endPos, archTraceMins, archTraceMaxs, null, traceMask, TRACE_COLLISION_GROUP_NONE, UP_VECTOR, null )
+			bool hitInvalidEnt = archTrace.startSolid || (IsValid( archTrace.hitEnt ) && !archTrace.hitEnt.IsWorld())
+
+			float archMaxObstructionHeightAboveOrigin = STRONGHOLD_MODEL_ARCH_INNER_HEIGHT_ABOVE_ORIGIN - STRONGHOLD_MODEL_DOOR_HEIGHT 
+			float maxZ = baseOrigin.z + archMaxObstructionHeightAboveOrigin
+			bool hitAboveThreshold = archTrace.endPos.z > maxZ
+			bool hitBelowArch = archTraceOrigin.z - archTrace.endPos.z > 0
+			if ( hitInvalidEnt || hitAboveThreshold || hitBelowArch )
+			{
+				failCode = hitInvalidEnt ? eStrongholdDropPointResult.ARCH_TRACE_HIT_INVALID_ENT : ( hitAboveThreshold ? eStrongholdDropPointResult.ARCH_TRACE_ARCH_BLOCKED : eStrongholdDropPointResult.ARCH_TRACE_ARCH_NOT_GROUNDED )
+				archTraceSuccess = false
+#if DEV
+					if ( debugDraw )
+					{
+						vector archTraceCenter = archTrace.endPos + <0, 0, STRONGHOLD_MODEL_HALF_ARC_WIDTH>
+						DebugDrawSphere( archTraceCenter, STRONGHOLD_MODEL_HALF_ARC_WIDTH, COLOR_YELLOW, false, dur, 12 )
+						if ( !hitInvalidEnt )
+						{
+							vector traceHitPoint = archTraceCenter - archTrace.surfaceNormal * STRONGHOLD_MODEL_HALF_ARC_WIDTH
+							DebugDrawSphere( traceHitPoint, 12, COLOR_RED, false, dur, 12 )
+						}
+						else
+						{
+							DebugDrawSphere( archTrace.endPos, 16, COLOR_RED, false, dur, 12 )
+						}
+					}
+#endif
+				break
+			}
+
+			if ( HullCheckNearHurtTrigger( startPos, endPos, realmsToTest, traceMask, archTraceMins, archTraceMaxs ) )
+			{
+				failCode = eStrongholdDropPointResult.ARCH_TRACE_NEAR_HAZARD
+				archTraceSuccess = false
+				break
+			}
+		}
+		if ( !archTraceSuccess )
+			break
+#endif
+
+		
+		break
+	}
+
+#if DEV
+	if ( debugDraw )
+	{
+		DEV_DebugDrawStronghold( baseOrigin, yaw, analysisIndex, dur, failCode == eStrongholdDropPointResult.OK ? COLOR_GREEN : COLOR_RED )
+	}
+#endif
+
+#if DEV
+	if ( debugPrint )
+	{
+		printt( "[DynamicDrops] Checking drop point at", baseOrigin )
+		switch ( failCode )
+		{
+			case eStrongholdDropPointResult.OK:
+				printt( "[DynamicDrops] drop point valid" )
+				break
+			case eStrongholdDropPointResult.ORIGIN_OUT_OF_BOUNDS:
+				printt( "[DynamicDrops] Drop location is out-of-bounds" )
+				break
+			case eStrongholdDropPointResult.HULL_TRACE_NO_HIT:
+				printt( "[DynamicDrops] Hull trace did not hit valid entity" )
+				break
+			case eStrongholdDropPointResult.HULL_TRACE_TOO_FAR_FROM_ORIGIN:
+				printt( "[DynamicDrops] Hull trace hit ent", IsValid( hullTrace.hitEnt) ? string( hullTrace.hitEnt) : "", hullTrace.endPos, ", which is too far from base origin" )
+				break
+			case eStrongholdDropPointResult.ANGLE_TRACE_NO_HIT:
+				printt( "[DynamicDrops] One of the surface angle traces did not hit a valid entity.  Unable to form plane" )
+				break
+			case eStrongholdDropPointResult.ANGLE_TRACE_EXCEEDS_MAX_ANGLE:
+				printt( "[DynamicDrops] ground surface angle", surfaceAngle, "at", baseOrigin,  "exceeds max surface angle", maxSurfaceAngle )
+				break
+			case eStrongholdDropPointResult.GROUND_TRACE_HIT_INVALID_ENT:
+				printt( "[DynamicDrops] One of the ground traces hit an invalid entity", IsValid( groundTrace.hitEnt ) ? groundTrace.hitEnt : null, groundTrace.endPos )
+				break
+			case eStrongholdDropPointResult.GROUND_TRACE_HIT_ABOVE_FLOOR:
+				printt( "[DynamicDrops] One of the ground traces hit something that would peak through model floor at", groundTrace.endPos )
+				break
+			case eStrongholdDropPointResult.GROUND_TRACE_HIT_BELOW_BASE:
+				printt( "[DynamicDrops] One of the ground traces detected a drop off beneath model at", groundTrace.endPos )
+				break
+			case eStrongholdDropPointResult.DOOR_TRACE_HIT_INVALID_ENT:
+				printt( "[DynamicDrops] Door trace hit invalid ent", IsValid( doorTrace.hitEnt ) ? doorTrace.hitEnt : null, doorTrace.endPos )
+				break
+			case eStrongholdDropPointResult.DOOR_TRACE_DOOR_BLOCKED:
+				printt( "[DynamicDrops] Door trace hit something that would block a door at", doorTrace.endPos )
+				break
+			case eStrongholdDropPointResult.DOOR_TRACE_DOOR_RAMP_NOT_GROUNDED:
+				printt( "[DynamicDrops] Door trace detected open space underneath ramp at", doorTrace.endPos )
+				break
+			case eStrongholdDropPointResult.DOOR_TRACE_NEAR_HAZARD:
+				printt( "[DynamicDrops] Door is near hazard at", doorTrace.endPos )
+				break
+			case eStrongholdDropPointResult.CORNER_TRACE_RAMP_NOT_GROUNDED:
+				printt( "[DynamicDrops] lower corner of ramp is not grounded at", cornerTrace.endPos )
+				break
+			case eStrongholdDropPointResult.CORNER_TRACE_RAMP_BELOW_GROUND:
+				printt( "[DynamicDrops] upper corner of ramp is belowGround at", cornerTrace.endPos )
+				break
+			case eStrongholdDropPointResult.CORNER_TRACE_RAMP_HIT_INVALID_ENTITY:
+				printt( "[DynamicDrops] ramp corner trace hit invalid entity", IsValid( cornerTrace.hitEnt ) ? cornerTrace.hitEnt : null,  cornerTrace.endPos )
+				break
+			case eStrongholdDropPointResult.CORNER_TRACE_ARCH_NOT_GROUNDED:
+				printt( "[DynamicDrops] lower corner of arch is not grounded at", cornerTrace.endPos )
+				break
+			case eStrongholdDropPointResult.CORNER_TRACE_ARCH_HIT_INVALID_ENTITY:
+				printt( "[DynamicDrops] arch corner trace hit invalid entity at", cornerTrace.endPos )
+				break
+			case eStrongholdDropPointResult.ARCH_TRACE_HIT_INVALID_ENT:
+				printt( "[DynamicDrops] arch trace hit invalid entity", IsValid( archTrace.hitEnt ) ? archTrace.hitEnt : null, archTrace.endPos )
+				break
+			case eStrongholdDropPointResult.ARCH_TRACE_ARCH_BLOCKED:
+				printt( "[DynamicDrops] arch is blocked by obstruction at", archTrace.endPos )
+				break
+			case eStrongholdDropPointResult.ARCH_TRACE_ARCH_NOT_GROUNDED:
+				printt( "[DynamicDrops] arch area is not grounded at", archTrace.endPos )
+				break
+			case eStrongholdDropPointResult.PILLAR_TRACE_HIT_INVALID_ENT:
+				printt( "[DynamicDrops] pillar trace hit invalid entity", IsValid( cornerTrace.hitEnt ) ? cornerTrace.hitEnt : null, cornerTrace.endPos )
+				break
+			case eStrongholdDropPointResult.PILLAR_TRACE_HIT_ABOVE_FLOOR:
+				printt( "[DynamicDrops] pillar obstruction", cornerTrace.endPos )
+				break
+			case eStrongholdDropPointResult.PILLAR_TRACE_HIT_BELOW_BASE:
+				printt( "[DynamicDrops] pillar is not grounded at", cornerTrace.endPos )
+				break
+			default: break
+		}
+	}
+#endif
+
+	return failCode
+}
+
+int function DynamicDrops_VerifyStrongholdBarrierDropPoint( vector baseOrigin, float yaw, bool hullTraceOnly = false, bool debugDraw = false, float dur = 10.0, bool debugPrint = false )
+{
+	int failCode = eStrongholdBarrierDropPointResult.OK
+
+	float modelRadius = 90.0
+	vector modelForward = < 1.0, 0, 0 > 
+	float traceRadius = 32.0
+	int traceMask = TRACE_MASK_PLAYERSOLID | TRACE_MASK_TITANSOLID | CONTENTS_NOAIRDROP
+
+	TraceResults hullTrace
+	vector hullTraceHitPoint = <0, 0, 0>
+	array< int > realmsToTest = [ eRealms.DEFAULT ]
+
+	while ( true )
+	{
+	
+		if ( !hullTraceOnly )
+		{
+			foreach ( entity trigger in GetTriggersByClassesInRealms_HullSize(
+				["trigger_slip", "trigger_out_of_bounds", "trigger_networked_out_of_bounds"],
+				baseOrigin + <0, 0, modelRadius>, baseOrigin,
+				realmsToTest, TRACE_MASK_PLAYERSOLID,
+				<-modelRadius, -modelRadius, -modelRadius>, <modelRadius, modelRadius, modelRadius> ) )
+			{
+				failCode = eStrongholdBarrierDropPointResult.ORIGIN_OUT_OF_BOUNDS
+				break
+			}
+
+			if ( failCode != eStrongholdBarrierDropPointResult.OK )
+				break
+		}
+	
+
+	
+		vector hullTraceMins = <-traceRadius, -traceRadius, -traceRadius>
+		vector hullTraceMaxs = <traceRadius, traceRadius, traceRadius>
+		float hullTraceHeight = 2300.0   
+		float hullTraceDepth = 100.0
+		float hullTraceClipTolerance = 10.0
+		float hullTraceGroundCheckTolerance = 30.0
+		array< vector > traceOrigins = [ baseOrigin ]
+		traceOrigins.append( baseOrigin + 2 * traceRadius * VectorRotate( modelForward, <0, yaw, 0>) )
+		traceOrigins.append( baseOrigin - 2 * traceRadius * VectorRotate( modelForward, <0, yaw, 0>) )
+
+#if DEV
+			if ( debugDraw )
+			{
+				foreach ( vector traceOrigin in traceOrigins )
+				{
+					DebugDrawSphere( traceOrigin, 5.0, COLOR_RED, true, dur, 12 )
+				}
+			}
+#endif
+
+		for ( int i = 0; i < traceOrigins.len(); i++ )
+		{
+			vector start = traceOrigins[i] + <0, 0, hullTraceHeight>
+			vector end = traceOrigins[i] - <0, 0, hullTraceDepth>
+			hullTrace = TraceHull( start, end, hullTraceMins, hullTraceMaxs, null, traceMask, TRACE_COLLISION_GROUP_NONE, UP_VECTOR, null )  
+			if ( hullTrace.startSolid )
+			{
+				failCode = eStrongholdBarrierDropPointResult.HULL_TRACE_START_SOLID
+#if DEV
+					if ( debugDraw )
+					{
+						DebugDrawSphere( start, 16, COLOR_RED, false, dur, 12 )
+						DebugDrawText( start, "START SOLID", false, dur )
+					}
+#endif
+				break
+			}
+
+			if ( hullTrace.fraction == 1.0 || (IsValid( hullTrace.hitEnt) && !hullTrace.hitEnt.IsWorld()) ) 
+			{
+				failCode = eStrongholdBarrierDropPointResult.HULL_TRACE_MISSED_WORLD 
+#if DEV
+					if ( debugDraw )
+					{
+						DebugDrawSphere( hullTrace.endPos, 16, COLOR_RED, false, dur, 12 )
+						DebugDrawText( start, "MISSED WORLD", false, dur )
+					}
+#endif
+				break
+			}
+
+			hullTraceHitPoint = hullTrace.endPos - hullTrace.surfaceNormal * traceRadius
+
+			if ( hullTraceHitPoint.z - baseOrigin.z > hullTraceClipTolerance )
+			{
+				failCode = eStrongholdBarrierDropPointResult.HULL_TRACE_CLIPPING
+#if DEV
+					if ( debugDraw )
+					{
+						DebugDrawSphere( hullTrace.endPos, traceRadius, COLOR_YELLOW, false, dur, 12 )
+						DebugDrawSphere( hullTraceHitPoint, 8, COLOR_RED, false, dur, 12 )
+						DebugDrawText( hullTraceHitPoint, "CLIPPING", false, dur )
+					}
+#endif
+				break
+			}
+
+			if ( baseOrigin.z - hullTraceHitPoint.z > hullTraceGroundCheckTolerance )
+			{
+				failCode = eStrongholdBarrierDropPointResult.HULL_TRACE_BARRIER_NOT_GROUNDED
+#if DEV
+					if ( debugDraw )
+					{
+						DebugDrawSphere( hullTrace.endPos, traceRadius, COLOR_YELLOW, false, dur, 12 )
+						DebugDrawSphere( hullTraceHitPoint, 8, COLOR_RED, false, dur, 12 )
+						DebugDrawText( hullTraceHitPoint, "NOT GROUNDED", false, dur )
+					}
+#endif
+				break
+			}
+		}
+
+		if ( failCode != eStrongholdBarrierDropPointResult.OK || hullTraceOnly )
+			break
+	
+
+		vector hurtTriggerMins = <-modelRadius, -modelRadius, -modelRadius>
+		vector hurtTriggerMaxs = <modelRadius, modelRadius, modelRadius>
+		if ( HullCheckNearHurtTrigger( baseOrigin + <0, 0, hullTraceHeight>, baseOrigin - <0,0, hullTraceDepth>, realmsToTest, traceMask, hurtTriggerMins, hurtTriggerMaxs) )
+		{
+			failCode = eStrongholdBarrierDropPointResult.BARRIER_NEAR_HAZARD
+#if DEV
+				if ( debugDraw )
+				{
+					DebugDrawText( baseOrigin, "NEAR HURT TRIGGER", false, dur )
+				}
+#endif
+			break
+		}
+
+		
+		break
+	}
+
+#if DEV
+		if ( debugPrint )
+		{
+			printt( "[DynamicDrops] Checking drop point at", baseOrigin )
+			switch ( failCode )
+			{
+				case eStrongholdBarrierDropPointResult.OK:
+					printt( "[DynamicDrops] barrier drop point valid" )
+					break
+				case eStrongholdBarrierDropPointResult.ORIGIN_OUT_OF_BOUNDS:
+					printt( "[DynamicDrops] barrier drop point out of bounds" )
+					break
+				case eStrongholdBarrierDropPointResult.HULL_TRACE_START_SOLID:
+					printt( "[DynamicDrops] barrier hull trace start solid at pos", hullTrace.endPos )
+					break
+				case eStrongholdBarrierDropPointResult.HULL_TRACE_MISSED_WORLD:
+					printt( "[DynamicDrops] barrier hull trace missed world" )
+					break
+				case eStrongholdBarrierDropPointResult.HULL_TRACE_CLIPPING:
+					printt( "[DynamicDrops] barrier hull trace clipping at pos", hullTraceHitPoint )
+					break
+				case eStrongholdBarrierDropPointResult.HULL_TRACE_BARRIER_NOT_GROUNDED:
+					printt( "[DynamicDrops] barrier hull trace not grounded at pos", hullTrace.endPos )
+					break
+				case eStrongholdBarrierDropPointResult.BARRIER_NEAR_HAZARD:
+					printt( "[DynamicDrops] barrier hull trace near hazard" )
+					break
+			}
+		}
+#endif
+	return failCode
+}
+
+#if DEV
+void function DEV_DebugDrawStronghold( vector origin, float yaw, int analysisIndex, float dur = 10.0, vector color = COLOR_GREEN )
+{
+	Assert( analysisIndex == eFlightPathAnalysisIndex.STRONGHOLD_1B )
+
+	
+	float modelInnerRadius = 176.0
+	float modelBaseDepth = 56.0
+	float modelOriginToTop = 412.0
+
+	
+	DrawAngledBox( origin, <0,yaw,0>, <-modelInnerRadius, -modelInnerRadius, -modelBaseDepth>, <modelInnerRadius, modelInnerRadius, modelOriginToTop>, color, false, dur )
+
+	
+	vector modelDoorDir = <0, 1, 0>
+	float rampWidth = 200.0
+	float rampDepth = 44
+	float originToRampTop = 24
+	float originToRampBottom = 20
+	vector doorDir = VectorRotate( modelDoorDir, <0, yaw, 0> )
+	vector rampVector = doorDir * ( modelInnerRadius + 0.5 * rampDepth )
+	vector rampOrigin = origin + rampVector
+	float boxXLength = rampWidth
+	float boxYLength = rampDepth
+	DrawAngledBox( rampOrigin, <0, yaw, 0>, <-0.5 * boxXLength, -0.5 * boxYLength, -originToRampBottom>, <0.5 * boxXLength, 0.5 * boxYLength, originToRampTop>, color, false, dur)
+	rampOrigin = origin - rampVector
+	DrawAngledBox( rampOrigin, <0, yaw, 0>, <-0.5 * boxXLength, -0.5 * boxYLength, -originToRampBottom>, <0.5 * boxXLength, 0.5 * boxYLength, originToRampTop>, color, false, dur)
+
+	
+	boxXLength = 258  
+	DrawAngledBox( rampOrigin, <0, yaw, 0>, <-0.5 * boxXLength, -0.5 * boxYLength, -originToRampBottom>, <0.5 * boxXLength, 0.5 * boxYLength, 0.0>, color, false, dur)
+	rampOrigin = origin
+	DrawAngledBox( rampOrigin, <0, yaw, 0>, <-0.5 * boxXLength, -0.5 * boxYLength, -originToRampBottom>, <0.5 * boxXLength, 0.5 * boxYLength, 0.0>, color, false, dur)
+
+
+	
+	float archWidth = 134
+	float archDepth = 88
+	float originToArchTop = 172.0
+	float originToArchBottom = 28
+	vector archDir = VectorRotate( doorDir, <0, 90, 0> )
+	vector archVector = archDir * ( modelInnerRadius + 0.5 * archDepth )
+	vector archOrigin = origin + archVector
+	boxXLength = archDepth
+	boxYLength = archWidth
+	DrawAngledBox( archOrigin, <0, yaw, 0>, <-0.5 * boxXLength, -0.5 * boxYLength, -originToArchBottom>, <0.5 * boxXLength, 0.5 * boxYLength, originToArchTop>, color, false, dur)
+	archOrigin = origin - archVector
+	DrawAngledBox( archOrigin, <0, yaw, 0>, <-0.5 * boxXLength, -0.5 * boxYLength, -originToArchBottom>, <0.5 * boxXLength, 0.5 * boxYLength, originToArchTop>, color, false, dur)
+}
+
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function AddAirdropTraceIgnoreEnt( entity ent )
+{
+	file.airdropTraceIgnoreEntArray.append( ent )
+	AddEntityDestroyedCallback( ent, RemoveAirdropTraceIgnoreEntOnDestroy )
+}
+
+
+void function RemoveAirdropTraceIgnoreEntOnDestroy( entity ent )
+{
+	file.airdropTraceIgnoreEntArray.fastremovebyvalue( ent )
+}
+
+array<entity> function GetAirDropTraceIgnoreEntArray()
+{
+	return file.airdropTraceIgnoreEntArray
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function IsNearAirdropBadPlace( vector origin, entity realmEnt = null )
+{
+	
+	
+	foreach( airdropBadPlace in file.airdropBadPlaceArray  )
+	{
+		if ( IsValid( airdropBadPlace.ownerEnt ) && IsValid( realmEnt ) )
+		{
+			if ( !airdropBadPlace.ownerEnt.DoesShareRealms( realmEnt ) )
+				continue
+		}
+
+		float distSrq = DistanceSqr( origin, airdropBadPlace.origin )
+		int radiusSqr = airdropBadPlace.radius * airdropBadPlace.radius
+		if ( distSrq < radiusSqr )
+			return true
+	}
+
+	if ( IsOriginInvalidForPlacingPermanentOnto( origin, realmEnt ) )
+		return true
+
+	return false
+}
+
+void function DestroyAirdropBadPlace( int id )
+{
+	foreach( index, airdropBadPlace in file.airdropBadPlaceArray )
+	{
+		if ( airdropBadPlace.id == id )
+		{
+			file.airdropBadPlaceArray.fastremove( index )
+			return
+		}
+	}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerCallback_CreateAirdropBadPlace( int id, vector origin, int radius, entity ownerEnt )
+{
+	foreach ( badPlace in file.airdropBadPlaceArray )
+	{
+		if ( badPlace.id == id )
+			return 
+	}
+
+	AirdropBadPlace airdropBadPlace
+	airdropBadPlace.id = id
+	airdropBadPlace.origin = origin
+	airdropBadPlace.radius = radius
+	airdropBadPlace.ownerEnt = ownerEnt
+
+	file.airdropBadPlaceArray.append( airdropBadPlace )
+
+	
+}
+
+void function ServerCallback_CreateAirdropBadPlaceNoEnt( int id, vector origin, int radius )
+{
+	ServerCallback_CreateAirdropBadPlace( id, origin, radius, null )
+}
+
+void function ServerCallback_DestroyAirdropBadPlace( int id )
+{
+	DestroyAirdropBadPlace( id )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function AddToAllowedAirdropDynamicEntities( entity ent )
+{
+	Assert( !file.airdropAllowedDynamicEnts.contains( ent ), "Entity already added to allowed airdrop dynamic ents!" )
+
+	file.airdropAllowedDynamicEnts.append( ent )
+}
+
+
+
+
+void function RemoveFromAllowedAirdropDynamicEntities( entity ent )
+{
+	Assert( file.airdropAllowedDynamicEnts.contains( ent ), "Entity not contained in allowed dynamic airdrop entities! Cannot remove from array." )
+
+	file.airdropAllowedDynamicEnts.fastremovebyvalue( ent )
+}
+
+
+
+array< entity > function GetAllowedAirdropDynamicEntitiesArray()
+{
+	return file.airdropAllowedDynamicEnts
+}
+
+
+
+
+
+
+
+
+
+
+

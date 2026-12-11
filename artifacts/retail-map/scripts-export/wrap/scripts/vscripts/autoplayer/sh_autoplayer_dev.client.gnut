@@ -1,0 +1,344 @@
+global function CodeCallback_AutoPlayerScript_UpdateAI
+global function CodeCallback_AutoPlayerScript_GetMoveIntention
+global function CodeCallback_AutoPlayerScript_GetAimIntention
+global function CodeCallback_AutoPlayerScript_GetMoveMode
+global function AutoPlayerScript_DoIt
+global function CodeCallback_AutoPlayer_GetWinterExpressRoundState
+global function CodeCallback_AutoPlayer_GetWinterExpressNextStationPosition
+global function CodeCallback_AutoPlayer_GetWinterExpressRandomTrainPosition
+global function CodeCallback_AutoPlayer_GetLegendSkin
+global function CodeCallback_AutoPlayer_ScriptedPrimaryObjectiveCallback
+global function CodeCallback_AutoPlayer_PINPlayerStuck
+
+#if DEV
+
+
+
+#endif
+
+
+global function ClientCodeCallback_AutoPlayer_RespawnIfChoosing
+
+
+const int TYPE1_AMMO_MAX_STACK = 5
+const int TYPE2_AMMO_MAX_STACK = 3
+const int GRENADES_MAX_STACK = 1
+const int SHIELD_CELL_MAX_STACK = 2
+const int SHIELD_BATTERY_MAX_STACK = 3
+const int HEALTH_ITEMS_MAX_STACK = 1
+
+enum AutoPlayerState
+{
+	Loot,
+	EscapeRing
+}
+
+struct
+{
+	
+	table< entity, vector >         aimIntentions
+	table< entity, vector >         moveIntentions
+	table< entity, bool >           moveModes
+	table< entity, int >            autoPlayerStates
+	table< entity, array< entity> > visitedLoot
+} file
+
+
+
+void function CodeCallback_AutoPlayerScript_UpdateAI( entity player )
+{
+	if ( !( player in file.autoPlayerStates ) )
+	{
+		file.autoPlayerStates[player] <- AutoPlayerState.Loot;
+		file.moveIntentions[player] <- player.GetOrigin()
+		file.aimIntentions[player] <- ZERO_VECTOR
+		file.moveModes[player] <- true
+		file.visitedLoot[player] <- []
+	}
+
+	file.aimIntentions[player] = ZERO_VECTOR; 
+
+	if ( file.autoPlayerStates[player] == AutoPlayerState.Loot )
+	{
+		int lootHandlerStatus = AutoPlayer_GetLootHandlerStatus( player );
+
+		if ( lootHandlerStatus == 0 )
+		{
+			array< string > neededAmmoTypes = AutoPlayer_GetNeededAmmoTypes( player );
+
+			array< entity > allLoot = AutoPlayer_GetUnvisitedLoot( player );
+
+			foreach ( loot in allLoot )
+			{
+				if ( AutoPlayer_IsLootUseful( player, SURVIVAL_Loot_GetLootDataByIndex( loot.GetSurvivalInt() ), neededAmmoTypes ) )
+				{
+					AutoPlayer_SetTargetLoot( player, loot );
+					break
+				}
+			}
+		}
+		else if ( lootHandlerStatus == 1 ) 
+		{
+			file.moveIntentions[player] = AutoPlayer_GetLootNavigationPosition( player );
+		}
+		else if ( lootHandlerStatus == 2 ) 
+		{
+			file.moveIntentions[player] = player.GetOrigin();
+			file.aimIntentions[player] = AutoPlayer_GetLootAimAtPosition( player );
+		}
+	}
+}
+
+vector function CodeCallback_AutoPlayerScript_GetMoveIntention( entity player )
+{
+	if ( !( player in file.moveIntentions ) )
+		return ZERO_VECTOR;
+
+	return file.moveIntentions[player];
+}
+
+vector function CodeCallback_AutoPlayerScript_GetAimIntention( entity player )
+{
+	if ( !( player in file.aimIntentions ) )
+		return ZERO_VECTOR;
+
+	return file.aimIntentions[player];
+}
+
+
+bool function CodeCallback_AutoPlayerScript_GetMoveMode( entity player )
+{
+	if ( !( player in file.moveModes ) )
+		return true;
+
+	return file.moveModes[player];
+}
+
+
+
+void function AutoPlayerScript_DoIt()
+{
+	array<int> temp
+	entity currentAutoPlayer = GetPlayerArray()[0]
+	vector MoveInten = CodeCallback_AutoPlayerScript_GetMoveIntention( currentAutoPlayer )
+	array<ConsumableInventoryItem> playerInventory = SURVIVAL_GetPlayerInventory( currentAutoPlayer )
+	array<LootData> Equipments
+	array< string > neededAmmoTypes = AutoPlayer_GetNeededAmmoTypes( currentAutoPlayer )
+	
+	
+	LootData exampleLoot = SURVIVAL_Loot_GetLootDataByIndex(67)
+
+	
+	
+
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+
+	
+	
+	
+	
+	
+	
+	
+
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+
+
+
+
+
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+
+
+}
+
+
+void function CodeCallback_AutoPlayer_PINPlayerStuck( entity player, string spawnType )
+{
+
+
+
+}
+
+string function CodeCallback_AutoPlayer_GetLegendSkin( entity player )
+{
+	ItemFlavor character = LoadoutSlot_GetItemFlavor( ToEHI( player ), Loadout_Character() );
+	ItemFlavor skin = LoadoutSlot_GetItemFlavor( ToEHI( player ), Loadout_CharacterSkin( character ) )
+
+	return string( ItemFlavor_GetAsset( skin ) );
+}
+
+void function CodeCallback_AutoPlayer_ScriptedPrimaryObjectiveCallback( bool success )
+{
+	printl( "AUTOPLAYER OBJECTIVE WAS " + string( success ) )
+}
+
+int function CodeCallback_AutoPlayer_GetWinterExpressRoundState()
+{
+
+
+
+
+
+
+
+
+
+
+
+	return -1
+}
+
+vector function CodeCallback_AutoPlayer_GetWinterExpressNextStationPosition()
+{
+
+
+
+
+
+
+
+
+
+
+
+	return <0,0,0>
+}
+
+vector function CodeCallback_AutoPlayer_GetWinterExpressRandomTrainPosition()
+{
+	vector position = <0,0,0>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	return position
+}
+
+array<string> function AutoPlayer_GetNeededAmmoTypes( entity player )
+{
+	array< entity > playerWeapons = player.GetMainWeapons()
+
+	array< string > neededAmmoTypes
+	foreach( entity weapon in playerWeapons )
+	{
+		string ammoType = GetWeaponAmmoTypeFromWeaponEnt( weapon )
+
+		if ( weapon.GetWeaponSettingBool( eWeaponVar.uses_ammo_pool ) )
+		{
+			neededAmmoTypes.append( ammoType )
+		}
+	}
+	return neededAmmoTypes
+}
+
+
+void function ClientCodeCallback_AutoPlayer_RespawnIfChoosing( entity player )
+{
+
+		if ( IsValid( player ) && player.GetPlayerNetBool( "control_IsPlayerOnSpawnSelectScreen" ) && Control_GetValidSpawnWaypointCount() > 0 )
+		{
+			int alliance = AllianceProximity_GetAllianceFromTeam( player.GetTeam() )
+			entity bestSpawnForBot = Control_GetBestSpawnLocationForAlliance( alliance )
+			int respawnChoice = Control_GetRespawnChoiceFromSpawnWaypoint( bestSpawnForBot )
+			Control_SendRespawnChoiceToServer( respawnChoice )
+		}
+
+}
+
+
+#if DEV
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#endif

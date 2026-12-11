@@ -1,0 +1,286 @@
+global function PassiveBatteryPowered_Init
+global function BatteryPowered_GetPassiveRegenDelay
+global function BatteryPowered_GetPassiveRegenRate
+global function IsWattsonBuffsEnabled
+global function GetWattsonUltAccelDurationMod
+
+const float WATTSON_ULTIMATE_ACCEL_DURATION_MOD = 0.5
+const float WATTSON_SHIELD_SIPHON_MAX_DISTANCE = 30 * METERS_TO_INCHES
+const float WATTSON_SHIELD_SIPHON_REPAIR_INTERVAL = 8
+const int WATTSON_SHIELD_SIPHON_REPAIR_AMOUNT = 1
+const float WATTSON_SHIELD_SIPHON_DAMAGED_DELAY = 1.0
+
+const string SIG_BATTERY_POWERED_SHIELD_REGEN_END = "BatteryPowered_ShieldRegen_End"
+
+struct
+{
+
+
+
+
+
+
+
+
+
+
+
+} file
+
+struct
+{
+	float upgradeUltAccelAssistTime					= 10.0
+} tuning
+
+void function PassiveBatteryPowered_Init()
+{
+		RegisterTuningStruct( "tuning", "upgrade_wattson_" )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+
+float function BatteryPowered_GetPassiveRegenDelay( entity player )
+{
+	float result = GetCurrentPlaylistVarFloat( "battery_powered_shield_regen_delay", 6.0 )
+
+	if( IsWattsonBuffsEnabled() )
+	{
+		result = GetCurrentPlaylistVarFloat( "battery_powered_upgraded_shield_regen_delay", 6.0 )
+	}
+
+	return result
+}
+
+float function BatteryPowered_GetPassiveRegenRate( entity player )
+{
+	float result = GetCurrentPlaylistVarFloat( "battery_powered_shield_regen_amount", 1.0 )
+
+	if( IsWattsonBuffsEnabled() )
+	{
+		result = GetCurrentPlaylistVarFloat( "battery_powered_upgraded_shield_regen_amount", 2.0 )
+	}
+
+	return result
+}
+
+bool function IsWattsonBuffsEnabled()
+{
+	return GetCurrentPlaylistVarBool( "wattson_s25_1_buffs_enabled", true )
+}
+
+float function GetWattsonUltAccelDurationMod()
+{
+	return GetCurrentPlaylistVarFloat( "battery_powered_ult_accel_duration_mod", WATTSON_ULTIMATE_ACCEL_DURATION_MOD )
+}
+
+float function GetShieldSiphonMaxDistance()
+{
+	return GetCurrentPlaylistVarFloat( "upgrade_wattson_shield_siphon_max_distance", WATTSON_SHIELD_SIPHON_MAX_DISTANCE )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

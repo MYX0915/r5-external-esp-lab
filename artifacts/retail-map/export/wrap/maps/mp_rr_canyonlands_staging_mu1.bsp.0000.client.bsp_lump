@@ -1,0 +1,2663 @@
+{
+"model_maxs" "36585 38575 14059"
+"model_mins" "-40676 -35091 -11947"
+"world_maxs" "3256 29888 12773"
+"world_mins" "-40676 -10386 -10329"
+"probe_vol_dims" "128 128 64"
+"probe_vol_bounds_mins" "-65535 -65535 -15000"
+"probe_vol_bounds_maxs" "65535 65535 25000"
+"name" "world"
+"lightprobe_voronoi_leafsize" "1"
+"cullLightmappedStaticProps" "0"
+"classname" "worldspawn"
+"musicpostfix" "Waterfront"
+"mapversion" "30"
+}
+{
+"origin" "-13472 114.68000000000029 4385.9000000000015"
+"classname" "info_intermission"
+}
+{
+"model" "*52"
+"cubeMapIndex" "0"
+"mins" "-1067.377930 -1067.377930 -671.999390"
+"maxs" "1067.377930 1067.377686 672.000000"
+"cubemapID" "0"
+"origin" "-7265.5 -3185.0000000000036 1004"
+"target_noRename" "0"
+"target" "env_cubemap_firingrange_mu1_vert_pfa47a5096886e48b9"
+"priority" "10"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDUQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgEBAAAAAAAAAAAAAAAAAACANUq9pzEA1lnO"
+"*coll1" "tkIA1rZCWc4A1qcxSr0A1qcxSr0AKrZCWc4AKlnOtkIAKkq9pzEAKgACAwQGBwIFAwADBwAHAQEGAgAAADAAAAAAEGAACCBgBAAQYAAIIGAAMAAAAAgwcAAYABABEAAQAQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAAEm9tkK2QrZCt0JKvUq9Sr1JvbZCtkK2QrdCSr1KvUq9ANYAKgAqACoAKgHWAdYB1gAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"origin" "-8185.4370382553243 -2351.3480760091497 476.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8067.5128188815579 -2220.3433882930422 476.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7954.4490017021672 -2317.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8072.3732210759335 -2448.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7850.4490017021672 -2421.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7968.3732210759335 -2552.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7522.4490017021672 -2749.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7640.3732210759335 -2880.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7760.3732210759335 -2760.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7642.4490017021672 -2629.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7873.4370382553243 -2663.3480760091497 476.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7755.5128188815579 -2532.3433882930422 476.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7155.5128188815579 -3144.3433882930422 476.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7042.4490017021672 -3241.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7160.3732210759335 -3372.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7273.4370382553243 -3275.3480760091497 476.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7056.3732210759335 -3476.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6938.4490017021672 -3345.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7368.3732210759335 -3164.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7250.4490017021672 -3033.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7354.4490017021672 -2929.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7472.3732210759335 -3060.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7585.4370382553243 -2963.3480760091497 476.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7467.5128188815579 -2832.3433882930422 476.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6551.5128188815579 -3752.3433882930422 476.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6438.4490017021672 -3849.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6556.3732210759335 -3980.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6669.4370382553243 -3883.3480760091497 476.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6452.3732210759335 -4084.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6334.4490017021672 -3953.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6764.3732210759335 -3772.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6646.4490017021672 -3641.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6750.4490017021672 -3537.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6868.3732210759335 -3668.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6981.4370382553243 -3571.3480760091497 476.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6863.5128188815579 -3440.3433882930422 476.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7221.3048451379291 -3308.5115886802068 572.02374809545108"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7103.3806257641627 -3177.5069009640993 572.02281820696135"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7438.1602521719251 -3082.8976150046419 523.99337152773205"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7320.2360327981587 -2951.8929272885343 523.99244163924232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7665.3287749482806 -2853.4998309760267 572.02484830655703"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7547.4045555745142 -2722.4951432599191 572.0239184180673"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6340.3732210759335 -4164.2414665279284 476.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6254.4490017021672 -4065.2367788118208 476.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6334.4490017021672 -3953.2367788118208 588.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6452.3732210759335 -4084.2414665279284 588.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6556.3732210759335 -3980.2414665279284 588.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6438.4490017021672 -3849.2367788118208 588.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6551.5128188815579 -3752.3433882930422 588.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6669.4370382553243 -3883.3480760091497 588.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6764.3732210759335 -3772.2414665279284 588.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6868.3732210759335 -3668.2414665279284 588.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6981.4370382553243 -3571.3480760091497 588.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7056.3732210759335 -3476.2414665279284 588.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7160.3732210759335 -3372.2414665279284 588.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6646.4490017021672 -3641.2367788118208 588.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6750.4490017021672 -3537.2367788118208 588.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6863.5128188815579 -3440.3433882930422 588.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6938.4490017021672 -3345.2367788118208 588.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7042.4490017021672 -3241.2367788118208 588.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7273.4370382553243 -3275.3480760091497 588.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7155.5128188815579 -3144.3433882930422 588.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7250.4490017021672 -3033.2367788118208 588.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7368.3732210759335 -3164.2414665279284 588.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7585.4370382553243 -2963.3480760091497 588.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7467.5128188815579 -2832.3433882930422 588.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7640.3732210759335 -2880.2414665279284 588.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7522.4490017021672 -2749.2367788118208 588.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7642.4490017021672 -2629.2367788118208 588.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7755.5128188815579 -2532.3433882930422 588.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7850.4490017021672 -2421.2367788118208 588.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7954.4490017021672 -2317.2367788118208 588.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8067.5128188815579 -2220.3433882930422 588.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8185.4370382553243 -2351.3480760091497 588.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8072.3732210759335 -2448.2414665279284 588.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7968.3732210759335 -2552.2414665279284 588.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7873.4370382553243 -2663.3480760091497 588.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7760.3732210759335 -2760.2414665279284 588.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8377.4370382553243 -2175.3480760091497 828.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8377.4370382553243 -2175.3480760091497 716.01567104639344"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8264.3732210759335 -2272.2414665279284 716.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8264.3732210759335 -2272.2414665279284 828.01532340091671"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8259.5128188815579 -2044.3433882930422 828.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8259.5128188815579 -2044.3433882930422 716.0147411579037"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8146.4490017021672 -2141.2367788118208 828.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8146.4490017021672 -2141.2367788118208 716.01439351242698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8221.3101899344692 -2187.6581615281775 733.59165998948447"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7870.9461158775048 -2526.488967770425 900.99536956187285"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7606.9086559213465 -2794.3234031383727 900.99547700167068"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7334.1552658897526 -3066.4422177170745 900.99591913390259"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7053.0361673848784 -3339.0096902949153 902.58159470573173"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6862.2341152080262 -3540.2180199264276 901.25982844556711"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6319.1277160686368 -4087.7181047215308 476.7622885850933"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6542.636582362662 -3711.1278270163275 476.01551250795364"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6649.611231507879 -3823.1956408797778 476.01654317405337"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8221.3101899344692 -2187.6581615281775 829.59165998948447"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6319.1277160686368 -4087.7181047215308 572.7622885850933"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6862.2341152080262 -3540.2180199264276 725.25982844556711"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7053.0361673848784 -3339.0096902949153 726.58159470573173"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7334.1552658897526 -3066.4422177170745 724.99591913390259"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7606.9086559213465 -2794.3234031383727 724.99547700167068"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7870.9461158775048 -2526.488967770425 724.99536956187285"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6862.2341152080262 -3540.2180199264276 501.25982844556711"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7053.0361673848784 -3339.0096902949153 502.58159470573173"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7270.1552658897526 -3114.4422177170745 452.99591913390213"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7514.3607472432195 -2900.585609388454 508.01682312323101"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7870.9461158775048 -2526.488967770425 500.9953695618733"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6321.2020909486564 -3975.5814750520294 754.64201057420905"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6435.9877058242892 -4090.3635391050921 753.71286723991261"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8200.2354381172772 -2326.3513310308153 558.17349185198418"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-8085.4498232416445 -2211.5692669777527 559.10263518628108"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4549.2581972941143 3081.4772240917264 296"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4581.2581951034872 3049.4772219010997 296"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4517.2581951034872 3049.4772262823535 296"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4549.2581994847415 3113.4772240917264 296"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4517.2582016753677 3145.4772262823531 296"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4581.2582016753677 3145.4772219010997 296"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4409.2582021622529 2598.4771948876 296"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4377.2581826928417 2566.4772143570235 296"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4377.2582216316769 2630.4772143570117 296"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4805.2582928191659 2737.4772240916418 160"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4837.2582327867867 2705.4771640593754 160"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4773.2582327868986 2705.477284124021 160"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3878.0369766702288 3151.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3878.0369766702288 3044.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4019.0369766702288 3151.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4019.0369766702288 3044.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3946.0145270129665 3100.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4169.0369766702288 3044.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4169.0369766702288 3151.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4096.0145270129669 3100.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4318.0369766702288 3044.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4318.0369766702288 3151.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4245.0145270129669 3100.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4464.0369766702288 3044.8419329873782 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4464.0369766702288 3151.8419329873782 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4391.0145270129669 3100.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4464.0369766702288 2797.8419329873782 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4464.0369766702288 2904.8419329873782 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4391.0145270129669 2853.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4318.0369766702288 2797.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4318.0369766702288 2904.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4245.0145270129669 2853.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4169.0369766702288 2904.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4169.0369766702288 2797.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4096.0145270129669 2853.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4019.0369766702288 2904.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4019.0369766702288 2797.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3946.0145270129669 2853.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3878.0369766702288 2904.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3878.0369766702288 2797.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3946.0145270129669 2973.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4096.0145270129669 2973.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4245.0145270129669 2973.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4391.0145270129669 2973.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3946.0145270129669 2724.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4096.0145270129669 2724.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4245.0145270129669 2724.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4391.0145270129669 2724.9484066509135 279.99955482282837"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4465.0369766702288 2662.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4319.0369766702288 2662.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4170.0369766702288 2662.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4020.0369766702288 2662.8419329873777 279.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4463.0369766702288 2904.8419329873782 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4317.0369766702288 2904.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4390.0145270129669 2853.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4463.0369766702288 2797.8419329873782 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4317.0369766702288 2797.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4390.0145270129669 2724.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4464.0369766702288 2662.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4244.0145270129669 2853.9484066509135 214.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3877.0369766702288 3151.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3877.0369766702288 3044.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4018.0369766702288 3151.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4018.0369766702288 3044.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3945.0145270129665 3100.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4168.0369766702288 3044.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4168.0369766702288 3151.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4095.0145270129669 3100.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4317.0369766702288 3044.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4317.0369766702288 3151.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4244.0145270129669 3100.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4463.0369766702288 3044.8419329873782 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4463.0369766702288 3151.8419329873782 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4390.0145270129669 3100.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4168.0369766702288 2904.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4168.0369766702288 2797.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4095.0145270129669 2853.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4018.0369766702288 2904.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4018.0369766702288 2797.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3945.0145270129669 2853.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3877.0369766702288 2904.8419329873777 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3945.0145270129669 2973.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4095.0145270129669 2973.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4244.0145270129669 2973.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4390.0145270129669 2973.9484066509135 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4678.0145270129669 2853.948406650914 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4751.0369766702288 2797.8419329873782 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4751.0369766702288 2904.8419329873782 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4605.0369766702288 2904.8419329873782 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4752.0369766702288 2662.8419329873782 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4606.0369766702288 2662.8419329873782 146.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4678.0145270129669 2724.948406650914 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4532.0145270129669 2724.948406650914 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4532.0145270129669 2853.948406650914 146.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4336.7875690402116 3209.8927561654577 268.26846355217577"
+"classname" "info_lightprobe"
+}
+{
+"model" "*56"
+"cubeMapIndex" "11"
+"mins" "-508.000000 -316.000000 -188.000000"
+"maxs" "508.000000 316.000000 188.000000"
+"cubemapID" "11"
+"origin" "-4297.2582027706849 2913.4772240917227 268"
+"target_noRename" "1"
+"target" "env_cubemap_fort"
+"priority" "10"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAEAAACAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDQQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAKBwEBAAAAQwAAAAAAAAAAAACANAChALEA0QCh"
+"*coll1" "ALEALwChAE8ALwChAE8A0QBfANgA0QBfAE8A0QBfAE8ALwBfANgALwA4ALEA0QA4ALEALwABAwQFBwAIAQIGAwAFCAEHAgQHCAAAAABQAAAAEEBgACBwYAE4UCAAKAAgASAwIAIYACAAQAAAAAAQcAAcADACDAAQ"
+"*coll2" "AgAQcAAIGDAIBgABAAC8wwAAAMMAANjCAAAANAC+AKIA2AC+AKIAKAC+AF4AKAC+AF4A2ABCAKIA2ABCAF4A2ABCAF4AKABCAKIAKAABAwQFBwAEAQIGAwADBAEHAgAAAFAAAAAAEHAADAAwAAgYMAEUABABDAAQ"
+"*coll3" "AgAQcAAAAAAAAAAAAAAAAAAAAAAAAAAAAMEAgQB/AH8AfwDDAIEAgQCxALEATwBPAE8ADwCxALEA0QDRAC8ALwAvAPkA0QDRAAAAAAAnAACIAAAAEQAAAA=="
+}
+{
+"origin" "-3165.6558869177215 -2098.6382373024935 168"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3165.6558853687147 -2143.8930712984325 168"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3120.4010529217826 -2098.6382357534862 168"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3321.2193776170084 -2101.4666632654826 32.000000000000007"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3366.4742116129473 -2101.466663265483 32.000000000000007"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3321.2193776170084 -2146.721497261422 32.000000000000007"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2809.2740622291712 -2302.284994931239 32.000000000000014"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2854.5288962251102 -2302.2849995782599 32.000000000000014"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2809.2740575821499 -2347.5398289271775 32.000000000000014"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2786.6466475547122 -2279.6575756097591 32.000000000000014"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2741.3918135587737 -2279.6575709627377 32.000000000000014"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2786.6466522017336 -2234.4027416138201 32.000000000000014"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2991.0005127391491 -1561.9441911564061 32"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2991.0005142881564 -1516.6893571604669 32"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3036.2553467350881 -1561.9441927054131 32"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2968.373094966676 -1584.5716073798719 32"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2968.3730934176692 -1629.8264413758109 32"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2923.1182609707371 -1584.5716058308649 32"
+"classname" "info_lightprobe"
+}
+{
+"model" "*58"
+"cubeMapIndex" "8"
+"mins" "-359.563721 -540.936523 -69.500000"
+"maxs" "359.563721 540.936768 69.500000"
+"cubemapID" "8"
+"origin" "-3066.3073829992572 -2022.2707037725881 45.5"
+"target_noRename" "1"
+"target" "env_cubemap_bldg_double_01_lower"
+"priority" "10"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAACAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAADUQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgEBAACAPwAAN0MAAAAAAACANJGmkQCg7nz/"
+"*coll1" "fFmg7qRZVP+g7rkAaaag7rkAaaZgEaRZVP9gEXz/fFlgEZGmkQBgEQACAwQGBwEGAgIFAwADBwAHAQAAADAAAAAAEGAACCBgBAAQYAAIIGAAMAAAAAgwcAAYABABEAAQAQgAEAgGAQEAAADAAAA4wwAAAAAAAIA0"
+"*coll2" "nKZkAKDuh/9PWaDuJ1mv/6DuPADEpqDuPADEpmARJ1mv/2ARh/9PWWARnKZkAGARAAIDBAYHAQYCAgUDAAMHAAcBAAAAMAAAAAAQYAAIIGAEABBgAAggYAAwAAAACDBwABgAEAEQABABCAAQAAAAAAAAAAAAAAAA"
+"*coll3" "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaNMN0/Is8izzLFQsDtMO0xTqYrydQ51DnkOoFWO8Y7xQ91D3sAiwCLAIsAhQ91D3AAAAAAAgAACIAAAAEQAAAA=="
+}
+{
+"model" "*59"
+"cubeMapIndex" "7"
+"mins" "-353.906982 -353.906860 -109.500000"
+"maxs" "353.906738 353.906982 109.500000"
+"cubemapID" "7"
+"origin" "-3067.0144897804439 -1840.897814398239 224.5"
+"target_noRename" "1"
+"target" "env_cubemap_bldg_double_01_upper"
+"priority" "11"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAEAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDQQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgEBAAAAAAAAAAAAAAAAAACANIanFwCg5On/"
+"*coll1" "elig5HpY6f+g5BcAhqeg5BcAhqdgG3pY6f9gG+n/elhgG4anFwBgGwACAwQGBwEGAgIFAwADBwAHAQAAADAAAAAAEGAACCBgBAAQYAAIIGAAMAAAAAgwcAAYABABEAAQAQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAAIWnelh6WHpYe1iGp4anhqeFp3pYelh6WHtYhqeGp4anoORgG2AbYBtgG6DkoOSg5AAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"origin" "-3241.1554397408408 -1843.8781692958623 151.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3150.7051856935809 -1825.4022304306229 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3226.3656112805415 -1749.7418048436625 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3328.896094552591 -1852.2722881157119 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3253.2356689656303 -1927.9327137026723 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3077.8731872313665 -1753.9844455307818 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3153.5336128183271 -1678.3240199438212 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3065.792958006577 -1669.9299011239716 151.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3051.0031295462777 -1575.7935366717716 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2975.3427039593171 -1651.4539622587322 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2907.4604529654089 -1924.3971797967397 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2983.1208785523695 -1848.7367542097791 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2804.9299696933595 -1821.8666965246903 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2880.5903952803201 -1746.2062709377296 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2895.3802237406189 -1840.3426353899297 151.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3082.8229346996723 -2098.3454479686302 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3158.4833602866329 -2022.6850223816698 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3070.7427054748828 -2014.2909035618204 151.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2980.2924514276228 -1995.814964696581 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3055.9528770145835 -1920.1545391096204 151.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2906.7533461842222 -1923.690073015553 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2982.4137717711828 -1848.0296474285924 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2804.2228629121728 -1821.1595897435036 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2879.8832884991334 -1745.499164156543 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2894.6731169594323 -1839.635528608743 9.9995548228284044"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3075.0447601066203 -2113.1946903735479 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3150.7051856935809 -2037.5342647865873 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3062.9645308818308 -2029.1401459667379 9.9995548228284044"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2972.5142768345709 -2010.6642071014985 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3048.1747024215315 -1935.0037815145379 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3252.5285621844441 -1927.2256069214859 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3328.1889877714043 -1851.5651813345253 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3240.4483329596542 -1843.1710625146759 9.9995548228284044"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3149.9980789123947 -1824.6951236494365 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3225.6585044993553 -1749.0346980624759 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3152.8265060371409 -1677.6169131626345 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3077.1660804501803 -1753.2773387495949 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3065.0858512253903 -1669.2227943427852 9.9995548228284044"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3050.2960227650915 -1575.0864298905851 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2974.6355971781309 -1650.7468554775458 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2908.1675597465951 -2285.7287449830656 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2983.8279853335557 -2210.0683193961049 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2805.6370764745457 -2183.1982617110161 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2881.2975020615063 -2107.5378361240555 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2896.0873305218051 -2201.6742005762553 9.9995548228284044"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3083.5300414808589 -2459.6770131549561 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3159.1904670678196 -2384.0165875679954 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3071.449812256069 -2375.6224687481463 9.9995548228284044"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2980.9995582088095 -2357.1465298829066 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3056.6599837957701 -2281.486104295946 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3253.942775746817 -2289.2642788889984 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3329.6032013337772 -2213.6038533020378 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3241.8625465220271 -2205.2097344821882 9.9995548228284044"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3151.4122924747676 -2186.733795616949 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3227.0727180617282 -2111.0733700299884 9.9990382564631979"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3308.560923441737 -2136.1810154264817 55.278516819820311"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2822.2560846711813 -2267.2445392767959 56.61393737406938"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3002.7362053497877 -1598.2916505897119 57.72294564213999"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3130.8767870757652 -2086.0426678798449 190.55756278613975"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2822.8261168269619 -1671.2306092039098 179.92815173865199"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2895.7601308817661 -1598.1961694488618 181.46101434922241"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2733.477458330005 -2122.8825974637771 43.446276866277216"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2806.4114723848093 -2049.8481577087291 44.979139476847621"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3147.2815008224488 -1508.1945046397823 181.8773457922664"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3219.782485597616 -1580.4742697452211 181.09682264208612"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3328.9024085230676 -1690.4221456855521 181.33785090066064"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3401.4033932982347 -1762.7019107909912 180.5573277504804"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3328.4153866784573 -1993.2425772979616 182.5374022875946"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3401.0354735764317 -1920.4985653981296 182.50540959911362"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5079.0868395535144 -739.57900660693747 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5079.0868426515281 -694.32417261099852 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5124.3416735494529 -739.57900970495166 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5056.4594210065379 -762.20642205589991 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5056.4594179085234 -807.46125605183886 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5011.2045870105985 -762.20641895788572 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5519.6143814408742 -497.04135656722156 232.00000000000003"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5564.8692154368055 -497.04138410113586 232.00000000000003"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5519.6143539069599 -542.29619056315221 232.00000000000003"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5141.3121687515786 -315.31487034853603 96"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5141.3122536501041 -270.0600363526766 96"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5186.567002747438 -315.31495524706128 96"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5503.9565535166421 -1263.9594462027308 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5579.6169791036027 -1188.2990206157701 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5404.2544973693384 -1164.2573900554275 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5479.9149229562991 -1088.5969644684669 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5491.8763242918521 -1179.9049017959208 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5373.8489057783172 -982.53094729048473 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5298.1884801913566 -1058.1913728774452 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5385.8103071138703 -1073.8388846179387 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5268.489995381522 -877.1720368936891 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5192.8295697945614 -952.83246248064972 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5280.4513967170742 -968.47997422114292 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5165.2524053282859 -773.93444684045312 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5089.5919797413253 -849.59487242741375 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5177.2138066638381 -865.24238416790695 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5339.9077802813626 -599.27907188737584 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5264.247354694402 -674.93949747433658 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5351.8691816169157 -690.58700921482978 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5443.1453703345987 -702.51666194061181 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5367.4849447476381 -778.17708752757244 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5455.1067716701518 -793.82459926806564 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5472.8438551444342 -883.53599792436808 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5548.5042807313948 -807.87557233740745 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5560.465682066947 -899.18350966486139 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5578.909872322416 -989.60201510235015 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5654.5702979093767 -913.94158951538975 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5666.5316992449298 -1005.2495268428436 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5678.6119284697188 -1089.3040712496536 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5754.2723540566794 -1013.643645662693 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5581.6788855025434 -1090.1023405852293 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5475.6128683245615 -984.03632340724698 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5370.2539579277664 -878.67741301045135 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5267.0163678745303 -775.43982295721537 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5757.7484740179943 -914.03275206977901 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5651.6824568400116 -807.9667348917967 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5546.3235464432164 -702.60782449500107 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5443.0859563899803 -599.37023444176521 215.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5434.6600889603606 -503.1125496460055 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5537.8976790135966 -606.35013969924148 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5643.2565894103918 -711.70905009603712 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5749.3226065883737 -817.77506727401931 215.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5264.9544614755887 -675.6466042555229 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5368.1920515288248 -778.88419430875899 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5352.5762883981024 -691.29411599601633 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5340.6148870625493 -599.98617866856239 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5443.8524771157854 -703.22376872179836 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5443.793063171167 -600.07734122295176 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5435.3671957415472 -503.81965642719194 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5455.8138784513385 -794.53170604925231 150.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5504.6636602978288 -1264.6665529839172 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5580.3240858847894 -1189.0061273969568 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5404.9616041505251 -1164.964496836614 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5480.6220297374857 -1089.3040712496534 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5492.5834310730388 -1180.6120085771072 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5374.5560125595039 -983.23805407167129 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5298.8955869725432 -1058.8984796586319 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5386.517413895057 -1074.5459913991251 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5269.1971021627078 -877.87914367487565 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5193.5366765757481 -953.53956926183616 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5281.1585034982609 -969.18708100232948 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5165.9595121094726 -774.64155362163956 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5090.299086522512 -850.30197920860019 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5177.9209134450248 -865.9494909490935 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5473.5509619256209 -884.24310470555463 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5549.2113875125815 -808.58267911859411 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5561.1727888481337 -899.89061644604794 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5579.6169791036027 -990.30912188353682 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5655.2774046905633 -914.64869629657619 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5667.2388060261155 -1005.95663362403 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5679.3190352509055 -1090.01117803084 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5582.38599228373 -1090.8094473664157 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5476.3199751057482 -984.74343018843365 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5370.9610647089521 -879.38451979163801 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5267.7234746557169 -776.14692973840192 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5148.9295354163769 -487.64736301429048 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5136.9681340808238 -396.33942568683665 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5061.3077084938632 -471.99985127379716 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5164.5452985470993 -575.23744132703314 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5231.7204427598217 -300.17290344546609 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5334.9580328130578 -403.41049349870229 82.999038256463194"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5240.1463101894415 -396.43058824122591 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5343.3839002426776 -499.66817829446188 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5252.167125469613 -590.88495306752645 82.999554822828401"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5138.5227680558 -980.62192218725124 204.26846355217577"
+"classname" "info_lightprobe"
+}
+{
+"model" "*63"
+"cubeMapIndex" "11"
+"mins" "-436.991699 -582.656006 -188.000000"
+"maxs" "436.992188 582.655945 188.000000"
+"cubemapID" "11"
+"origin" "-5411.4270228386731 -798.97597235408944 204"
+"target_noRename" "1"
+"target" "env_cubemap_fort"
+"priority" "10"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAACAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAADUQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgABAABTQwAAskMAANjCAAAANLmO/RMA2A/s"
+"*coll1" "VHEA2P9wZOwA2KgTDo8A2KgTDo8AKP9wZOwAKA/sVHEAKLmO/RMAKAABAwQFBwEGAgIFAwADBwAHAQAAAFAAAAAAEHAACDBwABgAEAEQABABCAAQAgAQcAoHAQEAAAAAAAC2wgAAAAAAAIA0wZI72QDRwZI72QAv"
+"*coll2" "wZJjEAAvwZJjEADRhv0pewDRQG1wCwDR5uYWhQDR5uYWhQAvQG1wCwAvhv0pewAvAAEDAAQGAQcJBAkFBQgGAAYBAgkDAAAAAFAAAAAQMGAAGFBgATgAIAAocGADABBgAwAQYABAAAAAABBwABQAMAIYABACEAAQ"
+"*coll3" "AQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAADv5gyZ82nzagNqA2YclhyUMQK7fUSNRI1Ug1Miy3LLeA6IDogBeAF4D8gBeA6IDoAAAAAAAdAACIAAAAEQAAAA=="
+}
+{
+"origin" "-4432.7457552104361 -107.50286182962159 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4432.7457567594429 -62.248027833682585 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4478.0005892063746 -107.50286337862866 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4410.1183374379625 -130.13027805308758 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4410.1183358889557 -175.38511204902656 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4364.863503442024 -130.13027650408048 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3736.9526188725595 -90.532644693037227 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3736.9526188725599 -45.27781069709819 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3782.2074528684989 -90.532644693037327 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4444.0587451018382 1120.0345718740748 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4489.3135790977767 1120.0345703250675 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4444.0587435528305 1074.7797378781356 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4749.5290637394519 814.56463156662051 96"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4704.2742297435125 814.56463311562754 96"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4749.5290652884587 859.81946556255957 96"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4772.1564799629177 791.9372137941474 96"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4817.4113139588562 791.93721224514036 96"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4772.15647841391 746.68237979820844 96"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4794.0771129234572 253.82891082988897 95.999999999999986"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4794.077114472464 299.08374482582798 95.999999999999986"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4839.3319469193957 253.82890928088193 95.999999999999986"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4771.4496951509836 231.20149460642301 95.999999999999986"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4771.4496936019768 185.946660610484 95.999999999999986"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-4726.1948611550451 231.20149615543005 95.999999999999986"
+"classname" "info_lightprobe"
+}
+{
+"model" "*65"
+"cubeMapIndex" "10"
+"mins" "-678.822754 -905.096863 -320.000000"
+"maxs" "678.822021 905.096802 320.000000"
+"cubemapID" "10"
+"origin" "-4288.4958156267512 330.90321614173598 108"
+"target_noRename" "1"
+"target" "env_cubemap_belfry"
+"priority" "10"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAAAAAgAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAADUQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAOCQIBAAAAAAAANcMAAAAAAAAANSar8CEA2Car"
+"*coll1" "8CEAGSarkTg7IiarkTgA2BfNgloA2NpUvtIA2JknfaUA2Ps537cAKMNBp78AKP+5akcAKDiyoz8AKBfNgloAGdpUvtIAGZknfaUAGQACAwAEBgcJCgQLBQgLCQENCgYMBwAGAQMKCwAA8AAAAAAQYAAIIGAAEDBg"
+"*coll2" "ABhQYAAoACABQAAgAFiAIAAgsGABOAAgATgAIAAwcGABABBgATAAIAEAYGAAKAAgAQAQYABQAAAHCCBgABBQYAAgACABGCAgABAAIAEIACAAAAAABBgAMAwIAQEAADTCAMAHRAAAAAAAAIA0baUEAACw8P+GWgCw"
+"*coll3" "cloEAACw8P+BpQCwwdmwywBQQzQzJgBQtSTBNQBQMso/2wBQ8P+GWgAybaUEAAAy8P+BpQAycloEAAAyAAEDBAUHBggHBAoFAggFAgsDAwQJAAkBAHAAAAAQgGABMAAgARCAYAAoICABMAAgAABQYAEQQGABEAAg"
+"*coll4" "AFAAAAAAEHAAIAAQAiAAEAIAEHAAFAAwAgQAMAAAAAAlqxbN2lTaVNtUmicmqyar3I6gFiNxI3HiQyRx3Y7djgDYANgAKAAoACgAKADYANgAAAAAADsAAIgAAAARAAAA"
+}
+{
+"origin" "-5629.2159114099031 2016.7232303649687 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5674.4707454058425 2016.7232303649687 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5629.2159114099031 1971.4683963690297 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5094.6432668337884 1991.2673042415329 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5094.643157499363 2036.52213823734 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5139.8981008295959 1991.2674135759582 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5298.2899397508563 2556.9528092552323 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5298.2899412998631 2602.2076432511712 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5343.5447737467948 2556.952807706225 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5275.6625219783828 2534.325393031766 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5275.6625204293759 2489.070559035827 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5230.4076879824443 2534.3253945807733 232"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5297.5829152875731 1999.0456486749711 368"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5252.3280812917792 1999.0455339457492 368"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5297.5828005583508 2044.3004826707647 368"
+"classname" "info_lightprobe"
+}
+{
+"model" "*70"
+"cubeMapIndex" "8"
+"mins" "-359.563965 -540.936646 -69.500000"
+"maxs" "359.563477 540.936768 69.500000"
+"cubemapID" "8"
+"origin" "-5374.3039167921543 2095.919189857862 245.5"
+"target_noRename" "1"
+"target" "env_cubemap_bldg_double_01_lower"
+"priority" "10"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAACAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAADUQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgEBAACAPwAAN0MAAAAAAACANJGmkQCg7nz/"
+"*coll1" "fFmg7qRZVP+g7rkAaaag7rkAaaZgEaRZVP9gEXz/fFlgEZGmkQBgEQACAwQGBwEGAgIFAwADBwAHAQAAADAAAAAAEGAACCBgBAAQYAAIIGAAMAAAAAgwcAAYABABEAAQAQgAEAgGAQEAAADAAAA4wwAAAAAAAIA0"
+"*coll2" "nKZkAKDuh/9PWaDuJ1mv/6DuPADEpqDuPADEpmARJ1mv/2ARh/9PWWARnKZkAGARAAIDBAYHAQYCAgUDAAMHAAcBAAAAMAAAAAAQYAAIIGAEABBgAAggYAAwAAAACDBwABgAEAEQABABCAAQAAAAAAAAAAAAAAAA"
+"*coll3" "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaNMN0/Is8izzLFQsDtMO0xTqYrydQ51DnkOoFWO8Y7xQ91D3sAiwCLAIsAhQ91D3AAAAAAAgAACIAAAAEQAAAA=="
+}
+{
+"model" "*71"
+"cubeMapIndex" "7"
+"mins" "-353.906738 -353.906860 -109.500000"
+"maxs" "353.907227 353.906982 109.500000"
+"cubemapID" "7"
+"origin" "-5375.0110235733418 2277.2920792322111 424.5"
+"target_noRename" "1"
+"target" "env_cubemap_bldg_double_01_upper"
+"priority" "11"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAEAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDQQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgEBAAAAAAAAAAAAAAAAAACANIanFwCg5On/"
+"*coll1" "elig5HpY6f+g5BcAhqeg5BcAhqdgG3pY6f9gG+n/elhgG4anFwBgGwACAwQGBwEGAgIFAwADBwAHAQAAADAAAAAAEGAACCBgBAAQYAAIIGAAMAAAAAgwcAAYABABEAAQAQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAAIWnelh6WHpYe1iGp4anhqeFp3pYelh6WHtYhqeGp4anoORgG2AbYBtgG6DkoOSg5AAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"origin" "-5549.1519735337351 2274.3117243345932 351.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5458.7017194864757 2292.7876631998324 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5534.3621450734363 2368.4480887867931 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5636.8926283454857 2265.9176055147436 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5561.2322027585242 2190.257179927783 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5385.8697210242608 2364.205448099674 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5461.5301466112214 2439.8658736866346 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5373.7894917994709 2448.2599925064837 351.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5358.999663339172 2542.396356958684 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5283.3392377522114 2466.7359313717234 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5215.4569867583032 2193.7927138337159 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5291.1174123452638 2269.4531394206765 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5112.9265034862538 2296.3231971057653 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5188.5869290732144 2371.9836226927259 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5203.3767575335132 2277.8472582405261 351.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5390.8194684925666 2019.8444456618251 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5466.4798940795272 2095.504871248786 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5378.7392392677766 2103.8989900686352 351.99955482282843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5288.2889852205171 2122.3749289338748 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5363.9494108074778 2198.035354520835 351.99903825646322"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5214.7498799771165 2194.4998206149025 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5290.4103055640771 2270.1602462018632 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5112.2193967050671 2297.030303886952 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5187.8798222920277 2372.6907294739126 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5202.6696507523266 2278.5543650217123 209.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5383.0412938995141 2004.9952032569076 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5458.7017194864757 2080.6556288438683 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5370.9610646747251 2089.0497476637174 209.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5280.5108106274656 2107.5256865289571 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5356.1712362144262 2183.1861121159177 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5560.5250959773384 2190.9642867089697 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5636.1855215642991 2266.6247122959303 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5548.4448667525485 2275.0188311157794 209.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5457.994612705289 2293.4947699810191 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5533.6550382922496 2369.1551955679797 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5460.8230398300348 2440.5729804678208 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5385.1626142430741 2364.9125548808606 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5373.0823850182842 2448.9670992876704 209.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5358.2925565579853 2543.1034637398702 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5282.6321309710247 2467.44303815291 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5216.1640935394889 1832.46114864739 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5291.8245191264496 1908.1215742343506 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5113.6336102674395 1934.9916319194394 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5189.2940358544001 2010.6520575064001 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5204.0838643146999 1916.5156930542 209.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5391.5265752737532 1658.5128804754993 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5467.1870008607139 1734.1733060624599 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5379.4463460489633 1742.5674248823093 209.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5288.9960920017038 1761.0433637475489 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5364.6565175886644 1836.7037893345093 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5561.9393095397108 1828.9256147414571 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5637.5997351266715 1904.586040328418 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5549.8590803149209 1912.9801591482674 209.9995548228284"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5459.4088262676614 1931.4560980135068 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5535.0692518546221 2007.1165236004672 209.99903825646319"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-498.40106824347851 -763.63937888005 -35.59106765957717"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-409.41473009976249 -858.40968184614201 -35.737011098473879"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-1954.2651121546078 -1036.4421194880124 17.063908769334873"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2046.382713256847 -1127.6485571918902 7.2795698270549067"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-1162.8648056369391 1169.3428643280884 -39.732865237163338"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-1169.9271577293916 1039.5493504314261 -37.792006334725201"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-10848.176069338677 -312.42777043502247 1672.0008709495341"
+"classname" "info_lightprobe"
+}
+{
+"model" "*87"
+"cubeMapIndex" "9"
+"mins" "-784.000000 -366.000000 -326.000000"
+"maxs" "784.000000 366.000000 326.000122"
+"cubemapID" "9"
+"origin" "-11502.787408303833 -511.78198510956577 1844.8588196459077"
+"target_noRename" "1"
+"target" "env_cubemap_spawn_chamber"
+"priority" "11"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAADUQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgABAAAAAAAAAAAAAAAAAAAANQCeQNJA1wCe"
+"*coll1" "QNLAKACewC3AKACewC1A1wBiQNJA1wBiwC1A1wBiwC3AKABiQNLAKAABAwQFBwAEAQIGAwADBAEHAgAAAFAAAAAAEHAADAAwAAgYMAEUABABDAAQAgAQcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAAACeAGIAYgBiAGIAngCeAJ5A0sAtwC3ALcAtQNJA0kDSQNfAKMAowCjBKEDXQNdA1wAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"origin" "-10848.176374514458 1735.5658285029658 1672.0018475120341"
+"classname" "info_lightprobe"
+}
+{
+"model" "*88"
+"cubeMapIndex" "9"
+"mins" "-784.000000 -366.000000 -326.000000"
+"maxs" "784.000000 366.000000 326.000122"
+"cubemapID" "9"
+"origin" "-11502.787713479614 1536.2116138284223 1844.8597962084077"
+"target_noRename" "1"
+"target" "env_cubemap_spawn_chamber"
+"priority" "11"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAADUQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgABAAAAAAAAAAAAAAAAAAAANQCeQNJA1wCe"
+"*coll1" "QNLAKACewC3AKACewC1A1wBiQNJA1wBiwC1A1wBiwC3AKABiQNLAKAABAwQFBwAEAQIGAwADBAEHAgAAAFAAAAAAEHAADAAwAAgYMAEUABABDAAQAgAQcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAAACeAGIAYgBiAGIAngCeAJ5A0sAtwC3ALcAtQNJA0kDSQNfAKMAowCjBKEDXQNdA1wAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"origin" "-10848.176069338677 711.57222956497753 1672.0008709495341"
+"classname" "info_lightprobe"
+}
+{
+"model" "*89"
+"cubeMapIndex" "9"
+"mins" "-784.000000 -366.000000 -326.000000"
+"maxs" "784.000000 366.000000 326.000122"
+"cubemapID" "9"
+"origin" "-11502.787408303833 512.21801489043412 1844.8588196459077"
+"target_noRename" "1"
+"target" "env_cubemap_spawn_chamber"
+"priority" "11"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAADUQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgABAAAAAAAAAAAAAAAAAAAANQCeQNJA1wCe"
+"*coll1" "QNLAKACewC3AKACewC1A1wBiQNJA1wBiwC1A1wBiwC3AKABiQNLAKAABAwQFBwAEAQIGAwADBAEHAgAAAFAAAAAAEHAADAAwAAgYMAEUABABDAAQAgAQcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAAACeAGIAYgBiAGIAngCeAJ5A0sAtwC3ALcAtQNJA0kDSQNfAKMAowCjBKEDXQNdA1wAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"min_fade_time" "1.0"
+"directional_half_angle" "90"
+"directional" "0"
+"auto_force_value" "0"
+"scale" "5"
+"angles" "39.945399503844506 -179.30438819146391 0.44663554410921841"
+"origin" "5079 6405.3299999999999 19439.599999999999"
+"spawnflags" "1"
+"auto_speed" "0.05"
+"auto_min" "0.75"
+"auto_max" "4.5"
+"auto_compensation" "-0.4"
+"classname" "env_exposure"
+}
+{
+"origin" "-39508 20046 4791"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-39482.410000000003 20380.52 4799.0001000000002"
+"classname" "info_lightprobe"
+}
+{
+"model" "*91"
+"cubeMapIndex" "1"
+"mins" "-1219.000000 -1241.000000 -1055.000000"
+"maxs" "1219.000000 1241.000000 1055.000000"
+"cubemapID" "1"
+"origin" "-39517 20569 4657"
+"target_noRename" "0"
+"target" "env_character_select_pfac14752e2d553cfd"
+"priority" "10"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDUQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgABAAAAAAAAAAAAAAAAAACANdCzcLIQvtCz"
+"*coll1" "cLLwQdCzkE3wQdCzkE0QvjBMcLIQvjBMkE0QvjBMkE3wQTBMcLLwQQABAwQFBwAEAQIGAwADBAEHAgAAAFAAAAAAEHAADAAwAAgYMAEUABABDAAQAgAQcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAANCzMEwwTDBMMEzQs9Cz0LNwspBNkE2QTZBNcLJwsnCyEL7wQfBB8EHwQRC+EL4QvgAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"model" "*20"
+"origin" "-39507 20641 5024"
+"priority" "0"
+"target" "exposure_character_select_pfac14752e2d553cfd"
+"classname" "exposure_volume"
+}
+{
+"spawnflags" "0"
+"min_fade_time" "1.0"
+"directional_half_angle" "90"
+"directional" "0"
+"auto_speed" "0.1"
+"auto_force_value" "0"
+"scale" "1"
+"angles" "88.72311912971125 90 0"
+"origin" "-39587.873520373709 20295.994225887483 4833.001405068715"
+"targetname" "exposure_character_select_pfac14752e2d553cfd"
+"auto_min" ".25"
+"auto_max" "3"
+"auto_compensation" "-.60"
+"classname" "env_exposure"
+}
+{
+"model" "*92"
+"cubeMapIndex" "2"
+"mins" "-1504.000000 -1504.000000 -928.000000"
+"maxs" "1504.000000 1504.000000 928.000000"
+"cubemapID" "2"
+"origin" "-34209 20599 5107"
+"target_noRename" "0"
+"target" "envmap_victory_room_pfb3238f945136ac17"
+"priority" "3"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDUQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgABAAAAAAAAAAAAAAAAAACANQCiAKIAxgCi"
+"*coll1" "AKIAOgCiAF4AOgCiAF4AxgBeAKIAxgBeAF4AxgBeAF4AOgBeAKIAOgABAwQFBwAEAQIGAwADBAEHAgAAAFAAAAAAEHAADAAwAAgYMAEUABABDAAQAgAQcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAAACiAF4AXgBeAF4AogCiAKIAogBeAF4AXgBeAKIAogCiAMYAOgA6ADoAOgDGAMYAxgAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"origin" "-23328 22735.999999999989 4916"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-23328 25295.999999999989 4916"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-23328 27855.999999999989 4916"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-23128.316999999999 25285.55999999999 6420.3999999999996"
+"classname" "info_lightprobe"
+}
+{
+"model" "*93"
+"cubeMapIndex" "3"
+"mins" "-1306.000000 -4276.500000 -1766.000000"
+"maxs" "1306.000000 4276.500000 1766.000000"
+"cubemapID" "3"
+"origin" "-23369 25409.499999999989 5626"
+"target_noRename" "0"
+"target" "env_gladcard_pf7de6f5134ac23501"
+"priority" "10"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDYQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgABAAAAAAAAAAAAAAAAAACANpjrLr1o5Jjr"
+"*coll1" "Lr2YG5jr0kKYG5jr0kJo5GgULr1o5GgU0kJo5GgU0kKYG2gULr2YGwABAwQFBwAEAQIGAwADBAEHAgAAAFAAAAAAEHAADAAwAAgYMAEUABABDAAQAgAQcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAAJjraBRoFGgUaBSY65jrmOsuvdJC0kLSQtJCLr0uvS69aOSYG5gbmBuYG2jkaORo5AAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"model" "*94"
+"cubeMapIndex" "4"
+"mins" "-41445.062500 -39741.187500 -28823.750000"
+"maxs" "41445.062500 39741.187500 28823.750000"
+"cubemapID" "4"
+"origin" "-1206.3125 1820.0625 -4029"
+"target_noRename" "0"
+"target" "env_cubemap_world"
+"priority" "5"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAADgQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgABAAAAAAAAAAAAAAAAAAAAOA2vYbK0xw2v"
+"*coll1" "YbJMOA2vn01MOA2vn020x/NQYbK0x/NQn020x/NQn01MOPNQYbJMOAABAwQFBwAEAQIGAwADBAEHAgAAAFAAAAAAEHAADAAwAAgYMAEUABABDAAQAgAQcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAAA2v8lDyUPJQ81AOrw6vDq9hsp5Nnk2eTZ9NYrJismKytMdLOEs4SzhMOLXHtce1xwAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"model" "*95"
+"cubeMapIndex" "5"
+"mins" "-12975.177734 -6000.971191 -8293.000000"
+"maxs" "12975.176758 6000.971680 8293.000000"
+"cubemapID" "5"
+"origin" "-4160.9826072201604 -5978.4738969402715 2485"
+"target_noRename" "1"
+"target" "env_cubemap_world_in_shadow"
+"priority" "6"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAAAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAADcQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgEBAAAAAAAAAAAAAAAAAAAAN6Ka1B82v8Nf"
+"*coll1" "4i42v15lLOA2vz2gHtE2vz2gHtHKQF5lLODKQMNf4i7KQKKa1B/KQAACAwQGBwADBwAHAQEGAgIFAwAAADAAAAAAEGAACCBgBAAQYAAIIGAAMAAAAAgwcAAYABABEAAQAQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAAKGaXmVeZV5lX2WimqKaopoe0eEu4S7hLuIuH9Ef0R/RNr/KQMpAykDKQDa/Nr82vwAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"model" "*96"
+"cubeMapIndex" "6"
+"mins" "-112.000000 -72.000000 -60.000000"
+"maxs" "112.000000 72.000000 60.000000"
+"cubemapID" "6"
+"origin" "-1839 -2385 664"
+"target_noRename" "1"
+"target" "env_cubemap_shipinterior"
+"priority" "15"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAEAAACAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDMQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAQCgEBAAAAAAAAAAAAAAAAAACAMwCQALhA2gCQ"
+"*coll1" "ALgABwCQAOcAPACQABkAPACQAEgABwCQAEgA2wCQADkAxACQAMUAxABwAMUAxABwADkAxABwAEgA2wBwAEgABwBwABkAPABwAOcAPABwALgABwBwALhA2gAEBggMDgAPAQQLBQYJBwINAwEOAgMMBAUKBgAHDwAA"
+"*coll2" "ALAAAAAAEGAAKGBgAAgwYAAYUGACABBgAgAQYAQAEGAAKGBgAAgwYAAYUGACABBgAgAQYABwAAAAOAAQABhwcAEwABABKAAQASAAEAEYABABEAAQAQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll3" "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJAAcABwAHAAcACQAJAAkAC4AEgASABIAEgAuAC4ALgAxAA8ADwAPAA8AMQAxADEAAAAAAAAAAAYAAAAEQAAAA=="
+}
+{
+"model" "*97"
+"cubeMapIndex" "6"
+"mins" "-109.235718 -73.858643 -91.000000"
+"maxs" "109.235596 73.858643 91.000000"
+"cubemapID" "6"
+"origin" "-1841.9245866773445 2384.6422601607715 651"
+"target_noRename" "0"
+"target" "env_cubemap_shipinterior"
+"priority" "7"
+"classname" "envmap_volume"
+"*coll0" "QAAAADgAAABEAAAAAQAAAAEAAAAAAQAAXAAAAFwAAABcAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDMQBgAAAAAAAEAS4xBUT09MU1xUT09MU0VOVk1BUFZPTFVNRQAIBgEBAAAAAAAAAAAAAAAAAACAM8SSJLYApcSS"
+"*coll1" "JLYAW8eSvEkAW8eSvEkApTxtKrYApTxtKrYAWxtt3EkApRtt3EkAWwABAwAEAQAGBAEHAgIHAwQGBQAAADAAAAAQUGAAKDAgARhQYAAoACAAMAAAAAAQcAAMADACEAAQAgQAMAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+"*coll2" "AAAAAAAAAAAAAAAAAAAAAMOSPG08bTxtPW3EksSSxJIktttJ20nbSdxJJbYltiW2AKUAWwBbAFsAWwClAKUApQAAAAAAAAAAGAAAABEAAAA="
+}
+{
+"origin" "-1827.7621910613698 2354.9857244485652 619.73058633503706"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-1828.2968541563901 2412.967655220255 619.7312182177044"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-1763.4560924433538 2364.6874820199091 619.75187634215263"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-1762.1378352911361 2404.1136952389252 619.75083018249973"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5672.3134451393898 -1312.676057149532 431.21059936529258"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5816.3702990868414 -1452.3838938729316 431.21008403471535"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5992.4701028964791 -1631.0519506753792 431.21511944049587"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6144.2964309963927 -1779.8116967017579 431.21714913489336"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6249.8507054607562 -1900.6119712956568 425.47181882182292"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3141.4860619108481 -3386.0264419066712 347.21206697697869"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3233.2060698078626 -3481.9207975234476 347.21291387515777"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3317.7207185257539 -3564.3822546458728 347.21409644475136"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3412.6178201828343 -3663.0776719775613 347.21500999006474"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3505.3191085924873 -3750.9092135793985 347.21462803599201"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3596.3518185088933 -3838.615538179547 347.21209009210537"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3674.3422077428731 -3920.5567520029276 347.21070790273239"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5884.5280091637551 -808.51825165543084 68.675902653468597"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-9801.1405616034026 -203.47642959313021 1163.443144076937"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-9721.5845490221127 -147.42646317196937 1127.9995950831637"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-9980.6834698977254 -214.4044637651179 1272.3181104901726"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6382.3832456383325 516.02333154232679 11.995776535119305"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6468.7369923510187 510.07338041697119 11.989311765572459"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6542.0215288677064 505.48976376222089 11.988694079847843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6634.1213259710439 504.64394924036424 11.988989143939421"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5880.7143151401224 1730.2095072403481 44.86896589215177"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5946.089963515672 1795.1617490333915 44.869919359024678"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6003.7276053125079 1855.5738908806259 44.869763316659373"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5921.4855688710386 1690.8710738056227 44.868923205403377"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5981.2774972549842 1749.9423403392757 44.870902923862978"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6048.848374510244 1814.0681781169894 44.870597359799802"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5958.182079914799 1617.2284480106912 -19.032035884635771"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6222.4311424007165 663.1995173593134 11.984919085877266"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6219.9121972194198 597.0182380355983 12.439773429124767"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6221.0872900667027 518.97971341874313 12.446107783158773"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6220.9066889745136 443.65196743310702 12.441001464865408"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6220.2105470860106 369.34817023696081 11.992511000188376"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6305.9609159637612 595.9217056324693 11.98967878769016"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6300.2540026824736 443.49914182520661 11.988084171374698"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6305.7681857212619 511.26846045649467 11.990182485742388"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6649.6932729254177 419.89489295020792 11.988949080956885"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6650.4425573340559 598.38719449545283 11.991497157171526"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6703.1703651482458 337.08530711694067 12.014412903248608"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6704.9014722928387 419.43434836611107 12.017230937921788"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6707.9567280363326 506.46717896271417 12.467232437230848"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6716.4309264046715 593.08613656319289 12.805515853506769"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6710.1798373342172 671.86078625800258 12.019323181718025"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6382.3832456383325 612.02333154232679 11.995776535119305"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6468.7369923510187 606.07338041697119 11.989311765572459"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6542.0215288677064 601.48976376222095 11.988694079847843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6382.3832456383325 420.02333154232679 11.995776535119305"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6468.7369923510187 414.07338041697119 11.989311765572459"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6542.0215288677064 409.48976376222095 11.988694079847843"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3672.8023443373409 -2108.6310259690258 20.024368747459288"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-6328.6576274679919 530.18730210985279 -122.87949443308935"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5646.8360427576354 2146.9416447494023 284.70394531536044"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3023.9655672198874 982.78702417890599 212.02261286468718"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2931.2318390444725 907.53997667974591 212.02287816590604"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2823.6492984400984 802.97540166996293 212.02076902105469"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2748.0336043189041 728.57073562098844 212.02436444560536"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2863.8732381000009 601.39681052690707 212.02088479280658"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-2951.4708392684965 707.14698230611555 212.02445862522896"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-3058.5526122509973 790.48372269305128 212.02025434282001"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5642.5214755225525 2142.6191299839675 203.07052780936829"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5702.8360427576354 2206.9416447494023 284.70394531536044"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5698.5214755225525 2202.6191299839675 203.07052780936829"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5698.8360427576354 2202.9416447494023 360.70394531536044"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5602.8839861319502 2116.3872705306248 260.68460954666352"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5569.8031252945739 2080.9019651160661 452.29619378336821"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-5421.9116893534856 1937.2500097836316 483.103990548056"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7124.9809987735034 -1291.8085410214978 260.01005473833231"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7196.5402772523039 -1293.5051403112002 260.00887650961909"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7282.1442200974125 -1294.5924775034159 260.06125346329873"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7359.5766945145851 -1295.5524057991029 260.05986925953272"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7434.3277671031065 -1296.5687114727798 260.00617270179737"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7518.2480982597208 -1295.4812401301299 260.06163276793075"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7607.8409693861058 -1292.1318097478634 260.06146614582462"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7673.3508394111677 -1294.4602920550381 260.06116714212749"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7124.9809987735034 -1335.8085410214978 260.01005473833231"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7196.5402772523039 -1337.5051403112002 260.00887650961909"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7282.1442200974125 -1338.5924775034159 260.06125346329873"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7359.5766945145851 -1339.5524057991029 260.05986925953272"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7434.3277671031065 -1340.5687114727798 260.00617270179737"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7518.2480982597208 -1339.4812401301299 260.06163276793075"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7607.8409693861058 -1336.1318097478634 260.06146614582462"
+"classname" "info_lightprobe"
+}
+{
+"origin" "-7673.3508394111677 -1338.4602920550381 260.06116714212749"
+"classname" "info_lightprobe"
+}
+ 

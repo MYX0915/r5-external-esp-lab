@@ -1,0 +1,1766 @@
+
+
+
+
+
+
+
+
+global function SnapBack_DestructibleVehicle_Init
+global function SnapBack_DestructibleVehicle_IsEnabled
+global function DestructibleVehicle_IsEntityDestructibleVehicle
+global function GetAllSpawnedDestructibleVehicles_Gameplay
+global function ClientToServer_PingDestructibleVehicleFromMap
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global function SnapBack_DestructibleVehiclePinged
+
+
+const string DESTRUCTIBLE_VEHICLE_CLASS_NAME = "script_destructible_vehicle"
+global const string DESTRUCTIBLE_VEHICLE_SCRIPT_NAME = "prop_destructible_vehicle"
+global const string DESTRUCTIBLE_VEHICLE_DESTROYED_SCRIPT_NAME = "prop_destructible_vehicle_destroyed"
+const string SIG_SNAPBACK_DESTRUCTIBLE_VEHICLE_PING = "SnapBack_Destructible_Vehicle_Ping"
+const string SIG_SNAPBACK_DESTRUCTIBLE_VEHICLE_PING_DESTROYED = "SnapBack_Destructible_Vehicle_Ping_Destroyed"
+const asset SNAPBACK_DESTRUCTIBLE_VEHICLE_MINIMAP_ICON = $"rui/hud/gametype_icons/wildcard/snapback_map_icon_truck"
+const float DESTRUCTIBLE_VEHICLE_WAYPOINT_MIN_SIZE = 60.0
+const float DESTRUCTIBLE_VEHICLE_WAYPOINT_MAX_SIZE = 96.0
+const float DESTRUCTIBLE_VEHICLE_WAYPOINT_MIN_DIST = 500.0
+const float DESTRUCTIBLE_VEHICLE_WAYPOINT_MAX_DIST = 1500.0
+const bool DESTRUCTIBLE_VEHICLE_WAYPOINT_SHOULD_HIDE_NEAR_CROSSHAIR = true
+const float DESTRUCTIBLE_VEHICLE_WAYPOINT_UP_OFFSET = 120.0
+const vector OUTWARD_VELOCITY_OFFSET = < 0, 0, 0.4 >
+const vector BASE_OUTWARD_VECTOR = < 1.0, 0.0, 0.0 >
+
+const int VEHICLE_AIRDROP_BAD_PLACE_RADIUS = 300 
+
+
+const asset DESTRUCTIBLE_VEHICLE_MODEL = $"mdl/props/uh/uh_truck_snapback_01.rmdl" 
+const asset DESTRUCTIBLE_VEHICLE_MODEL_DESTROYED = $"mdl/props/uh/uh_truck_snapback_hulk/uh_uh_truck_snapback_hulk_geo_01.rmdl" 
+
+
+
+const string SIG_DESTRUCTIBLE_VEHICLE_DESTROYED	= "SnapBack_Destructible_Vehicle_Destroyed"
+
+
+const asset FX_DESTRUCTIBLE_VEHICLE_SMOKE_LIGHT = $"P_env_dist_z05_car_smoke_slow"
+const asset FX_DESTRUCTIBLE_VEHICLE_SMOKE_MED = $"P_env_dist_z05_car_smoke"
+const asset FX_VEHICLE_HELIX_BEAM_CP = $"P_ar_loot_helix_sb"
+
+
+
+
+const string BODYGROUP_GLASS = "Glass"
+const string BODYGROUP_BODY = "Main_Body"
+const string BODYGROUP_PARTS = "Bits"
+const string BODYGROUP_DOORS = "Doors"
+const string BODYGROUP_WHEELS = "Wheels"
+const string DESTRUCTIBLE_VEHICLE_MELEE_IMPACT_TABLE = "destructible_vehicle"
+
+
+enum eVehicleState
+{
+	NEW,
+	DAMAGED,
+	NEAR_DETROYED,
+	DESTROYED
+}
+
+enum eBodygroupState
+{
+	NEW,  
+	DAMAGED, 
+	CRITICAL, 
+	OFF
+}
+
+const array<string> VEHICLE_BODYGROUP_NAMES = [
+	BODYGROUP_GLASS,
+	BODYGROUP_BODY,
+	BODYGROUP_PARTS,
+	BODYGROUP_DOORS,
+	BODYGROUP_WHEELS,
+]
+
+enum eVehicleProgressionStep
+{
+	GLASS_SHATTER,		
+	BODY_CRUNCH,		
+	PARTS_BEND,			
+	DOORS_AND_WHEELS_FALL_OFF,	
+	FINAL_EXPLOSION,		
+	_COUNT
+}
+
+struct
+{
+	int maxVehicles = -1 
+	
+	int bodygroupHealth = 30 
+	
+	float fightersGearDamageMod = 1.75
+	
+	bool giveUltChargeOnVehicleDamaged = true
+	bool giveUltChargeOnlyForFightersGear = false
+	float ultChargePerDamage = 0.1
+	bool spawnLootOnDamaged = true
+	bool spawnLootOnDestroy = true
+	bool spawnTokensOnDestroy = false
+	int fighterGaugeTokensOnDestroy = 6
+	int fighterSelectTokensPerVehicle = 1
+	float timeBetweenTokenSpawns = 0.5
+	int evoOrbTierToSpawn = 2
+	int evoOrbsSpawnCount = 5
+	float gaugeOutwardOffset = 28.0
+	float bodygroupLootThrowAngle = -45.0
+	float tokenSpawnUndergroundZOffset = 36.0
+
+	
+	bool lootBeamAlwaysVisible = false
+	int maxVehiclesForLocationBeam = 3
+	float beamPollingRate = 5.0
+	float cabinSmokeFxOffsetX = 120
+	float cabinSmokeFxOffsetY = 0
+	float cabinSmokeFxOffsetZ = 0
+
+	
+	float extendedRangeDistance = 500.0
+
+#if DEV
+	float timeBetweenProgressionSteps = 3.0
+#endif
+} tuning
+
+struct VehicleData
+{
+	
+	
+	float vehicleHealth = 0.0
+	float vehicleMaxHealth = 0.0
+	int currentProgressionStep = 0
+	bool isDestroying = false
+
+	
+	table<string, int> bodygroupState
+	entity activeFx
+	int spawnExclusionID = -1
+}
+
+struct PendingMeleeImpactOverrideData
+{
+	entity target
+	vector startPosition = ZERO_VECTOR
+	vector endPosition = ZERO_VECTOR
+	vector hitNormal = ZERO_VECTOR
+	int surfaceProp = 0
+	int staticPropID = 0
+	int damageType = 0
+	int impactEffectFlags = 0
+}
+
+struct
+{
+	table<entity, VehicleData > vehicleData
+	array<int> acceptableFighterAbilityDamageSources
+	array<Point> allVehicles
+	table<int, asset> bodygroupReactAnims
+	asset truckDestroyedAnim
+	int destructibleVehicleMeleeImpactTableIdx = -1
+	table<entity, PendingMeleeImpactOverrideData > pendingMeleeImpactOverrideData
+	array<entity> pingedDestructibleVehicles
+
+#if DEV
+	bool debugLootSpawnLocations = false
+	bool devProgressAllVehiclesThreadRunning = false
+#endif
+
+
+	table< entity, var > vehicleToWorldspaceRui
+	table< entity, int > vehicleBeamFx
+	array< entity > clientTrackedVehicles
+	bool mapFeatureItemSet = false
+
+} file
+
+void function SnapBack_DestructibleVehicle_Init()
+{
+	if ( !SnapBack_DestructibleVehicle_IsEnabled() )
+	{
+
+
+
+
+		return
+	}
+
+	RegisterTuningStruct( "tuning", "snapback_destructible_vehicle_" )
+
+
+
+
+
+
+	SnapBack_DestructibleVehicle_PrecacheAssets()
+
+
+
+
+
+	RegisterSignal( SIG_DESTRUCTIBLE_VEHICLE_DESTROYED )
+	RegisterSignal( SIG_SNAPBACK_DESTRUCTIBLE_VEHICLE_PING )
+	RegisterSignal( SIG_SNAPBACK_DESTRUCTIBLE_VEHICLE_PING_DESTROYED )
+
+	{
+		
+
+
+
+	}
+
+
+		AddCreateCallback( "prop_script", DestructibleVehicle_OnPropScriptCreated )
+		AddCallback_UseEntGainFocus( DestructibleVehicle_OnGainFocus )
+		AddCallback_UseEntLoseFocus( DestructibleVehicle_OnLoseFocus )
+		AddCallback_OnFindFullMapAimEntity( Get_DestructibleVehicle_UnderAim, Ping_DestructibleVehicle_UnderAim )
+		AddCallback_OnPlayerLifeStateChanged( DestructibleVehicle_OnLifeStateChanged )
+
+
+	AddGetExtendedRangeUseEntityCallback( DestructibleVehicle_GetExtendedRangeUseEntityCallback )
+	Remote_RegisterServerFunction( string( ClientToServer_PingDestructibleVehicleFromMap ), "typed_entity", "prop_script" )
+
+}
+
+bool function SnapBack_DestructibleVehicle_IsEnabled()
+{
+	return GetCurrentPlaylistVarBool( "snapback_destructible_vehicle_enabled", false )
+}
+
+void function SnapBack_DestructibleVehicle_PrecacheAssets()
+{
+	PrecacheScriptString( DESTRUCTIBLE_VEHICLE_CLASS_NAME )
+	PrecacheModel( DESTRUCTIBLE_VEHICLE_MODEL )
+	PrecacheModel( DESTRUCTIBLE_VEHICLE_MODEL_DESTROYED )
+
+	PrecacheParticleSystem( FX_VEHICLE_HELIX_BEAM_CP )
+	PrecacheParticleSystem( FX_DESTRUCTIBLE_VEHICLE_SMOKE_LIGHT )
+	PrecacheParticleSystem( FX_DESTRUCTIBLE_VEHICLE_SMOKE_MED )
+
+	file.bodygroupReactAnims[eVehicleProgressionStep.GLASS_SHATTER] <- $"animseq/props/uh_truck_snapback/glass_shatter_uh_truck_snapback.rseq"
+	file.bodygroupReactAnims[eVehicleProgressionStep.BODY_CRUNCH] <- $"animseq/props/uh_truck_snapback/body_crunch_uh_truck_snapback.rseq"
+	file.bodygroupReactAnims[eVehicleProgressionStep.PARTS_BEND] <- $"animseq/props/uh_truck_snapback/parts_bend_uh_truck_snapback.rseq"
+	file.bodygroupReactAnims[eVehicleProgressionStep.DOORS_AND_WHEELS_FALL_OFF] <- $"animseq/props/uh_truck_snapback/doors_and_wheels_fall_off_uh_truck_snapback.rseq"
+
+	file.truckDestroyedAnim = $"animseq/props/uh_truck_snapback/explode_from_four_wheels_uh_truck_snapback.rseq"
+	file.destructibleVehicleMeleeImpactTableIdx = PrecacheImpactEffectTable( DESTRUCTIBLE_VEHICLE_MELEE_IMPACT_TABLE )
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____CALLBACKS___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function DestructibleVehicle_OnPropScriptCreated( entity ent )
+{
+	if ( !DestructibleVehicle_IsEntityDestructibleVehicle( ent ) && ent.GetScriptName() != DESTRUCTIBLE_VEHICLE_DESTROYED_SCRIPT_NAME)
+		return
+
+	switch ( ent.GetScriptName() )
+	{
+		case DESTRUCTIBLE_VEHICLE_SCRIPT_NAME:
+			file.clientTrackedVehicles.append( ent )
+			DestructibleVehicle_LocationBeam_Update()
+			thread DestructibleVehicle_CreateMapIcon_Thread( ent )
+			AddEntityCallback_GetUseEntOverrideText( ent, DestructibleVehicle_UseTextOverride )
+			SetCallback_ShouldUseBlockReloadCallback( ent, SimpleShouldNotBlockReloadCallback )
+			if ( !file.mapFeatureItemSet )
+			{
+				file.mapFeatureItemSet = true
+				SetMapFeatureItem( 1012, Localize( "#PROMPT_PING_SNAPBACK_DESTRUCTIBLE_VEHICLE_SHORT" ), Localize( "#SNAPBACK_DESTRUCTIBLE_VEHICLE_MAP_DESCRIPTION" ), SNAPBACK_DESTRUCTIBLE_VEHICLE_MINIMAP_ICON )
+			}
+			break
+		case DESTRUCTIBLE_VEHICLE_DESTROYED_SCRIPT_NAME:
+			break
+	}
+}
+
+
+
+string function DestructibleVehicle_UseTextOverride( entity vehicle )
+{
+	if ( !IsValid( vehicle ) )
+		return ""
+
+	CustomUsePrompt_SetText( Localize("#SNAPBACK_DESTRUCTIBLE_VEHICLE_PROMPT") )
+	CustomUsePrompt_SetAdditionalText( Localize( "#SNAPBACK_DESTRUCTIBLE_VEHICLE_NAME" ) )
+	CustomUsePrompt_SetLineColor( <1.0, 1.0, 1.0> )
+	CustomUsePrompt_SetSourcePos( vehicle.GetOrigin() + < 0, 0, 100 > )
+	CustomUsePrompt_SetPinOffsets( 0.05, 0.1, 0.18, 0.15 )
+
+	if ( PlayerIsInADS( GetLocalViewPlayer() ) )
+	{
+		CustomUsePrompt_ShowSourcePos( false )
+	}
+	else
+	{
+		CustomUsePrompt_ShowSourcePos( true )
+	}
+
+	return ""
+}
+
+
+
+void function DestructibleVehicle_OnGainFocus( entity vehicle )
+{
+	if ( !IsValid( vehicle ) )
+		return
+
+	CustomUsePrompt_Show( vehicle )
+}
+
+
+
+void function DestructibleVehicle_OnLoseFocus( entity vehicle )
+{
+	if ( !IsValid( vehicle ) )
+		return
+
+	if ( !DestructibleVehicle_IsEntityDestructibleVehicle( vehicle ) )
+		return
+
+	CustomUsePrompt_ClearForEntity( vehicle )
+}
+
+
+void function DestructibleVehicle_GetExtendedRangeUseEntityCallback( entity player, array<entity> outEnts )
+{
+	array<entity> closeEnoughVehicles = GetEntitiesFromArrayNearPos( GetAllSpawnedDestructibleVehicles_Gameplay(), player.GetOrigin(), tuning.extendedRangeDistance  )
+	foreach ( entity ent in closeEnoughVehicles )
+	{
+		Assert( IsValid( ent ) )
+		outEnts.append( ent )
+	}
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____Spawning___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function DestructibleVehicle_LocationBeam_Update()
+{
+	
+	array<entity> validVehicles
+	foreach ( entity vehicle in file.clientTrackedVehicles )
+	{
+		if ( IsValid( vehicle ) && DestructibleVehicle_IsEntityDestructibleVehicle( vehicle ) )
+		{
+			validVehicles.append( vehicle )
+		}
+	}
+	file.clientTrackedVehicles = validVehicles
+
+	
+	foreach ( entity vehicle in validVehicles )
+	{
+		if ( vehicle in file.vehicleBeamFx )
+			continue
+
+		thread DestructibleVehicle_CreateLocationBeam_Thread( vehicle )
+	}
+}
+
+
+
+void function DestructibleVehicle_CreateLocationBeam_Thread( entity vehicle )
+{
+	AssertIsNewThread()
+
+	if ( !IsValid( vehicle ) )
+		return
+
+	vehicle.EndSignal( "OnDestroy" )
+	vehicle.EndSignal( SIG_DESTRUCTIBLE_VEHICLE_DESTROYED )
+
+	entity localPlayer = GetLocalViewPlayer()
+	EndSignal( localPlayer, "OnDeath", "OnDestroy" )
+
+	int beamIndex = GetParticleSystemIndex( FX_VEHICLE_HELIX_BEAM_CP )
+	int beamFx = StartParticleEffectOnEntityWithPos( vehicle, beamIndex, FX_PATTACH_ABSORIGIN_FOLLOW, ATTACHMENTID_INVALID, ZERO_VECTOR, <0, 180, 0> )
+	file.vehicleBeamFx[vehicle] <- beamFx
+
+	OnThreadEnd(
+		function() : ( vehicle, beamFx )
+		{
+			if ( vehicle in file.vehicleBeamFx && file.vehicleBeamFx[vehicle] == beamFx )
+			{
+				delete file.vehicleBeamFx[vehicle]
+			}
+
+			if ( EffectDoesExist( beamFx ) )
+			{
+				EffectStop( beamFx, true, true )
+			}
+		}
+	)
+
+	
+	if ( tuning.lootBeamAlwaysVisible )
+	{
+		EffectSetControlPointVector( beamFx, 1, COLOR_ORANGE )
+		WaitForever()
+	}
+
+	vector beamColor = ZERO_VECTOR
+	vector lastBeamColor = ZERO_VECTOR
+	EffectSetControlPointVector( beamFx, 1, lastBeamColor )
+
+	while ( true )
+	{
+		vector playerPos = localPlayer.GetOrigin()
+
+		array<entity> sortedVehicles = ArrayClosest2D( GetAllSpawnedDestructibleVehicles_Gameplay(), playerPos )
+
+		int vehicleIdx = sortedVehicles.find( vehicle )
+		if ( vehicleIdx != -1 && vehicleIdx < tuning.maxVehiclesForLocationBeam )
+		{
+			beamColor = COLOR_ORANGE				
+		}
+		else
+		{
+			beamColor = ZERO_VECTOR
+		}
+
+		if ( beamColor != lastBeamColor )
+		{
+			EffectSetControlPointVector( beamFx, 1, beamColor )
+			lastBeamColor = beamColor
+		}
+
+		wait tuning.beamPollingRate
+	}
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____Vehicle___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+array<entity> function GetAllSpawnedDestructibleVehicles_Gameplay()
+{
+	array<entity> spawnedVehicles
+
+	if ( !SnapBack_DestructibleVehicle_IsEnabled() )
+		return spawnedVehicles
+
+	foreach ( ent, data in file.vehicleData )
+	{
+		spawnedVehicles.append( ent )
+	}
+
+	return spawnedVehicles
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function DestructibleVehicle_IsEntityDestructibleVehicle( entity ent )
+{
+	if ( !IsValid( ent ) )
+		return false
+
+	return ent.GetScriptName() == DESTRUCTIBLE_VEHICLE_SCRIPT_NAME
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____PROGRESSION___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____BODYGROUPS___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function DestructibleVehicle_IsProgressionComplete( entity vehicle )
+{
+	return file.vehicleData[vehicle].currentProgressionStep >= eVehicleProgressionStep._COUNT
+		|| file.vehicleData[vehicle].vehicleHealth <= 0.0
+}
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____FX___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+entity function DestructibleVehicle_GetActiveVehicleEffect( entity vehicle )
+{
+	if ( !IsValid( vehicle ) )
+		return null
+
+	if ( !( vehicle in file.vehicleData ) )
+		return null
+
+	return file.vehicleData[vehicle].activeFx
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____LOOT___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____FIGHTER_ABILITY_SUPPORT___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____MAP___________________________(){}
+#endif
+
+bool function IsOnBoxMap()
+{
+	return GetMapName() == "mp_rr_box"
+}
+
+
+void function DestructibleVehicle_CreateMapIcon_Thread( entity vehicle ) 
+{
+	AssertIsNewThread()
+
+	FlagWait( "EntitiesDidLoad" )
+	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) || !IsValid( vehicle ) )
+		return
+
+	player.EndSignal( "OnDestroy" )
+	EndSignal( vehicle, "OnDestroy", SIG_DESTRUCTIBLE_VEHICLE_DESTROYED )
+
+	vector iconColor = GetKeyColor( COLORID_COLORSWATCH_WHITE ) * ( 1.0 / 255.0 )
+	var minimapRui = Minimap_AddIconAtPosition( vehicle.GetOrigin(), <0,90,0>, SNAPBACK_DESTRUCTIBLE_VEHICLE_MINIMAP_ICON, 1.5, iconColor )
+	var fullmapRui = FullMap_AddIconAtPos( vehicle.GetOrigin(), <0,0,0>, SNAPBACK_DESTRUCTIBLE_VEHICLE_MINIMAP_ICON, 10.0, iconColor )
+	thread DestructibleVehicle_CreateWorldspaceRui_Thread( vehicle )
+
+	OnThreadEnd(
+		function() : ( vehicle, minimapRui, fullmapRui )
+		{
+			vehicle.Signal( SIG_DESTRUCTIBLE_VEHICLE_DESTROYED )
+			Minimap_CommonCleanup( minimapRui )
+			Fullmap_RemoveRui( fullmapRui )
+			RuiDestroy( fullmapRui )
+		}
+	)
+
+	WaitForever()
+}
+
+
+
+void function DestructibleVehicle_CreateWorldspaceRui_Thread( entity vehicle )
+{
+	if ( !IsValid( vehicle ) )
+		return
+
+	vehicle.EndSignal( "OnDeath" )
+	vehicle.EndSignal( "OnDestroy" )
+	EndSignal( vehicle, SIG_DESTRUCTIBLE_VEHICLE_DESTROYED )
+
+	var rui = DestructibleVehicle_CreateClientSideHudMarker( SNAPBACK_DESTRUCTIBLE_VEHICLE_MINIMAP_ICON, vehicle, DESTRUCTIBLE_VEHICLE_WAYPOINT_UP_OFFSET, true )
+
+	file.vehicleToWorldspaceRui[vehicle] <- rui
+	RuiSetBool( rui, "isVisible", true )
+	thread DestructibleVehicle_ListenForVehiclePinged( vehicle, rui )
+
+	OnThreadEnd(
+		function() : ( vehicle, rui )
+		{
+			RuiDestroyIfAlive( rui )
+
+			if ( vehicle in file.vehicleToWorldspaceRui )
+			{
+				delete file.vehicleToWorldspaceRui[vehicle]
+			}
+		}
+	)
+
+	WaitForever()
+}
+
+
+
+var function DestructibleVehicle_CreateClientSideHudMarker( asset hudImage, entity trackedEnt, float upOffset, bool trackPosition )
+{
+	entity localViewPlayer = GetLocalViewPlayer()
+	vector pos             = trackedEnt.GetOrigin()
+	vector iconColor       = GetKeyColor( COLORID_AIRDROP_DEFAULT_COLOR ) * ( 1.0 / 255.0 )
+	var rui                = CreateFullscreenRui( PERK_IN_WORLD_HUD_OBJECT, RuiCalculateDistanceSortKey( localViewPlayer.EyePosition(), pos ) )
+
+	RuiSetImage( rui, "beaconImage", hudImage )
+	RuiSetGameTime( rui, "startTime", Time() )
+
+	if ( trackPosition )
+	{
+		RuiTrackFloat3( rui, "pos", trackedEnt, RUI_TRACK_ABSORIGIN_FOLLOW )
+	}
+	else
+	{
+		RuiSetFloat3( rui, "pos", pos )
+	}
+
+	RuiSetFloat( rui, "upOffset", upOffset )
+	RuiKeepSortKeyUpdated( rui, true, "pos" )
+	RuiSetBool( rui, "isVisible", true )
+	RuiSetFloat3( rui, "iconColor", iconColor )
+	RuiSetFloat( rui, "sizeMin", DESTRUCTIBLE_VEHICLE_WAYPOINT_MIN_SIZE )
+	RuiSetFloat( rui, "sizeMax", DESTRUCTIBLE_VEHICLE_WAYPOINT_MAX_SIZE )
+	RuiSetFloat( rui, "minAlphaDist", DESTRUCTIBLE_VEHICLE_WAYPOINT_MIN_DIST )
+	RuiSetFloat( rui, "maxAlphaDist", DESTRUCTIBLE_VEHICLE_WAYPOINT_MAX_DIST )
+	RuiSetBool( rui, "shouldHideNearCrosshairs", DESTRUCTIBLE_VEHICLE_WAYPOINT_SHOULD_HIDE_NEAR_CROSSHAIR )
+
+	return rui
+}
+
+
+
+void function DestructibleVehicle_ListenForVehiclePinged( entity prop, var rui )
+{
+	prop.EndSignal( "OnDestroy", "OnDeath" )
+	EndSignal( prop, SIG_DESTRUCTIBLE_VEHICLE_DESTROYED )
+
+	while ( true )
+	{
+		if( !file.pingedDestructibleVehicles.contains( prop ) )
+		{
+			prop.WaitSignal( SIG_SNAPBACK_DESTRUCTIBLE_VEHICLE_PING )
+		}
+
+		var worldspaceRui = null
+		if ( prop in file.vehicleToWorldspaceRui )
+		{
+			worldspaceRui = file.vehicleToWorldspaceRui[prop]
+		}
+
+		if ( IsValid( rui ) && RuiIsAlive( rui ) )
+		{
+			RuiSetBool( rui, "isVisible", false )
+		}
+		if ( IsValid( worldspaceRui ) && RuiIsAlive( worldspaceRui ) )
+		{
+			RuiSetBool( worldspaceRui, "isVisible", false )
+		}
+
+		prop.WaitSignal( SIG_SNAPBACK_DESTRUCTIBLE_VEHICLE_PING_DESTROYED )
+
+		if ( prop in file.vehicleToWorldspaceRui )
+		{
+			worldspaceRui = file.vehicleToWorldspaceRui[prop]
+		}
+
+		if ( IsValid( rui ) && RuiIsAlive( rui ) )
+		{
+			RuiSetBool( rui, "isVisible", true )
+		}
+		if ( IsValid( worldspaceRui ) && RuiIsAlive( worldspaceRui ) )
+		{
+			RuiSetBool( worldspaceRui, "isVisible", true )
+		}
+	}
+}
+
+
+
+void function SnapBack_DestructibleVehiclePinged( entity prop, entity wp )
+{
+	prop.Signal( SIG_SNAPBACK_DESTRUCTIBLE_VEHICLE_PING )
+	file.pingedDestructibleVehicles.append( prop )
+	wp.WaitSignal( "OnDestroy" )
+	file.pingedDestructibleVehicles.fastremovebyvalue( prop )
+	prop.Signal( SIG_SNAPBACK_DESTRUCTIBLE_VEHICLE_PING_DESTROYED )
+}
+
+
+
+entity function Get_DestructibleVehicle_UnderAim( vector worldPos, float worldRange )
+{
+	array<entity> vehicles = []
+	foreach ( entity vehicle, var _ in file.vehicleToWorldspaceRui )
+	{
+		vehicles.append( vehicle )
+	}
+
+	return Ping_GetClosestEntityUnderAimFromArray( worldPos, worldRange, vehicles )
+}
+
+
+
+bool function Ping_DestructibleVehicle_UnderAim( entity destructibleVehicle )
+{
+	return Ping_TryPingEntityFromMap( destructibleVehicle, string( ClientToServer_PingDestructibleVehicleFromMap ) )
+}
+
+
+void function ClientToServer_PingDestructibleVehicleFromMap( entity player, entity destructibleVehicle )
+{
+
+
+
+}
+
+
+void function DestructibleVehicle_OnLifeStateChanged( entity player, int oldLifeState, int newLifeState )
+{
+	entity localViewPlayer = GetLocalViewPlayer()
+	if ( player != localViewPlayer )
+		return
+
+	if ( newLifeState == LIFE_ALIVE )
+	{
+		DestructibleVehicle_LocationBeam_Update()
+	}
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function ____DEV___________________________(){}
+#endif
+
+#if DEV
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#endif

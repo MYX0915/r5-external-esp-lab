@@ -1,0 +1,248 @@
+globalize_all_functions
+
+
+void function HideCrit( entity ent )
+{
+	int bodyGroupIndex = ent.FindBodygroup( "hitpoints" )
+
+	if ( bodyGroupIndex == -1 )
+	{
+		return
+	}
+
+	ent.SetBodygroupModelByIndex( bodyGroupIndex, 1 )
+}
+
+void function ShowCrit( entity ent )
+{
+	int bodyGroupIndex = ent.FindBodygroup( "hitpoints" )
+
+	if ( bodyGroupIndex == -1 )
+	{
+		return
+	}
+
+	ent.SetBodygroupModelByIndex( bodyGroupIndex, 0 )
+}
+
+Attachment function GetAttachmentAtTimeFromModel( asset model, string animation, string attachment, vector origin, vector angles, float time )
+{
+	
+	entity dummy     = CreatePropDynamic( model, origin, angles )
+	Attachment start = dummy.Anim_GetAttachmentAtTime( animation, attachment, time )
+	dummy.Destroy()
+	return start
+}
+
+void function SetGameStatusText( string statusText )
+{
+	
+	
+
+	
+	
+}
+
+void function ClearGameStatusText()
+{
+	
+	
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if RODEO
+bool function CodeCallback_IsValidRodeoTarget( entity rider, entity vehicle ) { return false }
+bool function CodeCallback_CanPlayerRodeo( entity player ) { return false }
+var function CodeCallback_OnRodeoAttach( entity rider, entity vehicle ) { return null }
+void function CodeCallback_TitanRiderEntVarChanged( entity soul, int rodeoSlotIndex, entity oldRider, entity newRider ) { }
+
+
+
+
+
+
+
+void function ClientCodeCallback_TitanRodeoedUpdated( entity player ) { }
+void function ClientCodeCallback_RodeoHitTimeChanged( entity soul ) { }
+
+#endif
+

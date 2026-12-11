@@ -1,0 +1,94 @@
+
+
+
+
+
+global function InGameMessage_Show
+
+
+
+
+global struct sInGameMessage
+{
+	string  playerName = ""
+	string 	message = ""
+	string 	messageObit = ""
+	string 	messageLoc = ""
+	vector 	messageColor = COLOR_GRAY
+
+	string 	messageObitLoc = ""
+	vector 	obitColor1 = COLOR_GRAY
+	vector	obitColor2 = COLOR_GRAY
+	vector	obitColor3 = COLOR_GRAY
+	vector  obitColor_BG = COLOR_GRAY
+	float 	obitAlpha	= 0.0
+
+	bool 	obitCheckForDuplicateEntry = false
+	int		obitFlags = 0
+
+	float 	duration = 5.0
+	int 	announceStyle =  ANNOUNCEMENT_STYLE_QUICK 
+	int 	priority = 100
+	string 	announcementSFX = ""
+
+	asset messageIcon = $""
+	int verticalOffset = 0
+
+	bool 	purge = false
+}
+
+
+
+void function InGameMessage_Show( sInGameMessage inGameMessage, bool devPrint = false )
+{
+	entity player = GetLocalViewPlayer()
+
+	if( !IsValid( player ) )
+		return
+
+	if( inGameMessage.message != "" )
+	{
+#if DEV
+			if( devPrint )
+			{
+				printt( FUNC_NAME() + "(): For " + inGameMessage.playerName + ", messageLoc = " + inGameMessage.messageLoc )
+			}
+#endif
+
+		AnnouncementData announcement = Announcement_Create( inGameMessage.messageLoc )
+		Announcement_SetDuration( announcement, inGameMessage.duration )
+		Announcement_SetVerticalOffset( announcement, inGameMessage.verticalOffset )
+		Announcement_SetTitleColor( announcement, inGameMessage.messageColor )
+
+		Announcement_SetStyle( announcement, inGameMessage.announceStyle )
+		Announcement_SetPriority( announcement, inGameMessage.priority )
+		Announcement_SetSoundAlias( announcement, inGameMessage.announcementSFX )
+
+		Announcement_SetPurge( announcement, inGameMessage.purge )
+
+		if ( inGameMessage.messageIcon != $"" )
+		{
+			Announcement_SetIcon( announcement, inGameMessage.messageIcon )
+		}
+
+		AnnouncementFromClass( player, announcement )
+	}
+
+	if( inGameMessage.messageObit != "" )
+	{
+#if DEV
+			if( devPrint )
+			{
+				printt( FUNC_NAME() + "(): For " + inGameMessage.playerName + ", messageObitLoc = " + inGameMessage.messageObitLoc )
+			}
+#endif
+		Obituary_Print_Localized( inGameMessage.messageObitLoc, inGameMessage.obitColor1, inGameMessage.obitColor2, inGameMessage.obitColor3, inGameMessage.obitColor_BG, inGameMessage.obitAlpha, inGameMessage.obitCheckForDuplicateEntry, inGameMessage.obitFlags )
+	}
+
+	if( inGameMessage.announcementSFX != "" )
+	{
+		EmitSoundOnEntity( player, inGameMessage.announcementSFX )
+	}
+}
+
+
