@@ -1,0 +1,130 @@
+                    /* 从一个实体的 *(0xF88) 对象里选「更新最快」的世界矩阵槽。
+                     * 实测：假人在 0x5F0/0x820/0x870 都有 3x4 矩阵，但各自更新率不同
+                     *       （同一假人 120ms：0x5F0 变 22、0x820 变 87、0x870 变 113）；
+                     *       玩家在 0xA0 上是 34Hz。固定一个偏移一定会踩到慢的那份。
+                     * 做法：四个槽都读，按「最近 1 秒变化次数」选最快的。 */
+                    static const unsigned kSlotOff[4] = { 0xA0, 0x5F0, 0x820, 0x870 };
+                    {
+                        BYTE pbuf[BONE_MAXPLAYER][8];
+                        BYTE sbuf[BONE_MAXPLAYER][4][48];
+                        unsigned long long pa[BONE_MAXPLAYER];
+                        unsigned la[BONE_MAXPLAYER];
+                        unsigned long long va[BONE_MAXPLAYER * 4];
+                        unsigned lo[BONE_MAXPLAYER * 4];
+                        BYTE* vo[BONE_MAXPLAYER * 4];
+                        unsigned go1[BONE_MAXPLAYER], go2[BONE_MAXPLAYER * 4];
+                        int ei[BONE_MAXPLAYER * 4], si[BONE_MAXPLAYER * 4];
+                        int np = 0, nv = 0;
+
+                        for (int i = 0; i < ne; i++) {
+                            pa[np] = eInst[i] + 0xF88;
+                            la[np] = 8;
+                            vo[np] = pbuf[i];
+                            np++;
+                        }
+                        if (DrvBatch(pa, la, np, vo, go1)) {
+                            for (int i = 0; i < ne; i++) {
+                                if (go1[i] < 8) continue;
+                                unsigned long long q;
+                                memcpy(&q, pbuf[i], 8);
+                                if (q <= 0x10000ULL ||
+                                    q >= 0x0000800000000000ULL) continue;
+                                if (q & 3) continue;
+                                for (int s = 0; s < 4; s++) {
+                                    va[nv] = q + kSlotOff[s];
+                                    lo[nv] = 48;
+                                    vo[nv] = sbuf[i][s];
+                                    ei[nv] = i;
+                                    si[nv] = s;
+                                    nv++;
+                                }
+                            }
+                            if (nv > 0 && DrvBatch(va, lo, nv, vo, go2)) {
+                                /* 每个 (实体,槽) 的历史：上次值 + 近 1 秒变化计数 */
+                                static struct {
+                                    unsigned long long inst;
+                                    float px, py, pz;
+                                    int   cnt;
+                                    DWORD lastMs;
+                                } hist[SHM_MAXENT][4] = {};
+                                static DWORD decayMs = 0;
+                                DWORD nowR = GetTickCount();
+                                bool decay = (nowR - decayMs >= 1000);
+                                if (decay) decayMs = nowR;
+
+                                for (int k = 0; k < nv; k++) {
+                                    if (go2[k] < 48) continue;
+                                    float f[12];
+                                    memcpy(f, sbuf[ei[k]][si[k]], 48);
+                                    float n0 = sqrtf(f[0]*f[0] + f[1]*f[1] + f[2]*f[2]);
+                                    float n1 = sqrtf(f[4]*f[4] + f[5]*f[5] + f[6]*f[6]);
+                                    if (n0 < 0.85f || n0 > 1.15f ||
+                                        n1 < 0.85f || n1 > 1.15f) continue;
+                                    float x = f[3], y = f[7], z = f[11];
+                                    if (!(x == x && y == y && z == z)) continue;
+                                    if (fabsf(x) > 40000.0f || fabsf(y) > 40000.0f ||
+                                        fabsf(z) > 8000.0f) continue;
+                                    if (fabsf(x) < 1.0f && fabsf(y) < 1.0f) continue;
+
+                                    unsigned long long inst = eInst[ei[k]];
+                                    int e2 = ei[k], s2 = si[k];
+                                    if (hist[e2][s2].inst != inst) {
+                                        hist[e2][s2].inst = inst;
+                                        hist[e2][s2].px = x;
+                                        hist[e2][s2].py = y;
+                                        hist[e2][s2].pz = z;
+                                        hist[e2][s2].cnt = 0;
+                                        hist[e2][s2].lastMs = nowR;
+                                        continue;
+                                    }
+                                    float dx3 = x - hist[e2][s2].px;
+                                    float dy3 = y - hist[e2][s2].py;
+                                    float dz3 = z - hist[e2][s2].pz;
+                                    if (dx3*dx3 + dy3*dy3 + dz3*dz3 > 0.01f) {
+                                        hist[e2][s2].cnt++;
+                                        hist[e2][s2].px = x;
+                                        hist[e2][s2].py = y;
+                                        hist[e2][s2].pz = z;
+                                        hist[e2][s2].lastMs = nowR;
+                                    }
+                                }
+                                if (decay) {
+                                    for (int i = 0; i < ne; i++)
+                                        for (int s = 0; s < 4; s++)
+                                            hist[i][s].cnt = hist[i][s].cnt / 2;
+                                }
+                                /* 每实体选变化最多的槽 */
+                                for (int i = 0; i < ne; i++) {
+                                    int best = -1, bc = 0;
+                                    for (int s = 0; s < 4; s++) {
+                                        if (hist[i][s].inst != eInst[i]) continue;
+                                        if (hist[i][s].cnt > bc) {
+                                            bc = hist[i][s].cnt;
+                                            best = s;
+                                        }
+                                    }
+                                    if (best < 0) continue;
+                                    int slot = -1;
+                                    for (int s2 = 0; s2 < SHM_MAXENT; s2++) {
+                                        if (g_arenaPos[s2].valid &&
+                                            g_arenaPos[s2].inst == eInst[i]) {
+                                            slot = s2; break;
+                                        }
+                                    }
+                                    if (slot < 0) {
+                                        slot = g_arenaNext;
+                                        g_arenaNext = (g_arenaNext + 1) % SHM_MAXENT;
+                                    }
+                                    AcquireSRWLockExclusive(&g_arenaLock);
+                                    g_arenaPos[slot].inst = eInst[i];
+                                    g_arenaPos[slot].x = hist[i][best].px;
+                                    g_arenaPos[slot].y = hist[i][best].py;
+                                    g_arenaPos[slot].z = hist[i][best].pz;
+                                    g_arenaPos[slot].tMs = nowR;
+                                    g_arenaPos[slot].valid = 1;
+                                    ReleaseSRWLockExclusive(&g_arenaLock);
+                                    InterlockedIncrement(&g_arenaHits);
+                                }
+                            }
+                        }
+                    }
