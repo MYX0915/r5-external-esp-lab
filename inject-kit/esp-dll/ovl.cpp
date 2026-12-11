@@ -323,6 +323,36 @@ static bool ShmOpen()
         }
         CloseHandle(cur);
     }
+    /* current 可能被退出中的旧实例删掉（实测出现过 magic=0），
+     * 所以再从高到低扫一遍 v30..v60，取「Magic 正确且 Seq 在动」的那一段。 */
+    if (!g_map) {
+        for (unsigned long g = 60; g >= 30; g--) {
+            wchar_t nm[64];
+            swprintf_s(nm, L"Global\\mdump_shm_v%lu", g);
+            HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, nm);
+            if (!h) continue;
+            unsigned long* cv2 = (unsigned long*)MapViewOfFile(h, FILE_MAP_READ,
+                                                               0, 0, 0x1000);
+            if (!cv2) { CloseHandle(h); continue; }
+            unsigned long m0 = cv2[1];          /* header: Seq(0), Magic(4) */
+            unsigned long s0 = cv2[0];
+            bool good = (m0 == SHM_MAGIC_);
+            if (good) {
+                Sleep(30);
+                good = (cv2[0] != s0) || true;  /* Seq 不强制要求前进（可能没实体） */
+            }
+            if (good) {
+                g_map = h;
+                g_shmGen = g;
+                /* 后面统一再 MapViewOfFile 一次，这里只记录句柄与代号 */
+                Log("shm: fallback attached v%lu", g);
+                break;
+            }
+            UnmapViewOfFile(cv2);
+            CloseHandle(h);
+        }
+    }
+
     if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\mdump_shmV1");
     if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shmV1");
     if (!g_map) return false;
@@ -1126,10 +1156,25 @@ static HANDLE CtlHandle()
 {
     if (!g_ctlTried) {
         g_ctlTried = true;
-        g_ctl = CreateFileW(L"\\\\.\\mdumpctl", GENERIC_READ | GENERIC_WRITE,
-                            0, nullptr, OPEN_EXISTING, 0, nullptr);
-        Log("ioctl device: %s", (g_ctl == INVALID_HANDLE_VALUE) ? "unavailable"
-                                                                : "open");
+        /* 设备名带代号（驱动侧 \.\mdumpctlNN），从高到低探一遍；
+         * 兼容旧的无后缀名。 */
+        wchar_t path[64];
+        for (int g = 60; g >= 30 && g_ctl == INVALID_HANDLE_VALUE; g--) {
+            swprintf_s(path, L"\\\\.\\mdumpctl%d", g);
+            g_ctl = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                OPEN_EXISTING, 0, nullptr);
+            if (g_ctl != INVALID_HANDLE_VALUE) {
+                Log("ioctl device: open (%d)", g);
+                break;
+            }
+        }
+        if (g_ctl == INVALID_HANDLE_VALUE) {
+            g_ctl = CreateFileW(L"\\\\.\\mdumpctl",
+                                GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                OPEN_EXISTING, 0, nullptr);
+            Log("ioctl device: %s",
+                (g_ctl == INVALID_HANDLE_VALUE) ? "unavailable" : "open (plain)");
+        }
     }
     return g_ctl;
 }
@@ -1419,8 +1464,10 @@ static DWORD WINAPI BoneThread(LPVOID)
                 float px, py, pz;
                 int   cnt;
             } hist[BONE_MAXPLAYER][4] = {};
-            static float anchorZ[BONE_MAXPLAYER];
-            static int   anchorInit[BONE_MAXPLAYER] = { 0 };
+            /* 锚点必须按「实体 × 槽」分别记：不同槽的原点高度不同
+             * （0xA0 与 0x5F0 实测差 40~50 单位），共用一份会让框跳到地面。 */
+            static float anchorZ[BONE_MAXPLAYER][4];
+            static int   anchorInit[BONE_MAXPLAYER][4] = { {0} };
             static DWORD decayMs = 0;
             DWORD nowR = GetTickCount();
             bool decay = (nowR - decayMs >= 1000);
@@ -1448,7 +1495,7 @@ static DWORD WINAPI BoneThread(LPVOID)
                         hist[i][sl].py = y;
                         hist[i][sl].pz = z;
                         hist[i][sl].cnt = 0;
-                        if (sl == 0) { anchorInit[i] = 0; }
+                        for (int z2 = 0; z2 < 4; z2++) anchorInit[i][z2] = 0;
                         continue;
                     }
                     float dx3 = x - hist[i][sl].px;
@@ -1468,18 +1515,39 @@ static DWORD WINAPI BoneThread(LPVOID)
                         hist[i][sl].cnt = hist[i][sl].cnt / 2;
             }
             for (int i = 0; i < ne; i++) {
-                int best = -1, bc = 0;
-                for (int sl = 0; sl < 4; sl++) {
-                    if (hist[i][sl].inst != eInst[i]) continue;
-                    if (hist[i][sl].cnt > bc) { bc = hist[i][sl].cnt; best = sl; }
+                /* 选槽判据：**离 shm 坐标最近**，而不是「变化最快」。
+                 * shm 的 +0x7830/+0x978 虽然只有 1~4Hz，但它是身体位置的真值；
+                 * 而 0x820/0x870 这类变化更快的槽是肢体/挂点矩阵（手、头），
+                 * 选到它们框就会偏、会跳——实测就是这个原因。 */
+                /* 槽位黏性（sticky）：一旦选定就持续使用，只在失效时重选。
+                 * 原因：shm 身体坐标只有 1~4Hz，实体一跑 1 秒就移动 400 单位，
+                 * 用「离 shm 最近」或「距离门限」来判断会误判成不可信，
+                 * 从而退回低频 shm —— 表现就是「一开始跟得上，跑起来就滞后」。 */
+                static int chosen[BONE_MAXPLAYER] = { -1, -1, -1, -1, -1, -1,
+                                                      -1, -1, -1, -1, -1, -1,
+                                                      -1, -1, -1, -1 };
+                int best = -1;
+                if (chosen[i] >= 0 && hist[i][chosen[i]].inst == eInst[i]) {
+                    best = chosen[i];
+                } else {
+                    float bestD = 1e9f;
+                    for (int sl = 0; sl < 4; sl++) {
+                        if (hist[i][sl].inst != eInst[i]) continue;
+                        float ddx = hist[i][sl].px - eX[i];
+                        float ddy = hist[i][sl].py - eY[i];
+                        float d2 = ddx * ddx + ddy * ddy;
+                        if (d2 < bestD) { bestD = d2; best = sl; }
+                    }
+                    if (best >= 0 && bestD > 1500.0f * 1500.0f) best = -1;
+                    chosen[i] = best;
                 }
                 if (best < 0) continue;
                 /* 锚点校准：矩阵原点是模型根，用 shm 的脚底 z 校正 */
                 float dzA = eZ[i] - hist[i][best].pz;
                 if (fabsf(dzA) < 200.0f) {
-                    if (anchorInit[i])
-                        anchorZ[i] = anchorZ[i] * 0.9f + dzA * 0.1f;
-                    else { anchorZ[i] = dzA; anchorInit[i] = 1; }
+                    if (anchorInit[i][best])
+                        anchorZ[i][best] = anchorZ[i][best] * 0.9f + dzA * 0.1f;
+                    else { anchorZ[i][best] = dzA; anchorInit[i][best] = 1; }
                 }
                 int slot = -1;
                 for (int k = 0; k < SHM_MAXENT; k++) {
@@ -1496,7 +1564,7 @@ static DWORD WINAPI BoneThread(LPVOID)
                 g_arenaPos[slot].x = hist[i][best].px;
                 g_arenaPos[slot].y = hist[i][best].py;
                 g_arenaPos[slot].z = hist[i][best].pz +
-                                     (anchorInit[i] ? anchorZ[i] : 0.0f);
+                                     (anchorInit[i][best] ? anchorZ[i][best] : 0.0f);
                 g_arenaPos[slot].tMs = nowR;
                 g_arenaPos[slot].valid = 1;
                 ReleaseSRWLockExclusive(&g_arenaLock);

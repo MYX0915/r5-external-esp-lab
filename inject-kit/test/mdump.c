@@ -23,7 +23,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 43
+#define BUILD_GEN 45
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -1238,6 +1238,8 @@ static VOID ArrScan(PEPROCESS proc, ULONG stride, ULONG minCount)
 
 
 /* ===== 代际让位：新实例声明代号，旧实例自动退出工作循环 ===== */
+static VOID DeclareGen(void);
+
 static BOOLEAN StillOwner(void)
 {
     CHAR b[32];
@@ -1248,8 +1250,17 @@ static BOOLEAN StillOwner(void)
         if (b[i] >= '0' && b[i] <= '9') v = v * 10 + (ULONG)(b[i] - '0');
         else break;
     }
+    /* 语义从「必须完全相等」改成「谁 gen 大谁是主」：
+     * 旧实例的线程可能在新实例 DeclareGen 之后又写回旧值，
+     * 用相等判断会把新实例误杀（实测 gen43 就是这么自己退出的）。
+     * 现在：文件里的 gen 更大 -> 让位；更小 -> 我更新，抢回所有权。 */
     if (v == 0) return TRUE;
-    return (v == BUILD_GEN);
+    if (v > BUILD_GEN) return FALSE;
+    if (v < BUILD_GEN) {
+        DeclareGen();
+        return TRUE;
+    }
+    return TRUE;
 }
 
 static VOID DeclareGen(void)
@@ -7412,8 +7423,26 @@ static VOID MdDevCreate(PDRIVER_OBJECT D)
     RtlInitUnicodeString(&fn, L"IoCreateDeviceSecure");
     pfn = (PFN_DEV_SECURE)MmGetSystemRoutineAddress(&fn);
 
-    RtlInitUnicodeString(&dn, L"\\Device\\mdumpctl");
-    RtlInitUnicodeString(&sl, L"\\??\\mdumpctl");
+    /* 名字带代号：手工映射的驱动卸载不掉，固定名第二次映射会
+     * STATUS_OBJECT_NAME_COLLISION (0xC0000035)。 */
+    {
+        WCHAR buf[64];
+        int  k = 0;
+        const WCHAR* devPre = L"\\Device\\mdumpctl";
+        const WCHAR* symPre = L"\\??\\mdumpctl";
+        ULONG g = BUILD_GEN, digits[8], nd = 0, i;
+        if (g == 0) digits[nd++] = 0;
+        while (g) { digits[nd++] = g % 10; g /= 10; }
+        for (i = 0; devPre[i]; i++) buf[k++] = devPre[i];
+        for (i = 0; i < nd; i++) buf[k++] = (WCHAR)('0' + digits[nd - 1 - i]);
+        buf[k] = 0;
+        RtlInitUnicodeString(&dn, buf);
+        k = 0;
+        for (i = 0; symPre[i]; i++) buf[k++] = symPre[i];
+        for (i = 0; i < nd; i++) buf[k++] = (WCHAR)('0' + digits[nd - 1 - i]);
+        buf[k] = 0;
+        RtlInitUnicodeString(&sl, buf);
+    }
     RtlInitUnicodeString(&sddl, L"D:(A;;GA;;;WD)");   /* 允许普通用户读写 */
 
     st = STATUS_UNSUCCESSFUL;
