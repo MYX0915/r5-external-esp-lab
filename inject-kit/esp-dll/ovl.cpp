@@ -205,7 +205,13 @@ static int g_w = 0, g_h = 0;
 //   right dummy (18m): real x=1258, projected x=1232 -> ratio 1.096
 // fx_true / fx_current = 1.11  ->  fx_true = 600  ->  fovH = 114.5
 // (The in-game slider value 90 does NOT equal the rendered horizontal FOV.)
-static float g_fovH     = 106.1f;   /* fitted from the camera matrix */
+static float g_fovH     = 106.1f;
+/* 实时投影缩放：游戏在 *(base+0x5269E40)+0xD0 存 tan(FOV/2)，
+ * 不开镜 1.3333 (=tan(106.3/2))，开镜按倍率压小（实测 0.9395）。
+ * 用它做 W2S，开镜/变倍自动跟随，框不再相对缩小。 */
+static volatile LONG g_tanHRaw = 0;   /* 浮点位模式，0 = 无效 */
+static volatile LONG g_tanHTick = 0;  /* 写入时刻 */
+static volatile float g_tanHEff = 0.0f;  /* 本轮实际用于投影的值 */   /* fitted from the camera matrix */
 static float g_maxEnt   = 300.0f;
 static float g_maxLoot  = 120.0f;
 static float g_thick    = 1.5f;
@@ -654,7 +660,20 @@ static DWORD WINAPI DataThread(LPVOID)
 
         int n = 0;
         if (snap.Ok && snap.Count) {
-            const float fovRad = g_fovH * 3.14159265f / 180.0f;
+            float tanH = 0.0f;
+        {
+            LONG bits = g_tanHRaw;
+            LONG when = g_tanHTick;
+            if (bits && when && (LONG)(GetTickCount() - when) < 3000) {
+                float v;
+                memcpy(&v, &bits, 4);
+                if (v > 0.05f && v < 8.0f) tanH = v;
+            }
+        }
+        g_tanHEff = tanH;   /* 0 表示正在用固定 FOV */
+        const float fovRad = (tanH > 0.0f)
+                                 ? (2.0f * atanf(tanH))
+                                 : (g_fovH * 3.14159265f / 180.0f);
             Proj pr;
             pr.fx = (sw / 2.0f) / tanf(fovRad / 2.0f);
             float fovV = 2.0f * atanf(tanf(fovRad / 2.0f) * ((float)sh / (float)sw));
@@ -1018,9 +1037,9 @@ static DWORD WINAPI DataThread(LPVOID)
 
         if (t0 - lastLog > 1000) {
             lastLog = t0;
-            Log("diag ok=%lu cnt=%lu n=%d cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) sw=%d sh=%d",
+            Log("diag ok=%lu cnt=%lu n=%d cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) sw=%d sh=%d tanH=%.4f",
                 snap.Ok, snap.Count, n, snap.Cam[0], snap.Cam[1], snap.Cam[2],
-                snap.Ang[0], snap.Ang[1], sw, sh);
+                snap.Ang[0], snap.Ang[1], sw, sh, (float)g_tanHEff);
             for (int q = 0; q < n && q < 3; q++) {
                 Log("  cmd[%d] box=(%.0f,%.0f)-(%.0f,%.0f) d=%.1f kind=%lu "
                     "skel=%d shield=%d/%d",
@@ -1375,6 +1394,9 @@ static DWORD WINAPI BoneThread(LPVOID)
     static RmEnt  rm[SHM_MAXENT];
     static RmEnt* map[BONE_MAXPLAYER];
 
+    static unsigned long long g_viewObj = 0;
+    static unsigned long long g_modBase = 0;
+    static BYTE  tanBuf[8];
     int tick = 0;
 
     while (g_running) {
@@ -1470,7 +1492,49 @@ static DWORD WINAPI BoneThread(LPVOID)
          * 这里同样：实体首次出现时把 9 个候选槽各读一次，选「离 shm 身体坐标最近」
          * 的那个固定下来；此后每轮只读它。
          */
+        /* ---- 每 120 tick 刷新一次实时 FOV ---- */
+        if ((tick % 20) == 0) {
+            if (!g_modBase) {
+                /* 驱动把模块基址写在 kmaplog 的 feed scan 行里 */
+                HANDLE hf = CreateFileA("C:\\ProgramData\\kmaplog.txt",
+                                        GENERIC_READ,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                        nullptr, OPEN_EXISTING,
+                                        FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (hf != INVALID_HANDLE_VALUE) {
+                    char buf[8192];
+                    DWORD got2 = 0;
+                    SetFilePointer(hf, -4000, nullptr, FILE_END);
+                    if (ReadFile(hf, buf, sizeof(buf) - 1, &got2, nullptr) && got2) {
+                        buf[got2] = 0;
+                        char* p2 = buf;
+                        char* lastMb = nullptr;
+                        while ((p2 = strstr(p2, "mb=0x")) != nullptr) {
+                            lastMb = p2 + 5;
+                            p2 += 5;
+                        }
+                        if (lastMb) g_modBase = _strtoui64(lastMb, nullptr, 16);
+                    }
+                    CloseHandle(hf);
+                }
+            }
+            if (g_modBase) {
+                if (!g_viewObj) {
+                    unsigned long long a2[1] = { g_modBase + 0x5269E40 };
+                    unsigned l2[1] = { 8 };
+                    BYTE* o2[1] = { (BYTE*)&g_viewObj };
+                    unsigned g2[1] = { 0 };
+                    if (DrvBatch(a2, l2, 1, o2, g2) && g2[0] >= 8) {
+                        if (g_viewObj < 0x10000ULL ||
+                            g_viewObj >= 0x0000800000000000ULL)
+                            g_viewObj = 0;
+                    }
+                }
+            }
+        }
+
         int base = 0;
+        int tanIdx = -1;
         {
             int pBase = nop;
             bool refreshPtr = false;
@@ -1504,6 +1568,16 @@ static DWORD WINAPI BoneThread(LPVOID)
                     outs[nop] = pickBuf[i][sl];
                     nop++;
                 }
+            }
+
+            /* 实时 FOV：每轮读一次（8 字节，成本可忽略），开镜过渡也能跟上 */
+            tanIdx = -1;
+            if (g_viewObj) {
+                tanIdx = nop;
+                addrs[nop] = g_viewObj + 0xD0;
+                lens[nop] = 8;
+                outs[nop] = tanBuf;
+                nop++;
             }
 
             /* 候选骨骼数组（每轮最多 4 份） */
@@ -1611,6 +1685,17 @@ static DWORD WINAPI BoneThread(LPVOID)
                     InterlockedIncrement(&g_arenaHits);
                     InterlockedIncrement(&g_rmOk);
                 }
+            }
+        }
+
+        if (tanIdx >= 0 && got[tanIdx] >= 8) {
+            float tv;
+            memcpy(&tv, tanBuf, 4);
+            if (tv > 0.05f && tv < 8.0f) {
+                LONG bits;
+                memcpy(&bits, &tv, 4);
+                g_tanHRaw = bits;
+                g_tanHTick = (LONG)GetTickCount();
             }
         }
 
