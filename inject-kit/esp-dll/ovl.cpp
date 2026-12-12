@@ -29,6 +29,7 @@
 
 #pragma comment(lib, "Dwmapi.lib")
 #pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "winmm.lib")
 
@@ -286,6 +287,7 @@ static SRWLOCK g_entPosLock = SRWLOCK_INIT;
 struct ArenaPos {
     unsigned long long inst;
     float x, y, z;
+    float vx, vy, vz;   /* 速度（单位/秒），用于两次采样之间外推 */
     DWORD tMs;
     int   valid;
 };
@@ -294,6 +296,64 @@ static int      g_arenaNext = 0;
 static volatile LONG g_arenaHits = 0;
 static volatile LONG g_rmOk = 0;    /* 渲染矩阵成功发布次数 */
 static volatile LONG g_rmMiss = 0;  /* 没有可用槽的次数 */
+/* 物资物品 id：从实体 +0x15D4（m_customScriptInt）读到，按 Inst 键控。
+ * 实测 prop_survival 上的值就是 SurvivalLootId（如 270），prop_script 恒为 0。 */
+#define LOOT_MAX 96
+struct LootId { unsigned long long inst; int id; DWORD tMs; int valid; };
+static LootId          g_lootId[LOOT_MAX];
+static volatile LONG   g_lootN = 0;      /* 已发布的条数（调试用） */
+static int             g_lootNext = 0;
+
+/* 物品 id -> 显示名（外部表，方便随时补全，不用重新编译）
+ * 文件：C:\ProgramData\loot_names.txt
+ * 每行： id  名称  [颜色RRGGBB]
+ * 启动时读一次，之后每 10 秒重读一次（改完立即生效）。
+ */
+#define LOOT_TABLE_MAX 512
+struct LootNameRow { int id; char name[32]; unsigned long rgb; };
+static LootNameRow g_lootTab[LOOT_TABLE_MAX];
+static volatile LONG g_lootTabN = 0;
+
+static void LootTableLoad()
+{
+    int n = 0;
+    FILE* f = nullptr;
+    if (fopen_s(&f, "C:\\ProgramData\\loot_names.txt", "r") == 0 && f) {
+        char line[128];
+        while (n < LOOT_TABLE_MAX && fgets(line, sizeof(line), f)) {
+            if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+            int id = 0;
+            char nm[32] = { 0 };
+            unsigned hex = 0;
+            int got = sscanf_s(line, "%d %31s %x", &id, nm, (unsigned)sizeof(nm),
+                               &hex);
+            if (got < 1) continue;
+            g_lootTab[n].id = id;
+            strncpy_s(g_lootTab[n].name, sizeof(g_lootTab[n].name),
+                      got >= 2 ? nm : "", _TRUNCATE);
+            g_lootTab[n].rgb = (got >= 3) ? hex : 0;
+            n++;
+        }
+        fclose(f);
+    }
+    g_lootTabN = n;
+}
+
+static const char* LootName(int id)
+{
+    LONG n = g_lootTabN;
+    for (LONG i = 0; i < n; i++)
+        if (g_lootTab[i].id == id) return g_lootTab[i].name;
+    return nullptr;
+}
+
+static unsigned long LootColor(int id)
+{
+    LONG n = g_lootTabN;
+    for (LONG i = 0; i < n; i++)
+        if (g_lootTab[i].id == id) return g_lootTab[i].rgb;
+    return 0;
+}
 static bool     g_arenaOn = true;    /* 渲染层实时坐标 *(ent+0xF88)+0xA0（实测 34Hz+） */
 static SRWLOCK  g_arenaLock = SRWLOCK_INIT;
 
@@ -880,9 +940,14 @@ static DWORD WINAPI DataThread(LPVOID)
                         if (g_arenaPos[s].valid &&
                             g_arenaPos[s].inst == e.Inst &&
                             nowA - g_arenaPos[s].tMs < 300) {
-                            ex = g_arenaPos[s].x;
-                            ey = g_arenaPos[s].y;
-                            ez = g_arenaPos[s].z;
+                            /* 外推：采样是 ~62Hz，绘制是 ~123fps，
+                             * 不外推的话同一坐标会被画两帧再跳一下（看起来掉帧）。
+                             * 外推量限制在 80ms 内，避免长间隔时冲过头。 */
+                            float age = (float)(nowA - g_arenaPos[s].tMs) / 1000.0f;
+                            if (age > 0.080f) age = 0.080f;
+                            ex = g_arenaPos[s].x + g_arenaPos[s].vx * age;
+                            ey = g_arenaPos[s].y + g_arenaPos[s].vy * age;
+                            ez = g_arenaPos[s].z + g_arenaPos[s].vz * age;
                             break;
                         }
                     }
@@ -957,6 +1022,24 @@ static DWORD WINAPI DataThread(LPVOID)
                 c.wX = ex; c.wY = ey; c.wZ = ez;
                 memcpy(c.name, e.Name, 24);
                 c.name[23] = 0;
+                /* 物资：把 id 查出来换成可读名字（id 从实体 +0x15D4 读） */
+                if (!player) {
+                    DWORD nowL2 = GetTickCount();
+                    for (int q = 0; q < LOOT_MAX; q++) {
+                        if (g_lootId[q].valid && g_lootId[q].inst == e.Inst &&
+                            nowL2 - g_lootId[q].tMs < 2000) {
+                            int lid = g_lootId[q].id;
+                            c.hp = lid;
+                            const char* nm2 = LootName(lid);
+                            if (nm2) {
+                                strncpy_s(c.name, 24, nm2, _TRUNCATE);
+                            } else if (lid > 0) {
+                                sprintf_s(c.name, 24, "物资#%d", lid);
+                            }
+                            break;
+                        }
+                    }
+                }
 
                 /* 真实骨骼：喂入区里按实例地址取这具身体自己的关节 */
                 c.inst = (unsigned long long)e.Inst;
@@ -1037,6 +1120,11 @@ static DWORD WINAPI DataThread(LPVOID)
 
         if (t0 - lastLog > 1000) {
             lastLog = t0;
+            {
+                static DWORD lastTab = 0;
+                DWORD nowT = GetTickCount();
+                if (nowT - lastTab > 10000) { lastTab = nowT; LootTableLoad(); }
+            }
             Log("diag ok=%lu cnt=%lu n=%d cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) sw=%d sh=%d tanH=%.4f",
                 snap.Ok, snap.Count, n, snap.Cam[0], snap.Cam[1], snap.Cam[2],
                 snap.Ang[0], snap.Ang[1], sw, sh, (float)g_tanHEff);
@@ -1397,6 +1485,7 @@ static DWORD WINAPI BoneThread(LPVOID)
     static unsigned long long g_viewObj = 0;
     static unsigned long long g_modBase = 0;
     static BYTE  tanBuf[8];
+    static int   lootBuf[LOOT_MAX];
     int tick = 0;
 
     while (g_running) {
@@ -1533,8 +1622,23 @@ static DWORD WINAPI BoneThread(LPVOID)
             }
         }
 
+        /* 单独收集物资实体，用于读物品 id */
+        unsigned long long lootInst[LOOT_MAX];
+        int nl = 0;
+        if (g_shm && !g_shmBad) {
+            unsigned cnt2 = g_shm->Count;
+            if (cnt2 > SHM_MAXENT) cnt2 = SHM_MAXENT;
+            for (unsigned i2 = 0; i2 < cnt2 && nl < LOOT_MAX; i2++) {
+                const SHM_ENT& e2 = g_shm->Ent[i2];
+                if (e2.Kind != 1) continue;
+                if (strncmp(e2.Name, "prop_survival", 13) != 0) continue;
+                lootInst[nl++] = e2.Inst;
+            }
+        }
+
         int base = 0;
         int tanIdx = -1;
+        int lootIdx = -1;
         {
             int pBase = nop;
             bool refreshPtr = false;
@@ -1566,6 +1670,17 @@ static DWORD WINAPI BoneThread(LPVOID)
                         lens[nop] = 0;          /* 空操作，仅为索引对齐 */
                     }
                     outs[nop] = pickBuf[i][sl];
+                    nop++;
+                }
+            }
+
+            /* 物资 id：每轮读一次（4 字节/个，最多 96 个） */
+            if (nl > 0) {
+                lootIdx = nop;
+                for (int k3 = 0; k3 < nl; k3++) {
+                    addrs[nop] = lootInst[k3] + 0x15D4;
+                    lens[nop] = 4;
+                    outs[nop] = (BYTE*)&lootBuf[k3];
                     nop++;
                 }
             }
@@ -1674,11 +1789,50 @@ static DWORD WINAPI BoneThread(LPVOID)
                         slot = g_arenaNext;
                         g_arenaNext = (g_arenaNext + 1) % SHM_MAXENT;
                     }
+                    /* 先取旧值与旧时刻，算出速度（用于外推） */
+                    float ovx = 0, ovy = 0, ovz = 0;
+                    DWORD oldT = 0;
+                    {
+                        AcquireSRWLockShared(&g_arenaLock);
+                        if (g_arenaPos[slot].valid &&
+                            g_arenaPos[slot].inst == eInst[i]) {
+                            oldT = g_arenaPos[slot].tMs;
+                            if (nowR > oldT) {
+                                float dt = (float)(nowR - oldT) / 1000.0f;
+                                if (dt > 0.004f && dt < 0.5f) {
+                                    float k = 1.0f / dt;
+                                    float nx = (bx - g_arenaPos[slot].x) * k;
+                                    float ny = (by - g_arenaPos[slot].y) * k;
+                                    float nz = (zOut - g_arenaPos[slot].z) * k;
+                                    /* 限幅：避免瞬移造成速度爆炸（>1200 单位/秒 视为无效） */
+                                    if (nx * nx + ny * ny < 1200.0f * 1200.0f) {
+                                        /* EMA 平滑：单次采样噪声会让框微抖 */
+                                        static float evx = 0, evy = 0, evz = 0;
+                                        static unsigned long long eInst2 = 0;
+                                        if (eInst2 != eInst[i]) {
+                                            eInst2 = eInst[i];
+                                            evx = nx; evy = ny; evz = nz;
+                                        } else {
+                                            evx = evx * 0.6f + nx * 0.4f;
+                                            evy = evy * 0.6f + ny * 0.4f;
+                                            evz = evz * 0.6f + nz * 0.4f;
+                                        }
+                                        ovx = evx; ovy = evy; ovz = evz;
+                                    }
+                                }
+                            }
+                        }
+                        ReleaseSRWLockShared(&g_arenaLock);
+                    }
+
                     AcquireSRWLockExclusive(&g_arenaLock);
                     g_arenaPos[slot].inst = eInst[i];
                     g_arenaPos[slot].x = bx;
                     g_arenaPos[slot].y = by;
                     g_arenaPos[slot].z = zOut;
+                    g_arenaPos[slot].vx = ovx;
+                    g_arenaPos[slot].vy = ovy;
+                    g_arenaPos[slot].vz = ovz;
                     g_arenaPos[slot].tMs = nowR;
                     g_arenaPos[slot].valid = 1;
                     ReleaseSRWLockExclusive(&g_arenaLock);
@@ -1686,6 +1840,28 @@ static DWORD WINAPI BoneThread(LPVOID)
                     InterlockedIncrement(&g_rmOk);
                 }
             }
+        }
+
+        if (lootIdx >= 0) {
+            DWORD nowL = GetTickCount();
+            for (int k3 = 0; k3 < nl && k3 < LOOT_MAX; k3++) {
+                if (got[lootIdx + k3] < 4) continue;
+                int slot = -1;
+                for (int q = 0; q < LOOT_MAX; q++) {
+                    if (g_lootId[q].valid && g_lootId[q].inst == lootInst[k3]) {
+                        slot = q; break;
+                    }
+                }
+                if (slot < 0) {
+                    slot = g_lootNext;
+                    g_lootNext = (g_lootNext + 1) % LOOT_MAX;
+                }
+                g_lootId[slot].inst = lootInst[k3];
+                g_lootId[slot].id = lootBuf[k3];
+                g_lootId[slot].tMs = nowL;
+                g_lootId[slot].valid = 1;
+            }
+            g_lootN = nl;
         }
 
         if (tanIdx >= 0 && got[tanIdx] >= 8) {
@@ -1810,7 +1986,9 @@ static DWORD WINAPI BoneThread(LPVOID)
                     if (age < 5ULL) agentRunning = true;
                 }
             }
-            DWORD wait = doScan ? 40 : 4;
+            /* 坐标采样要追上游戏的帧率：游戏 60~140fps，64 帧/秒会漏掉一半。
+             * 非扫描轮不做睡眠（只靠 IOCTL 自身节流），扫描轮让出一点。 */
+            DWORD wait = doScan ? 24 : 1;
             if (!g_boneScan) wait = 200;
             else if (aiming) wait = 60;
             else if (agentRunning) wait = 80;
@@ -2210,6 +2388,7 @@ static void DrawFrame()
         }
         ImGui::Render();
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        DwmFlush();          /* 与桌面合成器同节拍，消除分层窗口的合成抖动 */
         g_sc->Present(0, 0);
         return;
     }
@@ -2592,6 +2771,7 @@ static void DrawFrame()
 
     ImGui::Render();
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    DwmFlush();          /* 与桌面合成器同节拍 */
     g_sc->Present(0, 0);
 }
 
