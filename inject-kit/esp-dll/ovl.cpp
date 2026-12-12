@@ -299,10 +299,58 @@ static volatile LONG g_rmMiss = 0;  /* 没有可用槽的次数 */
 /* 物资物品 id：从实体 +0x15D4（m_customScriptInt）读到，按 Inst 键控。
  * 实测 prop_survival 上的值就是 SurvivalLootId（如 270），prop_script 恒为 0。 */
 #define LOOT_MAX 96
-struct LootId { unsigned long long inst; int id; DWORD tMs; int valid; };
+/* 模型分类（cls）：0=未知 1=死亡箱(loot_bin) 2=制造台 3=其它 prop */
+struct LootId {
+    unsigned long long inst;
+    int   id;
+    int   cls;
+    DWORD tMs;
+    int   valid;
+};
 static LootId          g_lootId[LOOT_MAX];
 static volatile LONG   g_lootN = 0;      /* 已发布的条数（调试用） */
 static int             g_lootNext = 0;
+
+/* 模型路径（*(ent+0x30)）-> 分类。路径字符串是共享常量，
+ * 按指针缓存，每个新指针只同步读一次。
+ * 实测：loot_bin = 死亡箱/武器箱（稳定存在于 cl_entitylist），
+ *       crafting_replicator = 制造台，其余多为场景道具/生物。 */
+#define MODEL_CACHE_MAX 128
+struct ModelCls { unsigned long long ptr; int cls; };
+static ModelCls g_modelCls[MODEL_CACHE_MAX];
+static int      g_modelClsN = 0;
+static volatile LONG g_lootCls1 = 0;  /* 上一轮分类为死亡箱的个数 */
+static volatile LONG g_lootGathered = 0; /* 上一轮收集到的 prop 实体数 */
+
+static int ClassifyModelPath(const char* p)
+{
+    if (!p || !p[0]) return 0;
+    /* 死亡箱的模型名带 deathbox，先判断，避免被 loot_bin 规则吃掉 */
+    if (strstr(p, "deathbox") || strstr(p, "death_box") ||
+        strstr(p, "loot_bin_death")) return 5;
+    if (strstr(p, "loot_bin"))           return 1;   /* 物资箱（SUPPLIES 箱） */
+    if (strstr(p, "crafting_replicator")) return 2;  /* 制造台 */
+    if (strstr(p, "prop_survival") ||
+        strstr(p, "/loot_") || strstr(p, "survival/")) return 3;
+    return 4;                                        /* 其它 */
+}
+
+static int ModelClassOf(unsigned long long modelPtr, int* needRead)
+{
+    *needRead = 0;
+    for (int i = 0; i < g_modelClsN; i++)
+        if (g_modelCls[i].ptr == modelPtr) return g_modelCls[i].cls;
+    if (g_modelClsN < MODEL_CACHE_MAX) *needRead = 1;
+    return 0;
+}
+
+static void ModelClassAdd(unsigned long long modelPtr, int cls)
+{
+    if (g_modelClsN >= MODEL_CACHE_MAX) return;
+    g_modelCls[g_modelClsN].ptr = modelPtr;
+    g_modelCls[g_modelClsN].cls = cls;
+    g_modelClsN++;
+}
 
 /* 物品 id -> 显示名（外部表，方便随时补全，不用重新编译）
  * 文件：C:\ProgramData\loot_names.txt
@@ -964,12 +1012,26 @@ static DWORD WINAPI DataThread(LPVOID)
                 /* kind 2/3 是驱动没能分类的条目（对局里会混进大量这类垃圾，
                  * 名字读到空、坐标重复），直接丢掉，避免画出一堆乱框 */
                 if (e.Kind == 2 || e.Kind == 3) continue;
+                int cls2 = 0;
                 if (player) {
                     if (e.Hp <= 0 || distM > g_maxEnt) continue;
                     /* 同队不画（本地队伍未知时先全当敌人） */
                     if (localTeam >= 0 && e.Team == localTeam) continue;
                 } else {
                     if (distM > g_maxLoot) continue;
+                    /* 按模型路径分类，只画死亡箱（cls==1）。
+                     * 跳板/滑索/制造台/生物/场景道具全部过滤，
+                     * 否则画面全是乱框（实测之前全标在跳板上）。 */
+                    DWORD nowL3 = GetTickCount();
+                    for (int q = 0; q < LOOT_MAX; q++) {
+                        if (g_lootId[q].valid &&
+                            g_lootId[q].inst == e.Inst &&
+                            nowL3 - g_lootId[q].tMs < 2000) {
+                            cls2 = g_lootId[q].cls;
+                            break;
+                        }
+                    }
+                    if (cls2 != 1 && cls2 != 5) continue;
                 }
 
                 // Synthetic AABB: project 8 world corners, take screen extents.
@@ -1024,6 +1086,9 @@ static DWORD WINAPI DataThread(LPVOID)
                 c.name[23] = 0;
                 /* 物资：把 id 查出来换成可读名字（id 从实体 +0x15D4 读） */
                 if (!player) {
+                    if (cls2 == 5) memcpy(c.name, "\xE6\xAD\xBB\xE4\xBA\xA1\xE7\xAE\xB1", 10);
+                    else            memcpy(c.name, "\xE7\x89\xA9\xE8\xB5\x84\xE7\xAE\xB1", 10);
+                    c.name[23] = 0;
                     DWORD nowL2 = GetTickCount();
                     for (int q = 0; q < LOOT_MAX; q++) {
                         if (g_lootId[q].valid && g_lootId[q].inst == e.Inst &&
@@ -1125,9 +1190,10 @@ static DWORD WINAPI DataThread(LPVOID)
                 DWORD nowT = GetTickCount();
                 if (nowT - lastTab > 10000) { lastTab = nowT; LootTableLoad(); }
             }
-            Log("diag ok=%lu cnt=%lu n=%d cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) sw=%d sh=%d tanH=%.4f",
+            Log("diag ok=%lu cnt=%lu n=%d cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) sw=%d sh=%d tanH=%.4f loot=%ld/%ld",
                 snap.Ok, snap.Count, n, snap.Cam[0], snap.Cam[1], snap.Cam[2],
-                snap.Ang[0], snap.Ang[1], sw, sh, (float)g_tanHEff);
+                snap.Ang[0], snap.Ang[1], sw, sh, (float)g_tanHEff,
+                (long)g_lootCls1, (long)g_lootGathered);
             for (int q = 0; q < n && q < 3; q++) {
                 Log("  cmd[%d] box=(%.0f,%.0f)-(%.0f,%.0f) d=%.1f kind=%lu "
                     "skel=%d shield=%d/%d",
@@ -1486,6 +1552,7 @@ static DWORD WINAPI BoneThread(LPVOID)
     static unsigned long long g_modBase = 0;
     static BYTE  tanBuf[8];
     static int   lootBuf[LOOT_MAX];
+    static unsigned long long modelPtrBuf[LOOT_MAX];
     int tick = 0;
 
     while (g_running) {
@@ -1631,7 +1698,8 @@ static DWORD WINAPI BoneThread(LPVOID)
             for (unsigned i2 = 0; i2 < cnt2 && nl < LOOT_MAX; i2++) {
                 const SHM_ENT& e2 = g_shm->Ent[i2];
                 if (e2.Kind != 1) continue;
-                if (strncmp(e2.Name, "prop_survival", 13) != 0) continue;
+                /* 不限定 prop_survival：死亡箱是 prop_dynamic，
+                 * 统一靠模型路径分类。 */
                 lootInst[nl++] = e2.Inst;
             }
         }
@@ -1639,6 +1707,7 @@ static DWORD WINAPI BoneThread(LPVOID)
         int base = 0;
         int tanIdx = -1;
         int lootIdx = -1;
+        int modelIdx = -1;
         {
             int pBase = nop;
             bool refreshPtr = false;
@@ -1674,13 +1743,20 @@ static DWORD WINAPI BoneThread(LPVOID)
                 }
             }
 
-            /* 物资 id：每轮读一次（4 字节/个，最多 96 个） */
+            /* 物资：每轮读 id(4B) 与模型指针(8B) */
             if (nl > 0) {
                 lootIdx = nop;
                 for (int k3 = 0; k3 < nl; k3++) {
                     addrs[nop] = lootInst[k3] + 0x15D4;
                     lens[nop] = 4;
                     outs[nop] = (BYTE*)&lootBuf[k3];
+                    nop++;
+                }
+                modelIdx = nop;
+                for (int k3 = 0; k3 < nl; k3++) {
+                    addrs[nop] = lootInst[k3] + 0x30;
+                    lens[nop] = 8;
+                    outs[nop] = (BYTE*)&modelPtrBuf[k3];
                     nop++;
                 }
             }
@@ -1860,8 +1936,42 @@ static DWORD WINAPI BoneThread(LPVOID)
                 g_lootId[slot].id = lootBuf[k3];
                 g_lootId[slot].tMs = nowL;
                 g_lootId[slot].valid = 1;
+
+                /* 模型分类：缓存命中直接用；新指针同步读一次路径 */
+                g_lootId[slot].cls = 0;
+                if (modelIdx >= 0 && got[modelIdx + k3] >= 8) {
+                    unsigned long long mp = modelPtrBuf[k3];
+                    if (mp > 0x10000ULL && mp < 0x0000800000000000ULL) {
+                        int need = 0;
+                        int c = ModelClassOf(mp, &need);
+                        if (c == 0 && need) {
+                            char path[96];
+                            RtlZeroMemory(path, sizeof(path));
+                            unsigned long long a4[1] = { mp };
+                            unsigned l4[1] = { 95 };
+                            BYTE* o4[1] = { (BYTE*)path };
+                            unsigned g4[1] = { 0 };
+                            if (DrvBatch(a4, l4, 1, o4, g4) && g4[0] > 0) {
+                                path[g4[0] < 95 ? g4[0] : 95] = 0;
+                                for (int z3 = 0; z3 < 95 && path[z3]; z3++)
+                                    if (path[z3] < 32 || path[z3] > 126)
+                                        path[z3] = 0;
+                                c = ClassifyModelPath(path);
+                                ModelClassAdd(mp, c);
+                            }
+                        }
+                        g_lootId[slot].cls = c;
+                    }
+                }
             }
             g_lootN = nl;
+            g_lootGathered = nl;
+            {
+                LONG c1 = 0;
+                for (int q = 0; q < LOOT_MAX; q++)
+                    if (g_lootId[q].valid && g_lootId[q].cls == 1) c1++;
+                g_lootCls1 = c1;
+            }
         }
 
         if (tanIdx >= 0 && got[tanIdx] >= 8) {
