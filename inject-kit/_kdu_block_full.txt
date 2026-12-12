@@ -1,0 +1,139 @@
+        /* ---------- 渲染矩阵坐标（照 KDU：每实体一个固定槽）----------
+         * KDU 的读链只有两跳：*(ent+0xF88) -> +off 读 48 字节 -> 平移 {m[3],m[7],m[11]}
+         * off 在开局定一次就固定，之后每轮只读它，不做每帧比较、不搞状态机。
+         * 这里同样：实体首次出现时把 9 个候选槽各读一次，选「离 shm 身体坐标最近」
+         * 的那个固定下来；此后每轮只读它。
+         */
+        {
+            int pBase = nop;
+            bool refreshPtr = false;
+            for (int i = 0; i < ne; i++) {
+                RmEnt* R = map[i];
+                if (!R || R->ptr == 0) { refreshPtr = true; break; }
+            }
+            if (refreshPtr) {
+                for (int i = 0; i < ne; i++) {
+                    addrs[nop] = eInst[i] + 0xF88;
+                    lens[nop] = 8;
+                    outs[nop] = ptrBuf[i];
+                    nop++;
+                }
+            }
+
+            int sBase = nop;
+            for (int i = 0; i < ne; i++) {
+                RmEnt* R = map[i];
+                unsigned long long p2 = R ? R->ptr : 0;
+                bool okp = (p2 > 0x10000ULL && p2 < 0x0000800000000000ULL);
+                for (int sl = 0; sl < 9; sl++) {
+                    bool want = okp && (R->slotIdx < 0 || sl == R->slotIdx);
+                    if (want) {
+                        addrs[nop] = p2 + kCand[sl];
+                        lens[nop] = 48;
+                    } else {
+                        addrs[nop] = eInst[i];
+                        lens[nop] = 0;          /* 空操作，仅为索引对齐 */
+                    }
+                    outs[nop] = pickBuf[i][sl];
+                    nop++;
+                }
+            }
+
+            if (nop > 0 && DrvBatch(addrs, lens, nop, outs, got)) {
+                DWORD nowR = GetTickCount();
+                /* 指针缓存 */
+                if (refreshPtr) {
+                    for (int i = 0; i < ne; i++) {
+                        RmEnt* R = map[i];
+                        if (!R) continue;
+                        if (got[pBase + i] >= 8) {
+                            unsigned long long q;
+                            memcpy(&q, ptrBuf[i], 8);
+                            R->ptr = (q > 0x10000ULL &&
+                                      q < 0x0000800000000000ULL) ? q : 0;
+                        }
+                    }
+                }
+                for (int i = 0; i < ne; i++) {
+                    RmEnt* R = map[i];
+                    if (!R) continue;
+                    if (R->ptr == 0) continue;
+
+                    float bx = 0, by = 0, bz = 0;
+                    int   pick = -1;
+
+                    if (R->slotIdx < 0) {
+                        /* 首次定型：9 个候选里选离 shm 最近的 */
+                        float bestD = 1e9f;
+                        for (int sl = 0; sl < 9; sl++) {
+                            if (got[sBase + i * 9 + sl] < 48) continue;
+                            float f[12];
+                            memcpy(f, pickBuf[i][sl], 48);
+                            float n0 = sqrtf(f[0]*f[0] + f[1]*f[1] + f[2]*f[2]);
+                            float n1 = sqrtf(f[4]*f[4] + f[5]*f[5] + f[6]*f[6]);
+                            if (n0 < 0.85f || n0 > 1.15f ||
+                                n1 < 0.85f || n1 > 1.15f) continue;
+                            float x = f[3], y = f[7], z = f[11];
+                            if (!(x == x && y == y && z == z)) continue;
+                            if (fabsf(x) > 40000.0f || fabsf(y) > 40000.0f ||
+                                fabsf(z) > 8000.0f) continue;
+                            if (fabsf(x) < 1.0f && fabsf(y) < 1.0f) continue;
+                            float ddx = x - eX[i], ddy = y - eY[i];
+                            float d2 = ddx * ddx + ddy * ddy;
+                            if (d2 < bestD) { bestD = d2; pick = sl; bx = x; by = y; bz = z; }
+                        }
+                        if (pick < 0 || bestD > 800.0f * 800.0f) {
+                            InterlockedIncrement(&g_rmMiss);
+                            continue;
+                        }
+                        R->slotIdx = pick;
+                    } else {
+                        /* 已定型：只看这一个槽 */
+                        if (got[sBase + i * 9 + R->slotIdx] < 48) {
+                            InterlockedIncrement(&g_rmMiss);
+                            continue;
+                        }
+                        float f[12];
+                        memcpy(f, pickBuf[i][R->slotIdx], 48);
+                        bx = f[3]; by = f[7]; bz = f[11];
+                        if (!(bx == bx && by == by && bz == bz)) continue;
+                        if (fabsf(bx) > 40000.0f || fabsf(by) > 40000.0f ||
+                            fabsf(bz) > 8000.0f) {
+                            InterlockedIncrement(&g_rmMiss);
+                            continue;
+                        }
+                        if (fabsf(bx) < 1.0f && fabsf(by) < 1.0f) continue;
+                    }
+
+                    /* 锚点：矩阵原点是模型根，比脚底高 40~50 单位，用 shm 的 z 校正 */
+                    float dzA = eZ[i] - bz;
+                    if (fabsf(dzA) < 200.0f) {
+                        if (R->hasAnchor) R->anchor = R->anchor * 0.9f + dzA * 0.1f;
+                        else { R->anchor = dzA; R->hasAnchor = 1; }
+                    }
+                    float zOut = bz + (R->hasAnchor ? R->anchor : 0.0f);
+
+                    int slot = -1;
+                    for (int k = 0; k < SHM_MAXENT; k++) {
+                        if (g_arenaPos[k].valid && g_arenaPos[k].inst == eInst[i]) {
+                            slot = k; break;
+                        }
+                    }
+                    if (slot < 0) {
+                        slot = g_arenaNext;
+                        g_arenaNext = (g_arenaNext + 1) % SHM_MAXENT;
+                    }
+                    AcquireSRWLockExclusive(&g_arenaLock);
+                    g_arenaPos[slot].inst = eInst[i];
+                    g_arenaPos[slot].x = bx;
+                    g_arenaPos[slot].y = by;
+                    g_arenaPos[slot].z = zOut;
+                    g_arenaPos[slot].tMs = nowR;
+                    g_arenaPos[slot].valid = 1;
+                    ReleaseSRWLockExclusive(&g_arenaLock);
+                    InterlockedIncrement(&g_arenaHits);
+                    InterlockedIncrement(&g_rmOk);
+                }
+            }
+        }
+
