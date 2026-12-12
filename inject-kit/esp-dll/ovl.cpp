@@ -328,6 +328,7 @@ static int ClassifyModelPath(const char* p)
     /* 死亡箱的模型名带 deathbox，先判断，避免被 loot_bin 规则吃掉 */
     if (strstr(p, "deathbox") || strstr(p, "death_box") ||
         strstr(p, "loot_bin_death")) return 5;
+    if (strstr(p, "pilot_medium_empty")) return 5;   /* 玩家死亡箱 */
     if (strstr(p, "loot_bin"))           return 1;   /* 物资箱（SUPPLIES 箱） */
     if (strstr(p, "crafting_replicator")) return 2;  /* 制造台 */
     if (strstr(p, "prop_survival") ||
@@ -1012,11 +1013,28 @@ static DWORD WINAPI DataThread(LPVOID)
                 /* kind 2/3 是驱动没能分类的条目（对局里会混进大量这类垃圾，
                  * 名字读到空、坐标重复），直接丢掉，避免画出一堆乱框 */
                 if (e.Kind == 2 || e.Kind == 3) continue;
-                int cls2 = 0;
+                int  cls2 = 0;
+                bool deathbox = false;
                 if (player) {
-                    if (e.Hp <= 0 || distM > g_maxEnt) continue;
-                    /* 同队不画（本地队伍未知时先全当敌人） */
-                    if (localTeam >= 0 && e.Team == localTeam) continue;
+                    if (e.Hp <= 0) {
+                        /* hp<=0 的 player 类：只有模型是死亡箱才画 */
+                        DWORD nowD = GetTickCount();
+                        for (int q = 0; q < LOOT_MAX; q++) {
+                            if (g_lootId[q].valid &&
+                                g_lootId[q].inst == e.Inst &&
+                                nowD - g_lootId[q].tMs < 2000) {
+                                cls2 = g_lootId[q].cls;
+                                break;
+                            }
+                        }
+                        if (cls2 != 5) continue;
+                        if (distM > g_maxLoot) continue;
+                        deathbox = true;
+                    } else {
+                        if (distM > g_maxEnt) continue;
+                        /* 同队不画（本地队伍未知时先全当敌人） */
+                        if (localTeam >= 0 && e.Team == localTeam) continue;
+                    }
                 } else {
                     if (distM > g_maxLoot) continue;
                     /* 按模型路径分类，只画死亡箱（cls==1）。
@@ -1080,12 +1098,12 @@ static DWORD WINAPI DataThread(LPVOID)
                 c.cyHead = mny + bh * 0.10f;
                 c.distM = distM;
                 c.hp = e.Hp; c.team = e.Team; c.kind = e.Kind;
-                c.enemy = player;
+                c.enemy = player && !deathbox;
                 c.wX = ex; c.wY = ey; c.wZ = ez;
                 memcpy(c.name, e.Name, 24);
                 c.name[23] = 0;
                 /* 物资：把 id 查出来换成可读名字（id 从实体 +0x15D4 读） */
-                if (!player) {
+                if (!player || deathbox) {
                     if (cls2 == 5) memcpy(c.name, "\xE6\xAD\xBB\xE4\xBA\xA1\xE7\xAE\xB1", 10);
                     else            memcpy(c.name, "\xE7\x89\xA9\xE8\xB5\x84\xE7\xAE\xB1", 10);
                     c.name[23] = 0;
@@ -1697,9 +1715,10 @@ static DWORD WINAPI BoneThread(LPVOID)
             if (cnt2 > SHM_MAXENT) cnt2 = SHM_MAXENT;
             for (unsigned i2 = 0; i2 < cnt2 && nl < LOOT_MAX; i2++) {
                 const SHM_ENT& e2 = g_shm->Ent[i2];
-                if (e2.Kind != 1) continue;
-                /* 不限定 prop_survival：死亡箱是 prop_dynamic，
-                 * 统一靠模型路径分类。 */
+                /* kind=1：地图道具，靠模型路径分类。
+                 * kind=0 且 hp<=0：疑似玩家死亡箱（保留 player 类名、血量 0、
+                 * 模型 pilot_medium_empty）。 */
+                if (e2.Kind != 1 && !(e2.Kind == 0 && e2.Hp <= 0)) continue;
                 lootInst[nl++] = e2.Inst;
             }
         }
