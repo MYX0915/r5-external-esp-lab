@@ -1,4 +1,4 @@
-﻿// mdump.sys -- two-pass memory dumper for offline analysis
+// mdump.sys -- two-pass memory dumper for offline analysis
 //   pass 1: module .data/.rdata + RW private heap regions -> C:\ProgramData\scdump\p1_*.bin
 //   (user rotates/moves for 8s)
 //   pass 2: same regions -> p2_*.bin
@@ -22,7 +22,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 39
+#define BUILD_GEN 83
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -38,6 +38,7 @@ NTSYSAPI PVOID NTAPI PsGetProcessPeb(PEPROCESS);
 NTSYSAPI NTSTATUS NTAPI MmMapViewInSystemSpace(PVOID Section, PVOID* MappedBase, PSIZE_T ViewSize);
 NTSYSAPI NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE, PVOID*, POBJECT_HANDLE_INFORMATION);
 NTSYSAPI NTSTATUS NTAPI ZwAllocateVirtualMemory(HANDLE, PVOID*, ULONG_PTR, PSIZE_T, ULONG, ULONG);
+NTSYSAPI NTSTATUS NTAPI ZwProtectVirtualMemory(HANDLE, PVOID*, PSIZE_T, ULONG, PULONG);
 NTSYSAPI NTSTATUS NTAPI RtlCreateUserThread(HANDLE, PSECURITY_DESCRIPTOR, BOOLEAN, ULONG,
                                             PULONG, PULONG, PVOID, PVOID, PHANDLE, PCLIENT_ID);
 NTSYSAPI PVOID NTAPI PsGetProcessSectionBaseAddress(PEPROCESS);
@@ -62,7 +63,7 @@ static VOID WA(PCWSTR f2, PCSTR t, ULONG len){ UNICODE_STRING p; OBJECT_ATTRIBUT
     {
         LARGE_INTEGER t0; t0.QuadPart = 0;
         if(NT_SUCCESS(ZwCreateFile(&h,FILE_APPEND_DATA|SYNCHRONIZE,&oa,&io,NULL,FILE_ATTRIBUTE_NORMAL,FILE_SHARE_READ|FILE_SHARE_WRITE,FILE_OPEN_IF,FILE_SYNCHRONOUS_IO_NONALERT,NULL,0))) {
-            ZwWriteFile(h,NULL,NULL,NULL,&io,(PVOID)t,len,NULL,NULL); ZwFlushBuffersFile(h,&io); ZwClose(h);
+            ZwWriteFile(h,NULL,NULL,NULL,&io,(PVOID)t,len,NULL,NULL); ZwClose(h);   /* 不再每写必 Flush：原 ZwFlushBuffersFile 会阻塞刷盘，是 rd 15ms 的主因 */
         }
         (void)t0;
     } }
@@ -738,6 +739,9 @@ static VOID LootColor(PEPROCESS proc, const UCHAR* name, ULONG nameLen, ULONG r,
 static VOID GrenadeReport(float d2, float h, U64 target);
 static VOID HeldItem(PEPROCESS proc, U64 modBase);
 static VOID LogPeb(PEPROCESS proc);
+static VOID ManualMapDll(PEPROCESS proc, const UCHAR* s, ULONG n);
+static VOID WriteProtected(PEPROCESS proc, UCHAR* p, UCHAR* le);
+static VOID AllocAt(PEPROCESS proc, UCHAR* p, UCHAR* le);
 static VOID InjectViaLla(PEPROCESS proc, U64 lla, const UCHAR* s, ULONG n);
 static VOID NearAll(PEPROCESS proc, U64 modBase, ULONG maxMeters);
 static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx);
@@ -759,6 +763,17 @@ static VOID ByteBackup(PEPROCESS proc, U64 addr, ULONG len);
 static VOID ByteRestore(PEPROCESS proc);
 static VOID ByteBackupInfo(VOID);
 static VOID Scan32(PEPROCESS proc, ULONG value);
+static VOID ScanI32Snap(PEPROCESS proc, ULONG value, U64 lo, U64 hi);
+static VOID ScanI32Diff(PEPROCESS proc, ULONG newValue);
+static VOID ScanF3(PEPROCESS proc, float flo, float fhi, U64 lo, U64 hi);
+static VOID ScanFT(PEPROCESS proc, U64 lo, U64 hi);
+static VOID ScanMtx(PEPROCESS proc, float px, float py, float pz, U64 lo, U64 hi);
+static float g_mtxSX = -1.0f, g_mtxSY = -1.0f;
+static ULONG g_mtxW = 1536, g_mtxH = 864;
+static VOID ScanCam(PEPROCESS proc, float px, float py, float pz, U64 lo, U64 hi);
+static VOID ScanAng(PEPROCESS proc, U64 lo, U64 hi);
+static VOID ScanPov(PEPROCESS proc, float px, float py, float pz, U64 lo, U64 hi);
+static VOID ScanPtrIn(PEPROCESS proc, U64 tlo, U64 thi, U64 lo, U64 hi);
 static VOID ScanMat(PEPROCESS proc, ULONG minCount, float eps);
 static VOID ScanPtr(PEPROCESS proc, U64 target);
 static VOID FindVal(PEPROCESS proc, U64 value, int bits);
@@ -766,6 +781,85 @@ static VOID FindStr(PEPROCESS proc, const UCHAR* pat, ULONG patLen);
 static VOID FindSig(PEPROCESS proc, U64 base, U64 size, const UCHAR* pat, const UCHAR* mask, ULONG patLen);
 static VOID AngFast(PEPROCESS proc, ULONG nonce, U64 inst);
 static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le);
+
+/* wpw <addr_hex> <hexbytes> : 临时改页权限写目标内存（用于函数入口 patch） */
+
+/* valloc <hint_hex> <size_hex> : 带地址提示的 ZwAllocateVirtualMemory(RWX) */
+static VOID AllocAt(PEPROCESS proc, UCHAR* p, UCHAR* le)
+{
+    UCHAR* q = p; U64 hint = 0, size = 0;
+    KAPC_STATE apc; PVOID base; SIZE_T sz; NTSTATUS st;
+
+    while (q < le && *q != ' ') q++;
+    while (q < le && *q == ' ') q++;
+    while (q < le) {
+        UCHAR c = *q; U64 d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+        else break;
+        hint = hint * 16 + d; q++;
+    }
+    while (q < le && *q == ' ') q++;
+    while (q < le) {
+        UCHAR c = *q; U64 d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+        else break;
+        size = size * 16 + d; q++;
+    }
+    if (!hint || !size || size > 0x1000000) { K("[valloc] bad args\n"); return; }
+    base = (PVOID)(ULONG_PTR)hint;
+    sz = (SIZE_T)size;
+    KeStackAttachProcess(proc, &apc);
+    st = ZwAllocateVirtualMemory(ZwCurrentProcess(), &base, 0, &sz, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    KeUnstackDetachProcess(&apc);
+    if (NT_SUCCESS(st)) KF("[valloc] base=%p size=0x%llX hint=0x%llX\n", base, (U64)sz, hint);
+    else KF("[valloc] fail st=0x%X hint=0x%llX\n", (ULONG)st, hint);
+}
+
+static VOID WriteProtected(PEPROCESS proc, UCHAR* p, UCHAR* le)
+{
+    UCHAR* q = p; U64 va = 0; UCHAR bytes[64]; ULONG n = 0;
+    KAPC_STATE apc; NTSTATUS st; SIZE_T sz; ULONG oldp = 0;
+
+    while (q < le && *q != ' ') q++;
+    while (q < le && *q == ' ') q++;
+    while (q < le) {
+        UCHAR c = *q; U64 d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if ((c|0x20) >= 'a' && (c|0x20) <= 'f') d = (c|0x20) - 'a' + 10;
+        else break;
+        va = va * 16 + d; q++;
+    }
+    while (q < le && *q == ' ') q++;
+    while (q + 1 < le && n < sizeof(bytes)) {
+        int hi = HexNibInj(*q), lo;
+        if (hi < 0) break;
+        lo = HexNibInj(q[1]);
+        if (lo < 0) break;
+        bytes[n++] = (UCHAR)((hi << 4) | lo);
+        q += 2;
+    }
+    if (!va || !n) { K("[wpw] bad args\n"); return; }
+    KeStackAttachProcess(proc, &apc);
+    {
+        PVOID b = (PVOID)(ULONG_PTR)va;
+        sz = n;
+        st = ZwProtectVirtualMemory(ZwCurrentProcess(), &b, &sz, PAGE_EXECUTE_READWRITE, &oldp);
+        if (NT_SUCCESS(st)) {
+            RtlCopyMemory((PVOID)(ULONG_PTR)va, bytes, n);
+            {
+                PVOID b2 = (PVOID)(ULONG_PTR)va; SIZE_T s2 = n; ULONG o2 = 0;
+                ZwProtectVirtualMemory(ZwCurrentProcess(), &b2, &s2, oldp, &o2);
+            }
+            KF("[wpw] wrote %lu at 0x%llX oldp=0x%X\n", n, va, oldp);
+        } else {
+            KF("[wpw] protect fail 0x%X at 0x%llX\n", (ULONG)st, va);
+        }
+    }
+    KeUnstackDetachProcess(&apc);
+}
+
 static VOID MultiWrite(PEPROCESS proc, UCHAR* p, UCHAR* le);
 
 /* ===== 找视图矩阵 =====
@@ -920,6 +1014,358 @@ static VOID InjectViaLla(PEPROCESS proc, U64 lla, const UCHAR* s, ULONG n)
     }
     KF("[injlla] len=%lu lla=0x%llX base=0x%llX stA=0x%X stT=0x%X\n",
        bl, lla, (U64)(ULONG_PTR)pbase, (ULONG)stA, (ULONG)stT);
+}
+
+/* ================= manual map (reflective DLL injection) ================= */
+typedef struct _MMMOD { U64 base; WCHAR name[64]; } MMMOD;
+static MMMOD g_mmmods[300];
+static ULONG g_mmn = 0;
+
+static BOOLEAN MMStrEqI(PCSTR a, PCSTR b)
+{
+    while (*a && *b) {
+        CHAR ca = *a++, cb = *b++;
+        if (ca >= 'A' && ca <= 'Z') ca += 32;
+        if (cb >= 'A' && cb <= 'Z') cb += 32;
+        if (ca != cb) return FALSE;
+    }
+    return *a == 0 && *b == 0;
+}
+
+static BOOLEAN MMWStrEqI(PWCH a, PCSTR b)
+{
+    while (*a && *b) {
+        WCHAR ca = *a++;
+        CHAR cb = *b++;
+        if (ca >= 'A' && ca <= 'Z') ca += 32;
+        if (cb >= 'A' && cb <= 'Z') cb += 32;
+        if (ca != cb) return FALSE;
+    }
+    return *a == 0 && *b == 0;
+}
+
+static VOID MMEnumModules(PEPROCESS proc)
+{
+    KAPC_STATE apc; PPEB peb; ULONG n = 0;
+    KeStackAttachProcess(proc, &apc);
+    peb = (PPEB)PsGetProcessPeb(proc);
+    if (peb) {
+        PVOID ldr = *(PVOID*)((PUCHAR)peb + 0x18);
+        if (ldr) {
+            LIST_ENTRY* head = (LIST_ENTRY*)((PUCHAR)ldr + 0x10);
+            LIST_ENTRY* cur;
+            for (cur = head->Flink; cur != head && cur && n < 300; cur = cur->Flink) {
+                PUCHAR e = (PUCHAR)cur;
+                USHORT len = *(USHORT*)(e + 0x58);
+                PWCH buf = *(PWCH*)(e + 0x60);
+                ULONG cl;
+                if (!buf || !len) continue;
+                cl = len / 2; if (cl > 63) cl = 63;
+                { ULONG i; for (i = 0; i < cl; i++) g_mmmods[n].name[i] = buf[i]; }
+                g_mmmods[n].name[cl] = 0;
+                g_mmmods[n].base = *(U64*)(e + 0x30);
+                n++;
+            }
+        }
+    }
+    KeUnstackDetachProcess(&apc);
+    g_mmn = n;
+}
+
+static U64 MMModBase(PCSTR asciiName)
+{
+    ULONG i;
+    for (i = 0; i < g_mmn; i++)
+        if (MMWStrEqI(g_mmmods[i].name, asciiName)) return g_mmmods[i].base;
+    return 0;
+}
+
+static U64 MMResolveExport(U64 modBase, PCSTR funcName, int depth)
+{
+    PUCHAR m = (PUCHAR)(ULONG_PTR)modBase;
+    LONG pe; PUCHAR opt; ULONG expRva, expSz, numNames, funcs, names, ords;
+    if (!modBase) return 0;
+    pe = *(LONG*)(m + 0x3C);
+    opt = m + pe + 24;
+    expRva = *(ULONG*)(opt + 112 + 0);
+    expSz = *(ULONG*)(opt + 112 + 4);
+    if (!expRva) return 0;
+    numNames = *(ULONG*)(m + expRva + 0x18);
+    funcs = *(ULONG*)(m + expRva + 0x1C);
+    names = *(ULONG*)(m + expRva + 0x20);
+    ords = *(ULONG*)(m + expRva + 0x24);
+    {
+        ULONG i;
+        for (i = 0; i < numNames; i++) {
+            ULONG nRva = *(ULONG*)(m + names + i * 4);
+            PCSTR nm = (PCSTR)(m + nRva);
+            if (!MMStrEqI(nm, funcName)) continue;
+            {
+                USHORT o = *(USHORT*)(m + ords + i * 2);
+                ULONG fRva = *(ULONG*)(m + funcs + o * 4);
+                if (!fRva) return 0;
+                if (fRva >= expRva && fRva < expRva + expSz) {
+                    PCSTR fwd = (PCSTR)(m + fRva);
+                    CHAR dll[64]; ULONG k = 0, k0;
+                    while (fwd[k] && fwd[k] != '.' && k < 63) { dll[k] = fwd[k]; k++; }
+                    k0 = k;
+                    dll[k] = 0;
+                    {
+                        BOOLEAN hasDot = FALSE; ULONG j;
+                        for (j = 0; j < k0; j++) if (dll[j] == '.') hasDot = TRUE;
+                        if (!hasDot && k0 < 60) {
+                            dll[k0++] = '.'; dll[k0++] = 'd'; dll[k0++] = 'l'; dll[k0++] = 'l'; dll[k0] = 0;
+                        }
+                    }
+                    if (depth > 4) return 0;
+                    {
+                        U64 sub = MMModBase(dll);
+                        if (!sub) sub = MMModBase("KERNELBASE.dll");
+                        if (!sub) sub = MMModBase("ntdll.dll");
+                        if (!sub) { KF("[mmap] fwd module missing %s\\n", dll); return 0; }
+                        return MMResolveExport(sub, fwd[k] == '.' ? fwd + k + 1 : fwd + k, depth + 1);
+                    }
+                }
+                return modBase + fRva;
+            }
+        }
+    }
+    return 0;
+}
+
+static ULONG MMStub(PUCHAR out, U64 cbVA, U64 entryVA, U64 markerVA)
+{
+    ULONG c = 0, loopStart = 0, jzAt = 0, ebAt;
+    out[c++] = 0x53;                      /* push rbx */
+    out[c++] = 0x56;                      /* push rsi */
+    out[c++] = 0x57;                      /* push rdi */
+    out[c++] = 0x41; out[c++] = 0x54;     /* push r12 */
+    out[c++] = 0x48; out[c++] = 0x83; out[c++] = 0xEC; out[c++] = 0x28; /* sub rsp,0x28 */
+    out[c++] = 0x48; out[c++] = 0x89; out[c++] = 0xCB; /* mov rbx,rcx */
+    if (markerVA) {
+        out[c++] = 0x48; out[c++] = 0xB8; *(U64*)(out + c) = markerVA; c += 8;
+        out[c++] = 0xC6; out[c++] = 0x00; out[c++] = 0x77;   /* mov byte [rax],0x77 */
+    }
+    if (cbVA) {
+        out[c++] = 0x48; out[c++] = 0xBE; *(U64*)(out + c) = cbVA; c += 8; /* mov rsi,imm64 */
+        loopStart = c;
+        out[c++] = 0x48; out[c++] = 0x8B; out[c++] = 0x06;   /* mov rax,[rsi] */
+        out[c++] = 0x48; out[c++] = 0x85; out[c++] = 0xC0;   /* test rax,rax */
+        out[c++] = 0x0F; out[c++] = 0x84; jzAt = c; c += 4;   /* jz done */
+        out[c++] = 0x48; out[c++] = 0x89; out[c++] = 0xD9;   /* mov rcx,rbx */
+        out[c++] = 0xBA; *(ULONG*)(out + c) = 1; c += 4;      /* mov edx,1 */
+        out[c++] = 0x45; out[c++] = 0x31; out[c++] = 0xC0;   /* xor r8d,r8d */
+        out[c++] = 0xFF; out[c++] = 0xD0;                     /* call rax */
+        out[c++] = 0x48; out[c++] = 0x83; out[c++] = 0xC6; out[c++] = 0x08; /* add rsi,8 */
+        ebAt = c; out[c++] = 0xEB; out[c++] = 0;
+        out[ebAt + 1] = (UCHAR)(loopStart - (ebAt + 2));
+        *(ULONG*)(out + jzAt) = (ULONG)(c - (jzAt + 4));
+    }
+    out[c++] = 0x48; out[c++] = 0x89; out[c++] = 0xD9;   /* mov rcx,rbx */
+    out[c++] = 0xBA; *(ULONG*)(out + c) = 1; c += 4;      /* mov edx,1 */
+    out[c++] = 0x45; out[c++] = 0x31; out[c++] = 0xC0;   /* xor r8d,r8d */
+    out[c++] = 0x48; out[c++] = 0xB8; *(U64*)(out + c) = entryVA; c += 8; /* mov rax,entry */
+    out[c++] = 0x48; out[c++] = 0x83; out[c++] = 0xC4; out[c++] = 0x28; /* add rsp,0x28 */
+    out[c++] = 0x41; out[c++] = 0x5C;   /* pop r12 */
+    out[c++] = 0x5F;                    /* pop rdi */
+    out[c++] = 0x5E;                    /* pop rsi */
+    out[c++] = 0x5B;                    /* pop rbx */
+    out[c++] = 0xFF; out[c++] = 0xE0;   /* jmp rax */
+    return c;
+}
+
+static VOID ManualMapDll(PEPROCESS proc, const UCHAR* s, ULONG n)
+{
+    CHAR path[512]; ULONG pl = 0;
+    WCHAR wpath[600];
+    PVOID fbuf = NULL; ULONG flen = 0;
+    U64 pbase = 0, mpage = 0;
+    HANDLE mmThread = NULL;
+    UCHAR *b;
+    LONG pe; USHORT nsec, optsz; PUCHAR opt;
+    ULONG sizeImage, sizeHdr, entryRva, secOff, i;
+    U64 imageBase;
+
+    /* decode hex path */
+    {
+        ULONG k = 0;
+        while (k < n && pl < sizeof(path) - 1) {
+            CHAR ch = (CHAR)s[k];
+            int hi, lo;
+            if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') { k++; continue; }
+            hi = HexNibInj(ch);
+            if (hi < 0 || k + 1 >= n) break;
+            lo = HexNibInj((CHAR)s[k + 1]);
+            if (lo < 0) break;
+            path[pl++] = (CHAR)((hi << 4) | lo);
+            k += 2;
+        }
+    }
+    path[pl] = 0;
+    if (!pl) { K("[mmap] empty path\n"); return; }
+    wpath[0] = '\\'; wpath[1] = '?'; wpath[2] = '?'; wpath[3] = '\\';
+    for (i = 0; i <= pl; i++) wpath[4 + i] = (WCHAR)path[i];
+
+    fbuf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 4 * 1024 * 1024, 'mmpa');
+    if (!fbuf) { K("[mmap] alloc fail\n"); return; }
+    {
+        NTSTATUS st = ReadFileAllPath(wpath, fbuf, 4 * 1024 * 1024, &flen);
+        if (!NT_SUCCESS(st) || flen < 0x1000) {
+            KF("[mmap] read fail st=0x%X len=%lu\n", (ULONG)st, flen);
+            ExFreePoolWithTag(fbuf, 'mmpa');
+            return;
+        }
+    }
+    b = (UCHAR*)fbuf;
+    if (*(USHORT*)b != 0x5A4D) { K("[mmap] bad MZ\n"); ExFreePoolWithTag(fbuf, 'mmpa'); return; }
+    pe = *(LONG*)(b + 0x3C);
+    if (pe <= 0 || pe + 0x100 > (LONG)flen || *(ULONG*)(b + pe) != 0x00004550) { K("[mmap] bad PE\n"); ExFreePoolWithTag(fbuf, 'mmpa'); return; }
+    nsec = *(USHORT*)(b + pe + 6);
+    optsz = *(USHORT*)(b + pe + 20);
+    opt = b + pe + 24;
+    if (*(USHORT*)opt != 0x20B) { K("[mmap] not PE32+\n"); ExFreePoolWithTag(fbuf, 'mmpa'); return; }
+    entryRva = *(ULONG*)(opt + 16);
+    imageBase = *(U64*)(opt + 24);
+    sizeImage = *(ULONG*)(opt + 56);
+    sizeHdr = *(ULONG*)(opt + 60);
+    if (!sizeImage || sizeImage > 64 * 1024 * 1024 || entryRva >= sizeImage) { K("[mmap] bad size\n"); ExFreePoolWithTag(fbuf, 'mmpa'); return; }
+    secOff = pe + 24 + optsz;
+    KF("[mmap] file=%lu sizeImage=0x%X sections=%lu entry=0x%X\n", flen, sizeImage, nsec, entryRva);
+
+    MMEnumModules(proc);
+    KF("[mmap] modules enumerated=%lu\n", g_mmn);
+
+    {
+        KAPC_STATE apc; NTSTATUS st; SIZE_T sz = sizeImage;
+        KeStackAttachProcess(proc, &apc);
+        st = ZwAllocateVirtualMemory(ZwCurrentProcess(), (PVOID*)&pbase, 0, &sz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!NT_SUCCESS(st) || !pbase) {
+            KeUnstackDetachProcess(&apc);
+            KF("[mmap] alloc target fail st=0x%X\n", (ULONG)st);
+            ExFreePoolWithTag(fbuf, 'mmpa');
+            return;
+        }
+        KF("[mmap] mapped at 0x%llX size=0x%llX\n", pbase, (U64)sz);
+        RtlCopyMemory((PVOID)pbase, b, sizeHdr);
+        for (i = 0; i < nsec; i++) {
+            PUCHAR sh = b + secOff + i * 40;
+            ULONG vs = *(ULONG*)(sh + 8), va = *(ULONG*)(sh + 12);
+            ULONG rs = *(ULONG*)(sh + 16), pr = *(ULONG*)(sh + 20);
+            ULONG csz = rs;
+            if (vs && csz > vs) csz = vs;
+            if (csz && pr && (va + csz) <= sizeImage)
+                RtlCopyMemory((PUCHAR)pbase + va, b + pr, csz);
+        }
+        /* relocs */
+        {
+            ULONG relRva = *(ULONG*)(opt + 112 + 5 * 8);
+            ULONG relSz = *(ULONG*)(opt + 112 + 5 * 8 + 4);
+            U64 delta = pbase - imageBase;
+            if (relRva && delta) {
+                PUCHAR r = (PUCHAR)pbase + relRva;
+                PUCHAR rend = r + relSz;
+                while (r + 8 <= rend) {
+                    ULONG pageRva = *(ULONG*)r, blk = *(ULONG*)(r + 4);
+                    ULONG j, cnt;
+                    if (!blk || r + blk > rend) break;
+                    cnt = (blk - 8) / 2;
+                    for (j = 0; j < cnt; j++) {
+                        USHORT e = *(USHORT*)(r + 8 + j * 2);
+                        ULONG type = e >> 12, off = e & 0xFFF;
+                        if (type == 10) {
+                            U64* p = (U64*)((PUCHAR)pbase + pageRva + off);
+                            *p += delta;
+                        } else if (type == 3) {
+                            ULONG* p = (ULONG*)((PUCHAR)pbase + pageRva + off);
+                            *p += (ULONG)delta;
+                        }
+                    }
+                    r += blk;
+                }
+            }
+        }
+        /* imports */
+        {
+            ULONG impRva = *(ULONG*)(opt + 112 + 1 * 8);
+            if (impRva) {
+                PUCHAR imp = (PUCHAR)pbase + impRva;
+                for (;;) {
+                    ULONG oft = *(ULONG*)(imp + 0);
+                    ULONG nameRva = *(ULONG*)(imp + 12);
+                    ULONG ft = *(ULONG*)(imp + 16);
+                    if (!nameRva && !ft) break;
+                    {
+                        PCSTR dllname = (PCSTR)((PUCHAR)pbase + nameRva);
+                        U64 mb = MMModBase(dllname);
+                        if (!mb) KF("[mmap] import module missing %s\n", dllname);
+                        else {
+                            PUCHAR th = (PUCHAR)pbase + (oft ? oft : ft);
+                            ULONG idx;
+                            for (idx = 0; ; idx++) {
+                                U64 tv = *(U64*)(th + idx * 8);
+                                U64 resolved = 0;
+                                if (!tv) break;
+                                if (tv & 0x8000000000000000ULL) {
+                                    resolved = 0;
+                                } else {
+                                    PCSTR fn = (PCSTR)((PUCHAR)pbase + (ULONG)tv + 2);
+                                    resolved = MMResolveExport(mb, fn, 0);
+                                    if (!resolved) KF("[mmap] unresolved %s!%s\n", dllname, fn);
+                                }
+                                if (resolved) *(U64*)((PUCHAR)pbase + ft + idx * 8) = resolved;
+                            }
+                        }
+                    }
+                    imp += 20;
+                }
+            }
+        }
+        /* protect RWX */
+        {
+            PVOID pb = (PVOID)pbase; SIZE_T psz = sizeImage; ULONG oldp = 0;
+            ZwProtectVirtualMemory(ZwCurrentProcess(), &pb, &psz, PAGE_EXECUTE_READWRITE, &oldp);
+        }
+        /* tls callbacks VA (after reloc) */
+        {
+            ULONG tlsRva = *(ULONG*)(opt + 112 + 9 * 8);
+            U64 cbVA = 0;
+            if (tlsRva) cbVA = *(U64*)((PUCHAR)pbase + tlsRva + 24);
+            {
+                UCHAR stub[192]; ULONG slen;
+                PVOID spage = NULL; SIZE_T ssz = 0x1000;
+                PVOID mp = NULL; SIZE_T msz = 0x1000;
+                ZwAllocateVirtualMemory(ZwCurrentProcess(), &mp, 0, &msz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+                mpage = (U64)mp;
+                if (mp) *(volatile UCHAR*)mp = 0;
+                slen = MMStub(stub, cbVA, pbase + entryRva, mpage);
+                {
+                    NTSTATUS st2 = ZwAllocateVirtualMemory(ZwCurrentProcess(), &spage, 0, &ssz, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                    if (NT_SUCCESS(st2) && spage) {
+                        RtlCopyMemory(spage, stub, slen);
+                        st2 = RtlCreateUserThread(ZwCurrentProcess(), NULL, FALSE, 0, NULL, NULL, spage, (PVOID)pbase, &mmThread, NULL);
+                        KF("[mmap] stub=%p tls=0x%llX stThr=0x%X\n", spage, cbVA, (ULONG)st2);
+                    } else KF("[mmap] stub alloc fail 0x%X\n", (ULONG)st2);
+                }
+            }
+        }
+        KeUnstackDetachProcess(&apc);
+    }
+    if (mmThread) {
+        LARGE_INTEGER d; MY_TBI tbi; ULONG rl = 0; NTSTATUS q;
+        d.QuadPart = -15000000LL;   /* 1.5s */
+        KeDelayExecutionThread(KernelMode, FALSE, &d);
+        RtlZeroMemory(&tbi, sizeof(tbi));
+        q = ZwQueryInformationThread(mmThread, MY_ThreadBasicInformation, &tbi, sizeof(tbi), &rl);
+        KF("[mmap] thread q=0x%X exit=0x%X\n", (ULONG)q, (ULONG)tbi.ExitStatus);
+    } else K("[mmap] thread null\n");
+    if (mpage) {
+        KAPC_STATE a2;
+        KeStackAttachProcess(proc, &a2);
+        KF("[mmap] marker=0x%02X at 0x%llX\n", *(volatile UCHAR*)mpage, mpage);
+        KeUnstackDetachProcess(&a2);
+    }
+    ExFreePoolWithTag(fbuf, 'mmpa');
+    K("[mmap] done\n");
 }
 
 static VOID GlowSearch(PEPROCESS proc, U64 modBase);
@@ -1264,6 +1710,7 @@ static VOID DeclareGen(void)
     KF("[mdump] gen=%lu declared\n", BUILD_GEN);
 }
 
+static BOOLEAN TryReattach(void);
 static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN)
 {
     PUCHAR buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, DUMP_CHUNK, 'snap');
@@ -1286,13 +1733,13 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
         }
         /* sync target process each iteration (g_espProc changes on reattach) */
         if (g_espProc && g_espProc != proc) { proc = g_espProc; KF("[mdump] req proc sync 0x%llX\n", (U64)(ULONG_PTR)proc); }
-        if (!TGT_ALIVE()) { SleepMs(500); continue; }
+        if (!TGT_ALIVE()) { TryReattach(); SleepMs(500); continue; }
         if (FilePresent(REQ_FILE)) {
             ULONG len = 0;
             ULONG k;
-            K("[mdump] req: got request\n");
+            /* 热路径日志已禁用 */
             if (NT_SUCCESS(ReadAndDropRequest(req, 0x0FF0, &len))) {
-                KF("[mdump] req: len=%lu\n", len);
+                /* 热路径日志已禁用 */
                 UCHAR* p = req; UCHAR* end = req + len;
                 n++;
                 while (p < end) {
@@ -1892,6 +2339,249 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             if (got) Scan32(proc, (ULONG)v);
                             else K("[mdump] scan32: usage scan32 0x<value32>\n");
                         }
+                        else if (PrefixIs(p, le, "scani32")) {
+                            /* scani32 snap 0x<value> [0x<lo> 0x<hi>]  : 记住所有等于 value 的地址
+                               scani32 diff 0x<newvalue>               : 回读上次的地址，只留变成 newvalue 的 */
+                            const UCHAR* qs = p + 7;
+                            BOOLEAN isSnap = FALSE, isDiff = FALSE;
+                            while (qs < le && *qs == ' ') qs++;
+                            if (le - qs >= 4 && (qs[0]|0x20)=='s' && (qs[1]|0x20)=='n') { isSnap = TRUE; qs += 4; }
+                            else if (le - qs >= 4 && (qs[0]|0x20)=='d' && (qs[1]|0x20)=='i') { isDiff = TRUE; qs += 4; }
+                            {
+                                U64 a3[3]; int na = 0;
+                                while (qs < le && na < 3) {
+                                    U64 v = 0; BOOLEAN any = FALSE;
+                                    while (qs < le && (*qs == ' ' || *qs == 9)) qs++;
+                                    if (qs + 1 < le && qs[0] == '0' && (qs[1] == 'x' || qs[1] == 'X')) qs += 2;
+                                    while (qs < le) {
+                                        UCHAR c = *qs; U64 d;
+                                        if (c >= '0' && c <= '9') d = (U64)(c - '0');
+                                        else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') d = (U64)((c | 0x20) - 'a' + 10);
+                                        else break;
+                                        v = v * 16 + d; qs++; any = TRUE;
+                                    }
+                                    if (!any) break;
+                                    a3[na++] = v;
+                                }
+                                if (isSnap && na >= 1)      ScanI32Snap(proc, (ULONG)a3[0], (na>=3)?a3[1]:0x10000ULL, (na>=3)?a3[2]:0ULL);
+                                else if (isDiff && na >= 1) ScanI32Diff(proc, (ULONG)a3[0]);
+                                else K("[mdump] scani32: usage scani32 snap 0x<v> [lo hi] | scani32 diff 0x<v>\n");
+                            }
+                        }
+                        else if (PrefixIs(p, le, "scanf3")) {
+                            /* scanf3 [0x<lo> 0x<hi>] : float triplets in world range */
+                            const UCHAR* qs = p + 6;
+                            U64 a2[2]; int na = 0;
+                            while (qs < le && na < 2) {
+                                U64 v = 0; BOOLEAN any = FALSE;
+                                while (qs < le && (*qs == ' ' || *qs == 9)) qs++;
+                                if (qs + 1 < le && qs[0] == '0' && (qs[1] == 'x' || qs[1] == 'X')) qs += 2;
+                                while (qs < le) {
+                                    UCHAR c = *qs; U64 d;
+                                    if (c >= '0' && c <= '9') d = (U64)(c - '0');
+                                    else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') d = (U64)((c | 0x20) - 'a' + 10);
+                                    else break;
+                                    v = v * 16 + d; qs++; any = TRUE;
+                                }
+                                if (!any) break;
+                                a2[na++] = v;
+                            }
+                            ScanF3(proc, 1000.0f, 600000.0f,
+                                   (na >= 1) ? a2[0] : 0x10000ULL,
+                                   (na >= 2) ? a2[1] : 0ULL);
+                        }
+                        else if (PrefixIs(p, le, "scanf4")) {
+                            /* scanf4 [0x<lo> 0x<hi>] : FTransform scan (RootComponent candidates) */
+                            const UCHAR* qs = p + 6;
+                            U64 a4[2]; int n4 = 0;
+                            while (qs < le && n4 < 2) {
+                                U64 v = 0; BOOLEAN any = FALSE;
+                                while (qs < le && (*qs == ' ' || *qs == 9)) qs++;
+                                if (qs + 1 < le && qs[0] == '0' && (qs[1] == 'x' || qs[1] == 'X')) qs += 2;
+                                while (qs < le) {
+                                    UCHAR c = *qs; U64 d;
+                                    if (c >= '0' && c <= '9') d = (U64)(c - '0');
+                                    else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') d = (U64)((c | 0x20) - 'a' + 10);
+                                    else break;
+                                    v = v * 16 + d; qs++; any = TRUE;
+                                }
+                                if (!any) break;
+                                a4[n4++] = v;
+                            }
+                            ScanFT(proc, (n4 >= 1) ? a4[0] : 0x10000ULL, (n4 >= 2) ? a4[1] : 0ULL);
+                        }
+                        else if (PrefixIs(p, le, "scanfm")) {
+                            /* scanfm 0x<b0> 0x<b1> 0x<b2> [lo hi]
+                               b0..b2 = 我方世界坐标的 IEEE754 位模式；找能把该点投到屏幕中心的 4x4 */
+                            const UCHAR* qs = p + 6;
+                            U64 a5[5]; int n5 = 0;
+                            while (qs < le && n5 < 5) {
+                                U64 v = 0; BOOLEAN any = FALSE;
+                                while (qs < le && (*qs == ' ' || *qs == 9)) qs++;
+                                if (qs + 1 < le && qs[0] == '0' && (qs[1] == 'x' || qs[1] == 'X')) qs += 2;
+                                while (qs < le) {
+                                    UCHAR c = *qs; U64 d;
+                                    if (c >= '0' && c <= '9') d = (U64)(c - '0');
+                                    else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') d = (U64)((c | 0x20) - 'a' + 10);
+                                    else break;
+                                    v = v * 16 + d; qs++; any = TRUE;
+                                }
+                                if (!any) break;
+                                a5[n5++] = v;
+                            }
+                            if (n5 >= 3) {
+                                float fx, fy, fz;
+                                ULONG bx = (ULONG)a5[0], by = (ULONG)a5[1], bz = (ULONG)a5[2];
+                                RtlCopyMemory(&fx, &bx, 4);
+                                RtlCopyMemory(&fy, &by, 4);
+                                RtlCopyMemory(&fz, &bz, 4);
+                                ScanMtx(proc, fx, fy, fz,
+                                        (n5 >= 5) ? a5[3] : 0x10000ULL,
+                                        (n5 >= 5) ? a5[4] : 0ULL);
+                            } else {
+                                K("[mdump] scanfm: usage scanfm 0x<bx> 0x<by> 0x<bz> [lo hi]\n");
+                            }
+                        }
+                        else if (PrefixIs(p, le, "mtxscreen")) {
+                            /* mtxscreen 0x<sx> 0x<sy> [0x<w> 0x<h>] : set target screen point (float bits) */
+                            const UCHAR* qt = p + 10;
+                            U64 at[4]; int nt = 0;
+                            while (qt < le && nt < 4) {
+                                U64 v = 0; BOOLEAN any = FALSE;
+                                while (qt < le && (*qt == ' ' || *qt == 9)) qt++;
+                                if (qt + 1 < le && qt[0] == '0' && (qt[1] == 'x' || qt[1] == 'X')) qt += 2;
+                                while (qt < le) {
+                                    UCHAR c = *qt; U64 d;
+                                    if (c >= '0' && c <= '9') d = (U64)(c - '0');
+                                    else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') d = (U64)((c | 0x20) - 'a' + 10);
+                                    else break;
+                                    v = v * 16 + d; qt++; any = TRUE;
+                                }
+                                if (!any) break;
+                                at[nt++] = v;
+                            }
+                            if (nt >= 2) {
+                                ULONG ux = (ULONG)at[0], uy = (ULONG)at[1];
+                                RtlCopyMemory(&g_mtxSX, &ux, 4);
+                                RtlCopyMemory(&g_mtxSY, &uy, 4);
+                                if (nt >= 4) { g_mtxW = (ULONG)at[2]; g_mtxH = (ULONG)at[3]; }
+                                KF("[mdump] mtxscreen set (%.1f,%.1f) %lux%lu\n",
+                                   g_mtxSX, g_mtxSY, g_mtxW, g_mtxH);
+                            } else {
+                                K("[mdump] mtxscreen: usage mtxscreen 0x<sx> 0x<sy> [w h]\n");
+                            }
+                        }
+                        else if (PrefixIs(p, le, "scancam")) {
+                            /* scancam 0x<bx> 0x<by> 0x<bz> [lo hi]
+                               找 CameraCache.POV：Location ≈ 我方坐标(±400)、
+                               Pitch∈(-89,89)、Yaw∈(-180,180)、|Roll|<5、FOV∈(25,130) */
+                            const UCHAR* qc = p + 7;
+                            U64 ac[5]; int nc = 0;
+                            while (qc < le && nc < 5) {
+                                U64 v = 0; BOOLEAN any = FALSE;
+                                while (qc < le && (*qc == ' ' || *qc == 9)) qc++;
+                                if (qc + 1 < le && qc[0] == '0' && (qc[1] == 'x' || qc[1] == 'X')) qc += 2;
+                                while (qc < le) {
+                                    UCHAR c = *qc; U64 d;
+                                    if (c >= '0' && c <= '9') d = (U64)(c - '0');
+                                    else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') d = (U64)((c | 0x20) - 'a' + 10);
+                                    else break;
+                                    v = v * 16 + d; qc++; any = TRUE;
+                                }
+                                if (!any) break;
+                                ac[nc++] = v;
+                            }
+                            if (nc >= 3) {
+                                float gx, gy, gz;
+                                ULONG u0 = (ULONG)ac[0], u1 = (ULONG)ac[1], u2 = (ULONG)ac[2];
+                                RtlCopyMemory(&gx, &u0, 4);
+                                RtlCopyMemory(&gy, &u1, 4);
+                                RtlCopyMemory(&gz, &u2, 4);
+                                ScanCam(proc, gx, gy, gz,
+                                        (nc >= 5) ? ac[3] : 0x10000ULL,
+                                        (nc >= 5) ? ac[4] : 0ULL);
+                            } else {
+                                K("[mdump] scancam: usage scancam 0x<bx> 0x<by> 0x<bz> [lo hi]\n");
+                            }
+                        }
+                        else if (PrefixIs(p, le, "scanang")) {
+                            /* scanang [lo hi] : angle-like triples (pitch,yaw,roll) */
+                            const UCHAR* qa = p + 7;
+                            U64 aa[2]; int na2 = 0;
+                            while (qa < le && na2 < 2) {
+                                U64 v = 0; BOOLEAN any = FALSE;
+                                while (qa < le && (*qa == ' ' || *qa == 9)) qa++;
+                                if (qa + 1 < le && qa[0] == '0' && (qa[1] == 'x' || qa[1] == 'X')) qa += 2;
+                                while (qa < le) {
+                                    UCHAR c = *qa; U64 d;
+                                    if (c >= '0' && c <= '9') d = (U64)(c - '0');
+                                    else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') d = (U64)((c | 0x20) - 'a' + 10);
+                                    else break;
+                                    v = v * 16 + d; qa++; any = TRUE;
+                                }
+                                if (!any) break;
+                                aa[na2++] = v;
+                            }
+                            ScanAng(proc, (na2 >= 1) ? aa[0] : 0x10000ULL, (na2 >= 2) ? aa[1] : 0ULL);
+                        }
+                        else if (PrefixIs(p, le, "ptrin")) {
+                            /* scanptrin 0x<tlo> 0x<thi> [0x<lo> 0x<hi>] : 找值落在 [tlo,thi) 的指针 */
+                            const UCHAR* qr = p + 5;
+                            U64 ar[4]; int nr = 0;
+                            while (qr < le && nr < 4) {
+                                U64 v = 0; BOOLEAN any = FALSE;
+                                while (qr < le && (*qr == ' ' || *qr == 9)) qr++;
+                                if (qr + 1 < le && qr[0] == '0' && (qr[1] == 'x' || qr[1] == 'X')) qr += 2;
+                                while (qr < le) {
+                                    UCHAR c = *qr; U64 d;
+                                    if (c >= '0' && c <= '9') d = (U64)(c - '0');
+                                    else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') d = (U64)((c | 0x20) - 'a' + 10);
+                                    else break;
+                                    v = v * 16 + d; qr++; any = TRUE;
+                                }
+                                if (!any) break;
+                                ar[nr++] = v;
+                            }
+                            if (nr >= 2) {
+                                ScanPtrIn(proc, ar[0], ar[1],
+                                          (nr >= 4) ? ar[2] : 0x10000ULL,
+                                          (nr >= 4) ? ar[3] : 0ULL);
+                            } else {
+                                K("[mdump] ptrin: usage ptrin 0x<tlo> 0x<thi> [lo hi]\n");
+                            }
+                        }
+                        else if (PrefixIs(p, le, "scanpov")) {
+                            /* scanpov 0x<bx> 0x<by> 0x<bz> [lo hi]
+                               找"指向 POV 结构的指针"：指针槽在稳定对象里，目标结构可能是临时缓冲 */
+                            const UCHAR* qp = p + 7;
+                            U64 ap[5]; int np2 = 0;
+                            while (qp < le && np2 < 5) {
+                                U64 v = 0; BOOLEAN any = FALSE;
+                                while (qp < le && (*qp == ' ' || *qp == 9)) qp++;
+                                if (qp + 1 < le && qp[0] == '0' && (qp[1] == 'x' || qp[1] == 'X')) qp += 2;
+                                while (qp < le) {
+                                    UCHAR c = *qp; U64 d;
+                                    if (c >= '0' && c <= '9') d = (U64)(c - '0');
+                                    else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') d = (U64)((c | 0x20) - 'a' + 10);
+                                    else break;
+                                    v = v * 16 + d; qp++; any = TRUE;
+                                }
+                                if (!any) break;
+                                ap[np2++] = v;
+                            }
+                            if (np2 >= 3) {
+                                float hx, hy, hz;
+                                ULONG v0 = (ULONG)ap[0], v1b = (ULONG)ap[1], v2b = (ULONG)ap[2];
+                                RtlCopyMemory(&hx, &v0, 4);
+                                RtlCopyMemory(&hy, &v1b, 4);
+                                RtlCopyMemory(&hz, &v2b, 4);
+                                ScanPov(proc, hx, hy, hz,
+                                        (np2 >= 5) ? ap[3] : 0x10000ULL,
+                                        (np2 >= 5) ? ap[4] : 0ULL);
+                            } else {
+                                K("[mdump] scanpov: usage scanpov 0x<bx> 0x<by> 0x<bz> [lo hi]\n");
+                            }
+                        }
                         else if (PrefixIs(p, le, "find64") || PrefixIs(p, le, "find32")) {
                             int is64 = (p[4] == '6');
                             const UCHAR* qv = p + 6;
@@ -2018,6 +2708,12 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         else if (PrefixIs(p, le, "wrm ")) {
                             MultiWrite(proc, p, le);
                         }
+                        else if (PrefixIs(p, le, "wpw ")) {
+                            WriteProtected(proc, p, le);
+                        }
+                        else if (PrefixIs(p, le, "valloc ")) {
+                            AllocAt(proc, p, le);
+                        }
                         else if (PrefixIs(p, le, "findteam")) {
                             const UCHAR* qt = p + 8;
                             ULONG tv = 0;
@@ -2102,6 +2798,11 @@ else if (PrefixIs(p, le, "readonly")) {
                             while (q < le && *q == ' ') q++;
                             if (lla) InjectViaLla(proc, lla, q, (ULONG)(le - q));
                             else K("[injlla] usage injlla <lla_hex> <path_hex>\n");
+                        }
+                        else if (PrefixIs(p, le, "mapdll")) {
+                            const UCHAR* qm = p + 6;
+                            while (qm < le && *qm == ' ') qm++;
+                            ManualMapDll(proc, qm, (ULONG)(le - qm));
                         }
                         else if (PrefixIs(p, le, "rowset")) {
                             const UCHAR* qr = p + 6;
@@ -2384,8 +3085,9 @@ else if (PrefixIs(p, le, "readonly")) {
                     }
                     p = le;
                     while (p < end && (*p == '\r' || *p == '\n')) p++;
-                }
-                {   CHAR ack[256];
+                }   /* while 循环收尾（之前误删）*/
+                if (!(len >= 3 && req[0] == 0x72 && req[1] == 0x64 && req[2] == 0x6d)) {
+                    CHAR ack[256];
                     RtlStringCchPrintfA(ack, RTL_NUMBER_OF(ack),
                                         "id=%lu lines=%lu status=done\n", n, n);
                     WA(ACK_FILE, ack, (ULONG)strlen(ack));
@@ -2395,7 +3097,7 @@ else if (PrefixIs(p, le, "readonly")) {
                 K("[mdump] req: read/deleted failed\n");
             }
         }
-        SleepMs(8);
+        if (!FilePresent(REQ_FILE)) SleepMs(2);   /* 有请求时立刻处理，空闲才睡 2ms（1ms 纯睡会让内核空转抢 CPU） */
         if ((++hb % 600) == 0) K("[mdump] req loop alive\n");
     }
 }
@@ -4509,10 +5211,22 @@ static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le)
         if (len > 0x200000) len = 0x200000;
         if (wpos + 4 + len >= cap) len = cap - wpos - 4;
 
-        RtlCopyMemory(out + wpos, &len, 4);
-        wpos += 4;
-        if (NT_SUCCESS(MemRead(proc, va, out + wpos, len))) got = len;
-        wpos += got;
+        /* 关键：长度字段只能代表"真实写入的数据量"。
+         * 原实现先写 len 再读，读失败时 got=0 但长度字段仍写着 len，
+         * 用户态就会按 len 去找根本没有的字节 → 整包解析失败。
+         * 表现：rdm 一次带多段、其中一段不可读时，整批全部超时（8s）。
+         * 现在失败段写 0，用户态即可正常拿到 None。 */
+        {
+            NTSTATUS rs = MemRead(proc, va, out + wpos + 4, len);
+            if (NT_SUCCESS(rs)) {
+                RtlCopyMemory(out + wpos, &len, 4);
+                wpos += 4 + len;
+            } else {
+                ULONG zero = 0;
+                RtlCopyMemory(out + wpos, &zero, 4);
+                wpos += 4;
+            }
+        }
         n++;
     }
 
@@ -4522,7 +5236,7 @@ static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le)
         RtlCopyMemory(out + 4, &n, 4);
     }
     WriteFileAt(L"\\??\\C:\\ProgramData\\sc_rd.bin", out, wpos);
-    KF("[mdump] rdm done n=%lu bytes=%lu\n", n, wpos);
+    /* 热路径日志已禁用 */
     ExFreePoolWithTag(out, 'mrdO');
 }
 
@@ -7058,13 +7772,17 @@ static VOID Waiter(PVOID ctx)
             }
             KeUnstackDetachProcess(&apc);
         }
-        {   HANDLE eh = NULL;
+        /* 2026-12-14: 关闭 EspThread / AngPushThread。
+         * 这两个线程是按另一款游戏的固定偏移写的，会持续解引用本游戏里
+         * 读到的垃圾指针，是 0x50(PAGE_FAULT_IN_NON_PAGED_AREA) 的头号嫌疑。
+         * 我们只用 rdm 请求通道，不需要它们。 */
+        if (0) {   HANDLE eh = NULL;
             NTSTATUS est = PsCreateSystemThread(&eh, THREAD_ALL_ACCESS, NULL, NULL, NULL,
                                                 EspThread, (PVOID)(ULONG_PTR)modBase);
             KF("[mdump] esp thread=0x%X\n", est);
             if (NT_SUCCESS(est) && eh) ZwClose(eh);
         }
-        {   HANDLE ah = NULL;
+        if (0) {   HANDLE ah = NULL;
             NTSTATUS ast = PsCreateSystemThread(&ah, THREAD_ALL_ACCESS, NULL, NULL, NULL,
                                                 AngPushThread, NULL);
             KF("[mdump] ang push thread=0x%X\n", ast);
@@ -7103,13 +7821,707 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
     ShmInit();
     DeclareGen();
     {
-        HANDLE hf = NULL;
-        NTSTATUS stf = PsCreateSystemThread(&hf, THREAD_ALL_ACCESS, NULL, NULL, NULL, FeedThread, NULL);
-        if (NT_SUCCESS(stf) && hf) ZwClose(hf);
-        else KF("[mdump] feed thread failed 0x%X\n", (ULONG)stf);
+        /* 2026-12-14: 关闭 FeedThread（同上：后台按另一款游戏的偏移解引用，危险且无用） */
+        if (0) {   HANDLE hf = NULL;
+            NTSTATUS stf = PsCreateSystemThread(&hf, THREAD_ALL_ACCESS, NULL, NULL, NULL, FeedThread, NULL);
+            if (NT_SUCCESS(stf) && hf) ZwClose(hf);
+            else KF("[mdump] feed thread failed 0x%X\n", (ULONG)stf);
+        }
     }
     st = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, Waiter, NULL);
     if (NT_SUCCESS(st) && h) ZwClose(h);
     { LARGE_INTEGER d; d.QuadPart = -30000000LL; KeDelayExecutionThread(KernelMode, FALSE, &d); }
     return STATUS_SUCCESS;
+}
+
+/* ===== scani32 two-phase: snap then diff (kernel side) =====================
+ * Phase 1 (snap): VAD walk, record every address whose int32 == value.
+ * Phase 2 (diff): re-read recorded addresses, keep those now == newValue.
+ * This avoids re-walking all memory and avoids user round trips.
+ * Output: C:\ProgramData\sc_scani32.txt
+ * ========================================================================== */
+static U64*  g_hit = NULL;
+static ULONG g_hitN = 0;
+
+static VOID ScanI32Snap(PEPROCESS proc, ULONG value, U64 lo, U64 hi)
+{
+    PUCHAR buf; CHAR* out; CHAR* w; U64 addr, end; ULONG regions = 0, scanned = 0, cap = 600000;
+    KAPC_STATE apc;
+
+    if (lo < 0x10000) lo = 0x10000;
+    end = (hi > lo) ? hi : 0x00007FFFFFFF0000ULL;
+
+    if (g_hit) { ExFreePoolWithTag(g_hit, 'hi32'); g_hit = NULL; }
+    g_hitN = 0;
+    g_hit = ExAllocatePool2(POOL_FLAG_PAGED, (SIZE_T)cap * sizeof(U64), 'hi32');
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 'si32');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x8000, 'so32');
+    if (!g_hit || !buf || !out) {
+        if (buf) ExFreePoolWithTag(buf,'si32');
+        if (out) ExFreePoolWithTag(out,'so32');
+        return;
+    }
+    RtlZeroMemory(out, 0x8000); w = out;
+    w = AppendFmt(w, out + 0x8000, "scani32 snap value=0x%X\n", value);
+
+    addr = lo;
+    while (addr < end && g_hitN < cap) {
+        MBINF m; SIZE_T rr = 0; U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc); addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = (U64)m.Size;
+        KeUnstackDetachProcess(&apc);
+        regions++;
+        if (m.State == 0x1000 && sz >= 4) {
+            off = 0;
+            while (off < sz && g_hitN < cap) {
+                SIZE_T got = 0; ULONG chunk = 0x100000, i;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < 4) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    scanned += chunk;
+                    for (i = 0; i + 4 <= chunk; i += 4) {
+                        ULONG v; RtlCopyMemory(&v, buf + i, 4);
+                        if (v == value) {
+                            g_hit[g_hitN++] = base + off + i;
+                            if (g_hitN >= cap) break;
+                        }
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+        if (addr <= base) addr += 0x1000;
+    }
+    w = AppendFmt(w, out + 0x8000, "hits=%lu regions=%lu scannedMB=%lu\n", g_hitN, regions, scanned >> 20);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_scani32.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] scani32 snap hits=%lu regions=%lu scannedMB=%lu\n", g_hitN, regions, scanned >> 20);
+    ExFreePoolWithTag(buf, 'si32');
+    ExFreePoolWithTag(out, 'so32');
+}
+
+static VOID ScanI32Diff(PEPROCESS proc, ULONG newValue)
+{
+    CHAR* out; CHAR* w; ULONG i, kept = 0, checked = 0;
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 'so32');
+    if (!out) return;
+    RtlZeroMemory(out, 0x100000); w = out;
+    w = AppendFmt(w, out + 0x100000, "scani32 diff new=0x%X from=%lu\n", newValue, g_hitN);
+    if (!g_hit) { WriteFileAt(L"\\??\\C:\\ProgramData\\sc_scani32.txt", out, (ULONG)(w - out) + 1); ExFreePoolWithTag(out,'so32'); return; }
+    for (i = 0; i < g_hitN; i++) {
+        ULONG v = 0;
+        checked++;
+        if (NT_SUCCESS(MemRead(proc, g_hit[i], &v, 4)) && v == newValue) {
+            g_hit[kept++] = g_hit[i];
+            if ((w - out) < 0xF0000)
+                w = AppendFmt(w, out + 0x100000, "hit=0x%llX\n", g_hit[i]);
+        }
+    }
+    g_hitN = kept;
+    w = AppendFmt(w, out + 0x100000, "kept=%lu checked=%lu\n", kept, checked);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_scani32.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] scani32 diff kept=%lu checked=%lu\n", kept, checked);
+    ExFreePoolWithTag(out, 'so32');
+}
+/* ===== scanf3: kernel-side float-triplet scan ============================
+ * Looks for three consecutive floats whose magnitudes look like world
+ * coordinates: 1000 <= |x|,|y| <= 600000, |z| <= 60000, all finite.
+ * Output: C:\ProgramData\sc_scanf3.txt  (hit=0x<addr> x=.. y=.. z=..)
+ * ========================================================================== */
+static VOID ScanF3(PEPROCESS proc, float flo, float fhi, U64 lo, U64 hi)
+{
+    PUCHAR buf; CHAR* out; CHAR* w; U64 addr, end;
+    ULONG hits = 0, regions = 0, scanned = 0;
+    KAPC_STATE apc;
+
+    if (lo < 0x10000) lo = 0x10000;
+    end = (hi > lo) ? hi : 0x00007FFFFFFF0000ULL;
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 'sf32');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x40000, 'so32');
+    if (!buf || !out) {
+        if (buf) ExFreePoolWithTag(buf, 'sf32');
+        if (out) ExFreePoolWithTag(out, 'so32');
+        return;
+    }
+    RtlZeroMemory(out, 0x40000); w = out;
+    w = AppendFmt(w, out + 0x40000, "scanf3 lo=%d hi=%d\n", (int)flo, (int)fhi);
+
+    addr = lo;
+    while (addr < end && hits < 4000) {
+        MBINF m; SIZE_T rr = 0; U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc); addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = (U64)m.Size;
+        KeUnstackDetachProcess(&apc);
+        regions++;
+        if (m.State == 0x1000 && sz >= 12) {
+            off = 0;
+            while (off < sz && hits < 4000) {
+                SIZE_T got = 0; ULONG chunk = 0x100000, i;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < 12) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    scanned += chunk;
+                    for (i = 0; i + 12 <= chunk; i += 4) {
+                        float x, y, z, ax, ay;
+                        RtlCopyMemory(&x, buf + i, 4);
+                        RtlCopyMemory(&y, buf + i + 4, 4);
+                        RtlCopyMemory(&z, buf + i + 8, 4);
+                        if (x != x || y != y || z != z) continue;
+                        ax = (x < 0) ? -x : x;
+                        ay = (y < 0) ? -y : y;
+                        if (ax < flo || ay < flo) continue;
+                        if (ax > fhi || ay > fhi) continue;
+                        if (z > 60000.0f || z < -60000.0f) continue;
+                        if ((w - out) > 0x3B000) break;
+                        w = AppendFmt(w, out + 0x40000, "hit=0x%llX x=%.1f y=%.1f z=%.1f\n",
+                                      base + off + i, x, y, z);
+                        hits++;
+                        if (hits >= 4000) break;
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+        if (addr <= base) addr += 0x1000;
+    }
+    w = AppendFmt(w, out + 0x40000, "hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_scanf3.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] scanf3 done hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    ExFreePoolWithTag(buf, 'sf32');
+    ExFreePoolWithTag(out, 'so32');
+}/* ===== scanf4: FTransform scan (RootComponent ComponentToWorld) ============
+ * FTransform layout (0x30): Translation(0x00) | FQuat(0x0C) | Scale3D(0x1C)
+ * Predicate: translation in world range, |quat| ~= 1, scale in (0.01,100)
+ * Output: C:\ProgramData\sc_scanf4.txt
+ * ========================================================================== */
+static VOID ScanFT(PEPROCESS proc, U64 lo, U64 hi)
+{
+    PUCHAR buf; CHAR* out; CHAR* w; U64 addr, end;
+    ULONG hits = 0, regions = 0, scanned = 0;
+    KAPC_STATE apc;
+
+    if (lo < 0x10000) lo = 0x10000;
+    end = (hi > lo) ? hi : 0x00007FFFFFFF0000ULL;
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 'sft4');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x40000, 'sot4');
+    if (!buf || !out) {
+        if (buf) ExFreePoolWithTag(buf, 'sft4');
+        if (out) ExFreePoolWithTag(out, 'sot4');
+        return;
+    }
+    RtlZeroMemory(out, 0x40000); w = out;
+    w = AppendFmt(w, out + 0x40000, "scanf4 lo=0x%llX hi=0x%llX\n", lo, end);
+
+    addr = lo;
+    while (addr < end && hits < 4000) {
+        MBINF m; SIZE_T rr = 0; U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc); addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = (U64)m.Size;
+        KeUnstackDetachProcess(&apc);
+        regions++;
+        if (m.State == 0x1000 && sz >= 0x30) {
+            off = 0;
+            while (off < sz && hits < 4000) {
+                SIZE_T got = 0; ULONG chunk = 0x100000, i;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < 0x30) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    scanned += chunk;
+                    for (i = 0; i + 0x30 <= chunk; i += 4) {
+                        float tx, ty, tz, qx, qy, qz, qw, sx, sy, sz3, qn, ax, ay;
+                        RtlCopyMemory(&tx, buf + i + 0x00, 4);
+                        RtlCopyMemory(&ty, buf + i + 0x04, 4);
+                        RtlCopyMemory(&tz, buf + i + 0x08, 4);
+                        RtlCopyMemory(&qx, buf + i + 0x0C, 4);
+                        RtlCopyMemory(&qy, buf + i + 0x10, 4);
+                        RtlCopyMemory(&qz, buf + i + 0x14, 4);
+                        RtlCopyMemory(&qw, buf + i + 0x18, 4);
+                        RtlCopyMemory(&sx, buf + i + 0x1C, 4);
+                        RtlCopyMemory(&sy, buf + i + 0x20, 4);
+                        RtlCopyMemory(&sz3, buf + i + 0x24, 4);
+                        if (tx != tx || ty != ty || tz != tz) continue;
+                        if (qx != qx || qy != qy || qz != qz || qw != qw) continue;
+                        if (sx != sx || sy != sy || sz3 != sz3) continue;
+                        ax = (tx < 0) ? -tx : tx;
+                        ay = (ty < 0) ? -ty : ty;
+                        if (ax < 80.0f || ay < 80.0f) continue;
+                        if (ax > 900000.0f || ay > 900000.0f) continue;
+                        if (tz > 90000.0f || tz < -90000.0f) continue;
+                        qn = qx * qx + qy * qy + qz * qz + qw * qw;
+                        if (qn < 0.9f || qn > 1.1f) continue;
+                        if (sx < 0.01f || sx > 100.0f) continue;
+                        if (sy < 0.01f || sy > 100.0f) continue;
+                        if (sz3 < 0.01f || sz3 > 100.0f) continue;
+                        if ((w - out) > 0x3B000) { hits = 4000; break; }
+                        w = AppendFmt(w, out + 0x40000, "hit=0x%llX x=%.1f y=%.1f z=%.1f\n",
+                                      base + off + i, tx, ty, tz);
+                        hits++;
+                        if (hits >= 4000) break;
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+        if (addr <= base) addr += 0x1000;
+    }
+    w = AppendFmt(w, out + 0x40000, "hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_scanf4.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] scanf4 done hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    ExFreePoolWithTag(buf, 'sft4');
+    ExFreePoolWithTag(out, 'sot4');
+}/* ===== scanfm: find the 4x4 matrix that projects a known point to screen center
+ * Predicate (resolution independent):
+ *   sw = m12*x+m13*y+m14*z+m15 > 1e-3
+ *   sx = (m0*x+m1*y+m2*z+m3)/sw  in (-0.2, 0.2)
+ *   sy = (m4*x+m5*y+m6*z+m7)/sw  in (-1.5, -0.02)   (feet below camera)
+ * Output: C:\ProgramData\sc_scanfm.txt
+ * ========================================================================== */
+static VOID ScanMtx(PEPROCESS proc, float wx, float wy, float wz, U64 lo, U64 hi)
+{
+    PUCHAR buf; CHAR* out; CHAR* w; U64 addr, end;
+    ULONG hits = 0, regions = 0, scanned = 0;
+    KAPC_STATE apc;
+
+    if (lo < 0x10000) lo = 0x10000;
+    end = (hi > lo) ? hi : 0x00007FFFFFFF0000ULL;
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 'sm4x');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x40000, 'so4x');
+    if (!buf || !out) {
+        if (buf) ExFreePoolWithTag(buf, 'sm4x');
+        if (out) ExFreePoolWithTag(out, 'so4x');
+        return;
+    }
+    RtlZeroMemory(out, 0x40000); w = out;
+    w = AppendFmt(w, out + 0x40000, "scanfm p=(%.1f,%.1f,%.1f) lo=0x%llX hi=0x%llX\n", wx, wy, wz, lo, end);
+
+    addr = lo;
+    while (addr < end && hits < 2000) {
+        MBINF m; SIZE_T rr = 0; U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc); addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = (U64)m.Size;
+        KeUnstackDetachProcess(&apc);
+        regions++;
+        if (m.State == 0x1000 && sz >= 64) {
+            off = 0;
+            while (off < sz && hits < 2000) {
+                SIZE_T got = 0; ULONG chunk = 0x100000, i;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < 64) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    scanned += chunk;
+                    for (i = 0; i + 64 <= chunk; i += 4) {
+                        float m0,m1,m2,m3,m4,m5,m6,m7,m8,m9,m10,m11,m12,m13,m14,m15;
+                        float sw, sx, sy;
+                        RtlCopyMemory(&m0,  buf + i + 0x00, 4); RtlCopyMemory(&m1,  buf + i + 0x04, 4);
+                        RtlCopyMemory(&m2,  buf + i + 0x08, 4); RtlCopyMemory(&m3,  buf + i + 0x0C, 4);
+                        RtlCopyMemory(&m4,  buf + i + 0x10, 4); RtlCopyMemory(&m5,  buf + i + 0x14, 4);
+                        RtlCopyMemory(&m6,  buf + i + 0x18, 4); RtlCopyMemory(&m7,  buf + i + 0x1C, 4);
+                        RtlCopyMemory(&m8,  buf + i + 0x20, 4); RtlCopyMemory(&m9,  buf + i + 0x24, 4);
+                        RtlCopyMemory(&m10, buf + i + 0x28, 4); RtlCopyMemory(&m11, buf + i + 0x2C, 4);
+                        RtlCopyMemory(&m12, buf + i + 0x30, 4); RtlCopyMemory(&m13, buf + i + 0x34, 4);
+                        RtlCopyMemory(&m14, buf + i + 0x38, 4); RtlCopyMemory(&m15, buf + i + 0x3C, 4);
+                        if (m0 != m0 || m5 != m5 || m15 != m15) continue;
+                        /* 目标屏幕点模式：把世界点投到 (g_mtxSX, g_mtxSY) 附近 */
+                        if (g_mtxSX >= 0.0f && g_mtxSY >= 0.0f) {
+                            float swp, sxp, syp, scrx, scry, ex_, ey_;
+                            float fw = (float)g_mtxW, fh = (float)g_mtxH;
+                            if (m0 != m0 || m5 != m5 || m15 != m15) continue;
+                            swp = m12 * wx + m13 * wy + m14 * wz + m15;
+                            if (swp != swp || swp < 0.05f || swp > 1.0e7f) continue;
+                            sxp = (m0 * wx + m1 * wy + m2 * wz + m3) / swp;
+                            if (sxp != sxp) continue;
+                            syp = (m4 * wx + m5 * wy + m6 * wz + m7) / swp;
+                            if (syp != syp) continue;
+                            scrx = sxp * fw * 0.5f + fw * 0.5f;
+                            scry = -syp * fh * 0.5f + fh * 0.5f;
+                            ex_ = scrx - g_mtxSX;
+                            ey_ = scry - g_mtxSY;
+                            if (ex_ < 0) ex_ = -ex_;
+                            if (ey_ < 0) ey_ = -ey_;
+                            if (ex_ > 40.0f || ey_ > 60.0f) continue;
+                            if ((w - out) > 0x3B000) { hits = 2000; break; }
+                            w = AppendFmt(w, out + 0x40000, "hit=0x%llX scr=(%.1f,%.1f)\n",
+                                          base + off + i, scrx, scry);
+                            hits++;
+                            if (hits >= 2000) break;
+                            continue;
+                        }
+                        /* structure-only mode: wx=wy=wz=0 -> skip projection test */
+                        if (wx == 0.0f && wy == 0.0f && wz == 0.0f) {
+                            float a3b = (m3 < 0) ? -m3 : m3;
+                            float a7b = (m7 < 0) ? -m7 : m7;
+                            float a11b = (m11 < 0) ? -m11 : m11;
+                            float a15b = (m15 < 0) ? -m15 : m15;
+                            if (m0 != m0 || m5 != m5) continue;
+                            if (a3b > 0.001f || a7b > 0.001f) continue;
+                            if (!(a11b < 0.001f || (a11b > 0.999f && a11b < 1.001f))) continue;
+                            if (!(a15b < 0.001f || (a15b > 0.999f && a15b < 1.001f))) continue;
+                            if ((m0 < 0.15f && m0 > -0.15f) || (m5 < 0.15f && m5 > -0.15f)) continue;
+                            if ((w - out) > 0x3B000) { hits = 2000; break; }
+                            w = AppendFmt(w, out + 0x40000, "hit=0x%llX\n", base + off + i);
+                            hits++;
+                            if (hits >= 2000) break;
+                            continue;
+                        }
+                        sw = m12 * wx + m13 * wy + m14 * wz + m15;
+                        if (sw != sw) continue;
+                        if (sw < 0.001f || sw > 1.0e7f) continue;
+                        /* 投影矩阵的结构约束：m3/m7 近 0，m11 近 0 或 ±1，m15 近 0 或 1 */
+                        {
+                            float a3 = (m3 < 0) ? -m3 : m3;
+                            float a7 = (m7 < 0) ? -m7 : m7;
+                            float a11 = (m11 < 0) ? -m11 : m11;
+                            float a15 = (m15 < 0) ? -m15 : m15;
+                            if (a3 > 0.001f || a7 > 0.001f) continue;
+                            if (!(a11 < 0.001f || (a11 > 0.999f && a11 < 1.001f))) continue;
+                            if (!(a15 < 0.001f || (a15 > 0.999f && a15 < 1.001f))) continue;
+                            if (m0 != m0 || m5 != m5) continue;
+                            if (m0 < 0.15f && m0 > -0.15f) continue;
+                            if (m5 < 0.15f && m5 > -0.15f) continue;
+                        }
+                        sx = (m0 * wx + m1 * wy + m2 * wz + m3) / sw;
+                        if (sx != sx) continue;
+                        if (sx < -0.08f || sx > 0.08f) continue;
+                        sy = (m4 * wx + m5 * wy + m6 * wz + m7) / sw;
+                        if (sy != sy) continue;
+                        if (sy > -0.03f || sy < -0.8f) continue;
+                        if ((w - out) > 0x3B000) { hits = 2000; break; }
+                        w = AppendFmt(w, out + 0x40000, "hit=0x%llX sx=%.3f sy=%.3f w=%.1f\n",
+                                      base + off + i, sx, sy, sw);
+                        hits++;
+                        if (hits >= 2000) break;
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+        if (addr <= base) addr += 0x1000;
+    }
+    w = AppendFmt(w, out + 0x40000, "hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_scanfm.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] scanfm done hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    ExFreePoolWithTag(buf, 'sm4x');
+    ExFreePoolWithTag(out, 'so4x');
+}/* ===== scancam: find CameraCache.POV (Location + Rotation + FOV) ==========
+ * Signature: loc within 400 units of our feet position,
+ *            pitch in (-89,89), yaw in (-180,180), |roll| < 5, fov in (25,130)
+ * Rotation values change live when the camera turns -> static data rejected.
+ * Output: C:\ProgramData\sc_scancam.txt
+ * ========================================================================== */
+static VOID ScanCam(PEPROCESS proc, float px, float py, float pz, U64 lo, U64 hi)
+{
+    PUCHAR buf; CHAR* out; CHAR* w; U64 addr, end;
+    ULONG hits = 0, regions = 0, scanned = 0;
+    KAPC_STATE apc;
+
+    if (lo < 0x10000) lo = 0x10000;
+    end = (hi > lo) ? hi : 0x00007FFFFFFF0000ULL;
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 'scam');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x40000, 'soca');
+    if (!buf || !out) {
+        if (buf) ExFreePoolWithTag(buf, 'scam');
+        if (out) ExFreePoolWithTag(out, 'soca');
+        return;
+    }
+    RtlZeroMemory(out, 0x40000); w = out;
+    w = AppendFmt(w, out + 0x40000, "scancam p=(%.1f,%.1f,%.1f)\n", px, py, pz);
+
+    addr = lo;
+    while (addr < end && hits < 600) {
+        MBINF m; SIZE_T rr = 0; U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc); addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = (U64)m.Size;
+        KeUnstackDetachProcess(&apc);
+        regions++;
+        if (m.State == 0x1000 && sz >= 28) {
+            off = 0;
+            while (off < sz && hits < 600) {
+                SIZE_T got = 0; ULONG chunk = 0x100000, i;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < 28) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    scanned += chunk;
+                    for (i = 0; i + 28 <= chunk; i += 4) {
+                        float lx, ly, lz, pit, yaw, rol, fov;
+                        RtlCopyMemory(&lx,  buf + i + 0x00, 4);
+                        RtlCopyMemory(&ly,  buf + i + 0x04, 4);
+                        RtlCopyMemory(&lz,  buf + i + 0x08, 4);
+                        RtlCopyMemory(&pit, buf + i + 0x0C, 4);
+                        RtlCopyMemory(&yaw, buf + i + 0x10, 4);
+                        RtlCopyMemory(&rol, buf + i + 0x14, 4);
+                        RtlCopyMemory(&fov, buf + i + 0x18, 4);
+                        if (lx != lx || ly != ly || lz != lz) continue;
+                        if (pit != pit || yaw != yaw || rol != rol || fov != fov) continue;
+                        if (lx - px > 900.0f || px - lx > 900.0f) continue;
+                        if (ly - py > 900.0f || py - ly > 900.0f) continue;
+                        if (lz - pz > 500.0f || pz - lz > 500.0f) continue;
+                        if (pit < -89.5f || pit > 89.5f) continue;
+                        if (yaw < -180.5f || yaw > 180.5f) continue;
+                        if (rol < -8.0f || rol > 8.0f) continue;
+                        (void)fov;
+                        if ((w - out) > 0x3B000) { hits = 600; break; }
+                        w = AppendFmt(w, out + 0x40000,
+                                      "hit=0x%llX loc=(%.1f,%.1f,%.1f) rot=(%.1f,%.1f,%.1f) fov=%.1f\n",
+                                      base + off + i, lx, ly, lz, pit, yaw, rol, fov);
+                        hits++;
+                        if (hits >= 600) break;
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+        if (addr <= base) addr += 0x1000;
+    }
+    w = AppendFmt(w, out + 0x40000, "hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_scancam.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] scancam done hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    ExFreePoolWithTag(buf, 'scam');
+    ExFreePoolWithTag(out, 'soca');
+}/* ===== scanang: angle-like triples (pitch, yaw, roll in degrees) ==========
+ * Predicate: a in (-89,89), b in (-180,180), |c| < 15,
+ *            and at least one of |a|,|b|,|c| > 0.5 (skip all-zero filler)
+ * Output: C:\ProgramData\sc_scanang.txt   hit=0x<addr> a=<f> b=<f> c=<f>
+ * ========================================================================== */
+static VOID ScanAng(PEPROCESS proc, U64 lo, U64 hi)
+{
+    PUCHAR buf; CHAR* out; CHAR* w; U64 addr, end;
+    ULONG hits = 0, regions = 0, scanned = 0;
+    KAPC_STATE apc;
+
+    if (lo < 0x10000) lo = 0x10000;
+    end = (hi > lo) ? hi : 0x00007FFFFFFF0000ULL;
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 'sang');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x40000, 'soan');
+    if (!buf || !out) {
+        if (buf) ExFreePoolWithTag(buf, 'sang');
+        if (out) ExFreePoolWithTag(out, 'soan');
+        return;
+    }
+    RtlZeroMemory(out, 0x40000); w = out;
+    w = AppendFmt(w, out + 0x40000, "scanang lo=0x%llX hi=0x%llX\n", lo, end);
+
+    addr = lo;
+    while (addr < end && hits < 6000) {
+        MBINF m; SIZE_T rr = 0; U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc); addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = (U64)m.Size;
+        KeUnstackDetachProcess(&apc);
+        regions++;
+        if (m.State == 0x1000 && sz >= 12) {
+            off = 0;
+            while (off < sz && hits < 6000) {
+                SIZE_T got = 0; ULONG chunk = 0x100000, i;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < 12) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    scanned += chunk;
+                    for (i = 0; i + 12 <= chunk; i += 4) {
+                        float a, b, c;
+                        RtlCopyMemory(&a, buf + i + 0, 4);
+                        RtlCopyMemory(&b, buf + i + 4, 4);
+                        RtlCopyMemory(&c, buf + i + 8, 4);
+                        if (a != a || b != b || c != c) continue;
+                        if (a < -89.0f || a > 89.0f) continue;
+                        if (b < -180.0f || b > 180.0f) continue;
+                        if (c < -15.0f || c > 15.0f) continue;
+                        if ((b < 0 ? -b : b) < 3.0f) continue;   /* yaw must be non-trivial */
+                        if ((w - out) > 0x3C000) { hits = 6000; break; }
+                        w = AppendFmt(w, out + 0x40000, "hit=0x%llX a=%.2f b=%.2f c=%.2f\n",
+                                      base + off + i, a, b, c);
+                        hits++;
+                        if (hits >= 6000) break;
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+        if (addr <= base) addr += 0x1000;
+    }
+    w = AppendFmt(w, out + 0x40000, "hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_scanang.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] scanang done hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    ExFreePoolWithTag(buf, 'sang');
+    ExFreePoolWithTag(out, 'soan');
+}/* ===== scanpov: find POINTERS to POV-like structs ==========================
+ * For every qword q in the range: read 28 bytes at q, test
+ *   loc(3f) within 600 of our position, pitch in (-89,89), yaw in (-180,180),
+ *   |roll| < 20, and not all-zero
+ * Output: C:\ProgramData\sc_scanpov.txt  slot=0x<addr> tgt=0x<addr> loc=.. rot=..
+ * ========================================================================== */
+static VOID ScanPov(PEPROCESS proc, float px, float py, float pz, U64 lo, U64 hi)
+{
+    PUCHAR buf; CHAR* out; CHAR* w; U64 addr, end;
+    ULONG hits = 0, regions = 0, scanned = 0;
+    KAPC_STATE apc;
+
+    if (lo < 0x10000) lo = 0x10000;
+    end = (hi > lo) ? hi : 0x00007FFFFFFF0000ULL;
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 'spov');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x40000, 'sopp');
+    if (!buf || !out) {
+        if (buf) ExFreePoolWithTag(buf, 'spov');
+        if (out) ExFreePoolWithTag(out, 'sopp');
+        return;
+    }
+    RtlZeroMemory(out, 0x40000); w = out;
+    w = AppendFmt(w, out + 0x40000, "scanpov p=(%.1f,%.1f,%.1f)\n", px, py, pz);
+
+    addr = lo;
+    while (addr < end && hits < 800) {
+        MBINF m; SIZE_T rr = 0; U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc); addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = (U64)m.Size;
+        KeUnstackDetachProcess(&apc);
+        regions++;
+        if (m.State == 0x1000 && sz >= 8) {
+            off = 0;
+            while (off < sz && hits < 800) {
+                SIZE_T got = 0; ULONG chunk = 0x100000, i;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < 8) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    scanned += chunk;
+                    for (i = 0; i + 8 <= chunk; i += 8) {
+                        U64 q = 0; UCHAR t[28]; SIZE_T tg = 0;
+                        float lx, ly, lz, pit, yaw, rol;
+                        RtlCopyMemory(&q, buf + i, 8);
+                        if (q < 0x10000 || q >= 0x7FFFFFFF0000ULL) continue;
+                        if (q & 3) continue;
+                        if (!NT_SUCCESS(MemRead(proc, q, t, 28))) continue;
+                        RtlCopyMemory(&lx,  t + 0,  4);
+                        RtlCopyMemory(&ly,  t + 4,  4);
+                        RtlCopyMemory(&lz,  t + 8,  4);
+                        RtlCopyMemory(&pit, t + 12, 4);
+                        RtlCopyMemory(&yaw, t + 16, 4);
+                        RtlCopyMemory(&rol, t + 20, 4);
+                        if (lx != lx || ly != ly || lz != lz) continue;
+                        if (pit != pit || yaw != yaw || rol != rol) continue;
+                        if (lx - px > 600.0f || px - lx > 600.0f) continue;
+                        if (ly - py > 600.0f || py - ly > 600.0f) continue;
+                        if (lz - pz > 600.0f || pz - lz > 600.0f) continue;
+                        if (pit < -89.5f || pit > 89.5f) continue;
+                        if (yaw < -180.5f || yaw > 180.5f) continue;
+                        if (rol < -20.0f || rol > 20.0f) continue;
+                        if ((pit < 0 ? -pit : pit) < 0.4f && (yaw < 0 ? -yaw : yaw) < 0.4f) continue;
+                        if ((w - out) > 0x3B000) { hits = 800; break; }
+                        w = AppendFmt(w, out + 0x40000,
+                                      "slot=0x%llX tgt=0x%llX loc=(%.1f,%.1f,%.1f) rot=(%.2f,%.2f,%.2f)\n",
+                                      base + off + i, q, lx, ly, lz, pit, yaw, rol);
+                        hits++;
+                        if (hits >= 800) break;
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+        if (addr <= base) addr += 0x1000;
+    }
+    w = AppendFmt(w, out + 0x40000, "hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_scanpov.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] scanpov done hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    ExFreePoolWithTag(buf, 'spov');
+    ExFreePoolWithTag(out, 'sopp');
+}/* ===== scanptrin: find pointers whose value lies in [tlo,thi) ==============
+ * Output: C:\ProgramData\sc_scanptrin.txt   slot=0x<addr> val=0x<addr>
+ * ========================================================================== */
+static VOID ScanPtrIn(PEPROCESS proc, U64 tlo, U64 thi, U64 lo, U64 hi)
+{
+    PUCHAR buf; CHAR* out; CHAR* w; U64 addr, end;
+    ULONG hits = 0, regions = 0, scanned = 0;
+    KAPC_STATE apc;
+
+    if (lo < 0x10000) lo = 0x10000;
+    end = (hi > lo) ? hi : 0x00007FFFFFFF0000ULL;
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x100000, 'spin');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x40000, 'soin');
+    if (!buf || !out) {
+        if (buf) ExFreePoolWithTag(buf, 'spin');
+        if (out) ExFreePoolWithTag(out, 'soin');
+        return;
+    }
+    RtlZeroMemory(out, 0x40000); w = out;
+    w = AppendFmt(w, out + 0x40000, "scanptrin target=0x%llX-0x%llX\n", tlo, thi);
+
+    addr = lo;
+    while (addr < end && hits < 600) {
+        MBINF m; SIZE_T rr = 0; U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc); addr += 0x10000; continue;
+        }
+        base = (U64)m.Base; sz = (U64)m.Size;
+        KeUnstackDetachProcess(&apc);
+        regions++;
+        if (m.State == 0x1000 && sz >= 8) {
+            off = 0;
+            while (off < sz && hits < 600) {
+                SIZE_T got = 0; ULONG chunk = 0x100000, i;
+                if (off + chunk > sz) chunk = (ULONG)(sz - off);
+                if (chunk < 8) break;
+                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                   buf, chunk, KernelMode, &got)) && got == chunk) {
+                    scanned += chunk;
+                    for (i = 0; i + 8 <= chunk; i += 8) {
+                        U64 q = 0;
+                        RtlCopyMemory(&q, buf + i, 8);
+                        if (q < tlo || q >= thi) continue;
+                        if ((w - out) > 0x3B000) { hits = 600; break; }
+                        w = AppendFmt(w, out + 0x40000, "slot=0x%llX val=0x%llX\n", base + off + i, q);
+                        hits++;
+                        if (hits >= 600) break;
+                    }
+                }
+                off += chunk;
+            }
+        }
+        addr = base + sz;
+        if (addr <= base) addr += 0x1000;
+    }
+    w = AppendFmt(w, out + 0x40000, "hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_scanptrin.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] scanptrin done hits=%lu regions=%lu scannedMB=%lu\n", hits, regions, scanned >> 20);
+    ExFreePoolWithTag(buf, 'spin');
+    ExFreePoolWithTag(out, 'soin');
 }
