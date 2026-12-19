@@ -1,0 +1,26 @@
+                DWORD now2 = GetTickCount();
+                if (statMs2 == 0) statMs2 = now2;
+                if (now2 - statMs2 >= 2000) {
+                    double secs = (now2 - statMs2) / 1000.0;
+                    Log("pos update %.1f Hz total | top3 movers:", changes / secs);
+                    for (int rank = 0; rank < 3; rank++) {
+                        int bi = -1, bv = 0;
+                        for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
+                            if (perEnt[i] > bv) { bv = perEnt[i]; bi = i; }
+                        }
+                        if (bi < 0 || bv == 0) break;
+                        /* 该实体的瞬时速度 = 本窗口累计位移 / 时间 */
+                        float speed = travelPerEnt[bi] / (float)secs;
+                        Log("   #%d inst=0x%llX  %.1f Hz  speed=%.0f u/s  name=%s",
+                            bi, snap.Ent[bi].Inst, bv / secs, speed,
+                            snap.Ent[bi].Name);
+                        perEnt[bi] = 0;
+                        travelPerEnt[bi] = 0.0f;
+                    }
+                    for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
+                        perEnt[i] = 0;
+                        travelPerEnt[i] = 0.0f;
+                    }
+                    changes = 0;
+                    statMs2 = now2;
+                }

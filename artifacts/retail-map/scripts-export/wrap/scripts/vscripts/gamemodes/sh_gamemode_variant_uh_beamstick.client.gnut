@@ -1,0 +1,71 @@
+
+global function GamemodeVariant_UH_Beamstick_Init
+
+
+
+global function Beamstick_SetupEndorsementCrafterUISkin
+
+
+
+void function GamemodeVariant_UH_Beamstick_Init()
+{
+	if ( !GamemodeVariant_UH_Beamstick_IsBeamstickEnabled() )
+		return
+
+
+		Beamstick_SetupEndorsementCrafterUISkin()
+
+
+	Beamstick_Endorsements_Init()
+}
+
+
+
+bool function GamemodeVariant_UH_Beamstick_IsBeamstickEnabled()
+{
+	return GetCurrentPlaylistVarBool( "gamemodevariant_uh_beamstick_enabled", false )
+}
+
+
+
+
+void function Beamstick_SetupEndorsementCrafterUISkin()
+{
+	EndorsementCrafterUISkin skin
+	skin.backgroundColor = MakeRGBA( 0, 0.12, 0.26, 1 )
+
+	skin.backgroundTexture = $"rui/hud/endorsements/beamstick_station_grid"
+	skin.backgroundTextureTileCount = 2.1
+	skin.backgroundTextureColor = MakeRGBA( 1, 1, 1, 0.005 )
+
+	RGBA lightBlue = MakeRGBA( 0.1, 0.23, 0.46, 1.0 )
+	RGBA darkBlue = MakeRGBA( 0, 0.1, 0.21, 1.0 )
+
+	skin.decal1 = $"rui/glow"
+	skin.decal1Color = lightBlue
+	skin.decal1Size = <3000, 3000, 0>
+	skin.decal1Pin.selfPinCorner = ePinCorners.CENTER
+	skin.decal1Pin.siblingPinCorner = ePinCorners.TOP
+
+	skin.decal2 = $"rui/glow"
+	skin.decal2Color = lightBlue
+	skin.decal2Size = <3000, 3000, 0>
+	skin.decal2Pin.selfPinCorner = ePinCorners.CENTER
+	skin.decal2Pin.siblingPinCorner = ePinCorners.BOTTOM_LEFT
+
+	skin.decal3 = $"rui/glow"
+	skin.decal3Color = darkBlue
+	skin.decal3Size = <3000, 3000, 0>
+	skin.decal3Pin.selfPinCorner = ePinCorners.CENTER
+	skin.decal3Pin.siblingPinCorner = ePinCorners.BOTTOM_RIGHT
+
+	skin.scanlinesEnabled = false
+
+	skin.itemBackgroundTexture = $"rui/hud/endorsements/beamstick_card_backer"
+	skin.itemBackgroundTextureColor = MakeRGBA( 0.156, 0.553, 0.725, 1.0 )
+
+	skin.itemFrameColor = UNHINGED_RGBA_UI
+
+	Endorsements_SetCraftingStationUISkin( skin )
+}
+

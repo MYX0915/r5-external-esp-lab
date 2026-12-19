@@ -1,0 +1,550 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global function FTUEFlow_IsConVarDisabled
+global function FTUEFlow_IsInFTUEFlow
+global function FTUEFlow_IsPreFTUEPlayer
+
+global function FTUEFlow_IsGenericSkipConVarActive
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global enum eFTUEFlowStage
+{
+	PRE_FTUE_PLAYER = 0,
+	TRAINING_ONLY = 10,
+	READY_FOR_PRED = 70 
+}
+
+
+
+
+
+
+
+
+
+
+
+enum eFTUEModalOptionsIds
+{
+	TUTORIAL
+	BOTS_MATCH
+	PLAY_TAB
+}
+
+const FTUE_ENABLE_EXPERIMENTATION = "ftue_enable_experimentation"
+
+const string FTUE_EXPERIMENT_PLAYLIST_KILLSWITCH = "ftue_exp_killswitch"
+const string FTUE_EXPERIMENT_CONVAR_KILLSWITCH = "ftue_exp_killswitch"
+
+global const int FTUE_DETECTION_GRACE_PERIOD = 20
+
+struct FileStruct_Ftue_Landing_Flow
+{
+	bool cyoaMenuMatchMaking = false
+	bool closeCYOAMenuOnBack = false
+
+
+
+
+}
+FileStruct_Ftue_Landing_Flow& file
+
+
+const string SKIP_TRAINING_CONVAR = "skip_training"
+const string ORIENTATION_MATCHES_DISABLED_CONVAR = "orientation_matches_disabled"
+
+bool function FTUEFlow_IsGenericSkipConVarActive()
+{
+	if ( GetConVarBool( SKIP_TRAINING_CONVAR ) || GetConVarBool( ORIENTATION_MATCHES_DISABLED_CONVAR ) )
+	{
+		return true
+	}
+
+	return false
+}
+
+
+
+bool function FTUEFlow_IsConVarDisabled()
+{
+	if ( !GetConVarBool( "ftue_flow_enabled" ) || FTUEFlow_IsGenericSkipConVarActive() )
+	{
+		return true
+	}
+
+	return false
+}
+
+
+
+bool function FTUEFlow_IsFTUEFlowEnabled( entity player )
+{
+	if ( FTUEFlow_IsConVarDisabled() )
+	{
+		return false
+	}
+
+
+		if ( !IsFullyConnected() )
+			return true
+
+
+	if ( GetCurrentPlaylistVarBool( "ftue_flow_disabled", false ) )
+	{
+		return false
+	}
+
+	return true
+}
+
+
+
+
+bool function FTUEFlow_IsInFTUEFlow( entity player )
+{
+	if ( !FTUEFlow_IsFTUEFlowEnabled( player ) )
+	{
+		return false
+	}
+
+	if ( FTUEFlow_IsPreFTUEPlayer( player ) )
+	{
+		return true
+	}
+
+	int flowStage = expect int( player.GetPersistentVar( "activeFTUEFlow" ) )
+	return flowStage > eFTUEFlowStage.PRE_FTUE_PLAYER && flowStage < eFTUEFlowStage.READY_FOR_PRED
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const string CYOA_MENU_ID = "CYOAMenu"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function FTUEFlow_IsPreFTUEPlayer( entity player )
+{
+	return player.GetPersistentVarAsInt( "installUnixTime" ) == 0 || player.GetPersistentVar( "preFTUEPlayer" ) == 1
+}
+

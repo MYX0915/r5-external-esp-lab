@@ -1,0 +1,127 @@
+global function MenuWeaponModel_ApplyReactiveSkinBodyGroup
+global function MenuWeaponModel_Start3PReactiveEffects
+global function MenuWeaponModel_ClearReactiveEffects
+
+struct
+{
+	table<entity, array<int> > activeMenuWeaponReactiveEffects
+} file
+
+const string REACTIVE_POSE_PARAM = "reactiveIdle"
+
+void function MenuWeaponModel_ApplyReactiveSkinBodyGroup( ItemFlavor weaponSkinFlavor, string weaponClassName, entity weaponModel )
+{
+	ShowDefaultBodygroupsOnFakeWeapon( weaponModel, weaponClassName )
+
+	var skinBlock           = ItemFlavor_GetSettingsBlock( weaponSkinFlavor )
+	var reactsToKillsLevels = GetSettingsBlockArray( skinBlock, "featureReactsToKillsLevels" )
+	int numLevels           = GetSettingsArraySize( reactsToKillsLevels )
+	int highestIdx          = numLevels - 1
+
+	
+	WeaponReactiveKillsData bodyGroupData
+	bool foundBodyGroup = false
+
+	for ( int idx = highestIdx; idx >= 0; idx-- )
+	{
+		if ( !foundBodyGroup )
+		{
+			bodyGroupData = WeaponSkin_GetReactToKillsDataForLevel( weaponSkinFlavor, idx )
+
+			if ( bodyGroupData.bodygroupSubmodelIdxMap.len() > 0 )
+				foundBodyGroup = true
+		}
+
+		if ( foundBodyGroup )
+			break
+	}
+
+	
+	if ( foundBodyGroup )
+	{
+		foreach ( string bodygroup, int submodelIdx in bodyGroupData.bodygroupSubmodelIdxMap )
+		{
+			int bodygroupIdx = weaponModel.FindBodygroup( bodygroup )
+			if ( bodygroupIdx < 0 )
+				break
+
+			weaponModel.SetBodygroupModelByIndex( bodygroupIdx, submodelIdx )
+		}
+	}
+}
+
+void function MenuWeaponModel_Start3PReactiveEffects( entity weaponModel, ItemFlavor weaponSkin, bool assertIfAttachmentNotFound )
+{
+	int reactiveKillLevel = WeaponSkin_GetReactToKillsLevelCount( weaponSkin ) - 1 
+	WeaponReactiveKillsData rtked = WeaponSkin_GetReactToKillsDataForLevel( weaponSkin, reactiveKillLevel )
+
+	bool useLobbyFX = rtked.persistentLobbyFX3PList.len() > 0
+	array<asset> fxList = useLobbyFX ? rtked.persistentLobbyFX3PList : rtked.persistentFX3PList 
+	array<string> attachmentList = useLobbyFX ? rtked.persistentLobbyFXAttachmentList : rtked.persistentFXAttachmentList
+	array<WeaponReactiveControlPointCollection> controlPointCollectionList = useLobbyFX ? rtked.persistentLobbyFXControlPointCollectionList : rtked.persistentFXControlPointCollectionList
+
+	Assert( fxList.len() == attachmentList.len() )
+	Assert( fxList.len() == controlPointCollectionList.len() )
+	foreach ( int i, string attachmentName in attachmentList )
+	{
+		asset fx = fxList[i]
+		if ( fx != "" )
+		{
+			int attachmentIndex = weaponModel.LookupAttachment( attachmentName )
+
+			if ( assertIfAttachmentNotFound )
+			{
+				Assert( attachmentIndex > 0, format( "No ReactiveFX attachment found on weaponModel %s. attachmentName='%s'. Defined in weapon persistentLobbyFXList / persistentFXList.", string( weaponModel.GetModelName() ), attachmentName ) )
+			}
+
+			if ( attachmentIndex > 0 )
+			{
+				int fxHandle = StartParticleEffectOnEntity( weaponModel, GetParticleSystemIndex( fx ), FX_PATTACH_POINT_FOLLOW, attachmentIndex )
+
+				WeaponReactiveControlPointCollection controlPointCollection = controlPointCollectionList[i]
+				foreach ( WeaponReactiveControlPoint controlPoint in controlPointCollection.controlPoints )
+				{
+					if ( controlPoint.type == eControlPointType.ATTACH )
+					{
+						int cpAttachIndex = weaponModel.LookupAttachment( controlPoint.attachName )
+						if ( cpAttachIndex > 0 )
+							EffectAddTrackingForControlPoint( fxHandle, controlPoint.index, weaponModel, controlPoint.attachType, cpAttachIndex, <0, 0, 0> )
+					}
+					else
+					{
+						EffectSetControlPointVector( fxHandle, controlPoint.index, controlPoint.value )
+					}
+				}
+
+				if ( weaponModel in file.activeMenuWeaponReactiveEffects )
+					file.activeMenuWeaponReactiveEffects[weaponModel].append( fxHandle )
+				else
+					file.activeMenuWeaponReactiveEffects[weaponModel] <- [ fxHandle ]
+			}
+		}
+	}
+
+	weaponModel.kv.rendercolor = "255 255 255" 
+	weaponModel.kv.intensity = rtked.emissiveIntensity
+	weaponModel.SetPoseParameter( REACTIVE_POSE_PARAM, reactiveKillLevel )
+}
+
+void function MenuWeaponModel_ClearReactiveEffects( entity weaponModel )
+{
+	if ( weaponModel in file.activeMenuWeaponReactiveEffects )
+	{
+		foreach ( fxHandle in file.activeMenuWeaponReactiveEffects[weaponModel] )
+		{
+			if ( EffectDoesExist( fxHandle ) )
+				EffectStop( fxHandle, true, false )
+		}
+
+		delete file.activeMenuWeaponReactiveEffects[weaponModel]
+	}
+
+	if ( IsValid( weaponModel ) ) 
+	{
+		weaponModel.kv.rendercolor = "0" 
+		weaponModel.kv.intensity   = 1.0 
+	}
+}

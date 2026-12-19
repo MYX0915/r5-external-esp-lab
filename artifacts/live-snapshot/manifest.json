@@ -1,0 +1,867 @@
+{
+ "captured_at": "2026-12-08T17:11:03",
+ "module_base": "0x7FF794C60000",
+ "level": "mp_rr_canyonlands_staging_mu1",
+ "local_entity": "0x1A1ACC4D0",
+ "camera_and_angles": [
+  -11739.875,
+  476.0020446777344,
+  1639.04638671875,
+  0.6927394866943359,
+  0.9972131252288818,
+  -0.04393458366394043
+ ],
+ "entity_list_rva": "0x6B53758",
+ "obj_size": 5648,
+ "field_offsets": {
+  "m_ModelName": "0x30",
+  "m_iSignifierName": "0x478",
+  "m_scriptName": "0x590",
+  "m_iHealth": "0x330",
+  "m_iTeamNum": "0x340",
+  "m_localAngles": "0x390",
+  "m_customScriptInt": "0x15D4"
+ },
+ "entities": [
+  {
+   "index": 0,
+   "addr": "0x29CF88C0",
+   "file": "entities\\e0000_29CF88C0.bin",
+   "size": 5648,
+   "signifier": "worldspawn",
+   "scriptName": "",
+   "model": "maps/mp_rr_canyonlands_staging_mu1.bsp",
+   "sha256": "d7de7e5b574b2bf9"
+  },
+  {
+   "index": 1,
+   "addr": "0x1A1ACC4D0",
+   "file": "entities\\e0001_1A1ACC4D0.bin",
+   "size": 5648,
+   "signifier": "player",
+   "scriptName": "",
+   "model": "mdl/humans/class/medium/bloodhound_lgnd_v26_rework_w.rmdl",
+   "sha256": "df16df10f1319175"
+  },
+  {
+   "index": 284,
+   "addr": "0x1A9ADDE90",
+   "file": "entities\\e0284_1A9ADDE90.bin",
+   "size": 5648,
+   "signifier": "sky_camera",
+   "scriptName": "",
+   "model": "",
+   "sha256": "50459b13ad68f4b1"
+  },
+  {
+   "index": 285,
+   "addr": "0x1779545F0",
+   "file": "entities\\e0285_1779545F0.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "a6818d95412b2e26"
+  },
+  {
+   "index": 287,
+   "addr": "0x177955C70",
+   "file": "entities\\e0287_177955C70.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "03162136c2483c8b"
+  },
+  {
+   "index": 288,
+   "addr": "0x1779572F0",
+   "file": "entities\\e0288_1779572F0.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "c4b6b918f46a7b37"
+  },
+  {
+   "index": 289,
+   "addr": "0x177958970",
+   "file": "entities\\e0289_177958970.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "a28de4769e8035b9"
+  },
+  {
+   "index": 290,
+   "addr": "0x19C041E90",
+   "file": "entities\\e0290_19C041E90.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "633e02193298d054"
+  },
+  {
+   "index": 291,
+   "addr": "0x19C043510",
+   "file": "entities\\e0291_19C043510.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "664e8cad37d5a6bb"
+  },
+  {
+   "index": 432,
+   "addr": "0x19C1A39A0",
+   "file": "entities\\e0432_19C1A39A0.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "bbfc3fe8f73014d0"
+  },
+  {
+   "index": 435,
+   "addr": "0x16F80AA50",
+   "file": "entities\\e0435_16F80AA50.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "9f46e6207ef64e3f"
+  },
+  {
+   "index": 490,
+   "addr": "0x16F80C180",
+   "file": "entities\\e0490_16F80C180.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "10a354f1a6237790"
+  },
+  {
+   "index": 492,
+   "addr": "0x19C1A5020",
+   "file": "entities\\e0492_19C1A5020.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "587c4e05349bbe2c"
+  },
+  {
+   "index": 493,
+   "addr": "0x19C1A66A0",
+   "file": "entities\\e0493_19C1A66A0.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "eed0331a52028596"
+  },
+  {
+   "index": 494,
+   "addr": "0x19C1A7D20",
+   "file": "entities\\e0494_19C1A7D20.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "87ee5fa444ba6cf9"
+  },
+  {
+   "index": 495,
+   "addr": "0x19C1A93A0",
+   "file": "entities\\e0495_19C1A93A0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "e237ed8416eae96d"
+  },
+  {
+   "index": 496,
+   "addr": "0x19C1A9D10",
+   "file": "entities\\e0496_19C1A9D10.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "f0b50628b1234679"
+  },
+  {
+   "index": 497,
+   "addr": "0x19C1AA680",
+   "file": "entities\\e0497_19C1AA680.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "ab5e0ec0404f6f40"
+  },
+  {
+   "index": 498,
+   "addr": "0x19C1AB600",
+   "file": "entities\\e0498_19C1AB600.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "6d9039b427b16ceb"
+  },
+  {
+   "index": 499,
+   "addr": "0x19C1ABF70",
+   "file": "entities\\e0499_19C1ABF70.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "c15e273f509a72e1"
+  },
+  {
+   "index": 500,
+   "addr": "0x19C1ACEF0",
+   "file": "entities\\e0500_19C1ACEF0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "skydive_tower",
+   "model": "",
+   "sha256": "d2a3185fc1134cf6"
+  },
+  {
+   "index": 501,
+   "addr": "0x19C1ADE70",
+   "file": "entities\\e0501_19C1ADE70.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "skydive_tower",
+   "model": "",
+   "sha256": "c43b1cbb5bef9cbd"
+  },
+  {
+   "index": 512,
+   "addr": "0x19C1AE7E0",
+   "file": "entities\\e0512_19C1AE7E0.bin",
+   "size": 5648,
+   "signifier": "prop_dynamic",
+   "scriptName": "jump_tower",
+   "model": "mdl/props/zipline_balloon/zipline_balloon_base.rmdl",
+   "sha256": "b6ee4f78404b0788"
+  },
+  {
+   "index": 513,
+   "addr": "0x19C1AFE50",
+   "file": "entities\\e0513_19C1AFE50.bin",
+   "size": 5648,
+   "signifier": "prop_dynamic",
+   "scriptName": "jump_tower",
+   "model": "mdl/props/zipline_balloon/zipline_balloon.rmdl",
+   "sha256": "6c7b1d8bb7fa4e3e"
+  },
+  {
+   "index": 516,
+   "addr": "0x16F80D8B0",
+   "file": "entities\\e0516_16F80D8B0.bin",
+   "size": 5648,
+   "signifier": "prop_dynamic",
+   "scriptName": "",
+   "model": "mdl/door/metal_swinging_door_01.rmdl",
+   "sha256": "987b5e42d7a7c35c"
+  },
+  {
+   "index": 517,
+   "addr": "0x16F80EF20",
+   "file": "entities\\e0517_16F80EF20.bin",
+   "size": 5648,
+   "signifier": "prop_arsenal",
+   "scriptName": "arsenal",
+   "model": "mdl/props/weapon_crate/weapon_crate_01.rmdl",
+   "sha256": "ee69d2359171da3c"
+  },
+  {
+   "index": 519,
+   "addr": "0x16F812300",
+   "file": "entities\\e0519_16F812300.bin",
+   "size": 5648,
+   "signifier": "prop_survival",
+   "scriptName": "",
+   "model": "mdl/techart/mshop/weapons/class/sniper/longbow/longbow_base_w.rmdl",
+   "sha256": "78a0094753b14ba8"
+  },
+  {
+   "index": 520,
+   "addr": "0x16F813910",
+   "file": "entities\\e0520_16F813910.bin",
+   "size": 5648,
+   "signifier": "prop_survival",
+   "scriptName": "",
+   "model": "mdl/weapons_r5/loot/_master/w_loot_wep_ammo_sniper.rmdl",
+   "sha256": "e7824ca30e2a2070"
+  },
+  {
+   "index": 521,
+   "addr": "0x16F814F20",
+   "file": "entities\\e0521_16F814F20.bin",
+   "size": 5648,
+   "signifier": "prop_survival",
+   "scriptName": "",
+   "model": "mdl/techart/mshop/weapons/class/sniper/chargerifle/chargerifle_base_w.rmdl",
+   "sha256": "989fc42a0fac9c12"
+  },
+  {
+   "index": 522,
+   "addr": "0x16F816530",
+   "file": "entities\\e0522_16F816530.bin",
+   "size": 5648,
+   "signifier": "prop_survival",
+   "scriptName": "",
+   "model": "mdl/techart/mshop/weapons/class/sniper/sentinel/sentinel_base_w.rmdl",
+   "sha256": "b8e453d1f27132c4"
+  },
+  {
+   "index": 523,
+   "addr": "0x16F817B40",
+   "file": "entities\\e0523_16F817B40.bin",
+   "size": 5648,
+   "signifier": "prop_survival",
+   "scriptName": "",
+   "model": "mdl/weapons_r5/loot/_master/w_loot_wep_ammo_sniper.rmdl",
+   "sha256": "cba444c486d819d5"
+  },
+  {
+   "index": 524,
+   "addr": "0x16F74FB50",
+   "file": "entities\\e0524_16F74FB50.bin",
+   "size": 5648,
+   "signifier": "prop_survival",
+   "scriptName": "",
+   "model": "mdl/techart/mshop/weapons/class/bow/compound/compound_base_w.rmdl",
+   "sha256": "5b2158566de07f4e"
+  },
+  {
+   "index": 528,
+   "addr": "0x19C1B1EF0",
+   "file": "entities\\e0528_19C1B1EF0.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "1c052bc1cd15c2d0"
+  },
+  {
+   "index": 529,
+   "addr": "0x19C1B3570",
+   "file": "entities\\e0529_19C1B3570.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "56ebb112d841854f"
+  },
+  {
+   "index": 530,
+   "addr": "0x19C1B4BF0",
+   "file": "entities\\e0530_19C1B4BF0.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "4dcc61bd7c45624c"
+  },
+  {
+   "index": 668,
+   "addr": "0x19C1B6270",
+   "file": "entities\\e0668_19C1B6270.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "51738aad4269bd94"
+  },
+  {
+   "index": 669,
+   "addr": "0x19C1B71F0",
+   "file": "entities\\e0669_19C1B71F0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "72442e57f22791ff"
+  },
+  {
+   "index": 670,
+   "addr": "0x19C1B7B60",
+   "file": "entities\\e0670_19C1B7B60.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "da9bfd72e8bb220e"
+  },
+  {
+   "index": 671,
+   "addr": "0x19C1B84D0",
+   "file": "entities\\e0671_19C1B84D0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "d11c6c578840ec5a"
+  },
+  {
+   "index": 672,
+   "addr": "0x19C1B9450",
+   "file": "entities\\e0672_19C1B9450.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "5f51a1f050725793"
+  },
+  {
+   "index": 673,
+   "addr": "0x19C1B9DC0",
+   "file": "entities\\e0673_19C1B9DC0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "ac19d8d1c05b20c8"
+  },
+  {
+   "index": 674,
+   "addr": "0x19C1BAD40",
+   "file": "entities\\e0674_19C1BAD40.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "fce104ccde79fb61"
+  },
+  {
+   "index": 675,
+   "addr": "0x19C1BBCC0",
+   "file": "entities\\e0675_19C1BBCC0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "9bb3870e4018c010"
+  },
+  {
+   "index": 676,
+   "addr": "0x19C1BC630",
+   "file": "entities\\e0676_19C1BC630.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "cb59265d17dcc805"
+  },
+  {
+   "index": 677,
+   "addr": "0x19C1BCFA0",
+   "file": "entities\\e0677_19C1BCFA0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "041b25fe8f255045"
+  },
+  {
+   "index": 678,
+   "addr": "0x19C1BD910",
+   "file": "entities\\e0678_19C1BD910.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "272caa43b52de341"
+  },
+  {
+   "index": 679,
+   "addr": "0x19C1BE890",
+   "file": "entities\\e0679_19C1BE890.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "57f79b21f66c6cc7"
+  },
+  {
+   "index": 680,
+   "addr": "0x19C1BF200",
+   "file": "entities\\e0680_19C1BF200.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "9c6573350631af40"
+  },
+  {
+   "index": 681,
+   "addr": "0x19C1C0180",
+   "file": "entities\\e0681_19C1C0180.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "431e82d445718cc1"
+  },
+  {
+   "index": 682,
+   "addr": "0x19C1C1100",
+   "file": "entities\\e0682_19C1C1100.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "601924c44f57f2b2"
+  },
+  {
+   "index": 683,
+   "addr": "0x19C1C2080",
+   "file": "entities\\e0683_19C1C2080.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "2a592639f66014c7"
+  },
+  {
+   "index": 684,
+   "addr": "0x19C1C29F0",
+   "file": "entities\\e0684_19C1C29F0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "09afc4b005cbc6f4"
+  },
+  {
+   "index": 685,
+   "addr": "0x19C1C3970",
+   "file": "entities\\e0685_19C1C3970.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "d0e68a825ff20dc8"
+  },
+  {
+   "index": 686,
+   "addr": "0x19C1C42E0",
+   "file": "entities\\e0686_19C1C42E0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "f45321e77b2b4432"
+  },
+  {
+   "index": 687,
+   "addr": "0x19C1C5260",
+   "file": "entities\\e0687_19C1C5260.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "4d95a035133a1ff6"
+  },
+  {
+   "index": 688,
+   "addr": "0x19C1C5BD0",
+   "file": "entities\\e0688_19C1C5BD0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "74f5b3a0f2124d9a"
+  },
+  {
+   "index": 689,
+   "addr": "0x19C1C6B50",
+   "file": "entities\\e0689_19C1C6B50.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "7a4934a9c33ef6f0"
+  },
+  {
+   "index": 690,
+   "addr": "0x19C1C74C0",
+   "file": "entities\\e0690_19C1C74C0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "a491eb0f3c3d6a3e"
+  },
+  {
+   "index": 691,
+   "addr": "0x19C1C8440",
+   "file": "entities\\e0691_19C1C8440.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "e79211037a478570"
+  },
+  {
+   "index": 692,
+   "addr": "0x19C1C8DB0",
+   "file": "entities\\e0692_19C1C8DB0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "11b5010ac612b14d"
+  },
+  {
+   "index": 693,
+   "addr": "0x19C1C9D30",
+   "file": "entities\\e0693_19C1C9D30.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "21d5c1121d9efeef"
+  },
+  {
+   "index": 694,
+   "addr": "0x19C1CA6A0",
+   "file": "entities\\e0694_19C1CA6A0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "48063917501f6ece"
+  },
+  {
+   "index": 695,
+   "addr": "0x19C1CB010",
+   "file": "entities\\e0695_19C1CB010.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "2656f15092034d3a"
+  },
+  {
+   "index": 696,
+   "addr": "0x19C1CB980",
+   "file": "entities\\e0696_19C1CB980.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "622831c68b572b3e"
+  },
+  {
+   "index": 697,
+   "addr": "0x19C1CC900",
+   "file": "entities\\e0697_19C1CC900.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "f5417b530e514a27"
+  },
+  {
+   "index": 698,
+   "addr": "0x19C1CD880",
+   "file": "entities\\e0698_19C1CD880.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "f25f6783fe3ff4d9"
+  },
+  {
+   "index": 699,
+   "addr": "0x19C1CE1F0",
+   "file": "entities\\e0699_19C1CE1F0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "38fe923a0015340f"
+  },
+  {
+   "index": 700,
+   "addr": "0x19C1CF170",
+   "file": "entities\\e0700_19C1CF170.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "f1491f50d4f3ee4a"
+  },
+  {
+   "index": 701,
+   "addr": "0x19C1D00F0",
+   "file": "entities\\e0701_19C1D00F0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "17176e6aa79a74f2"
+  },
+  {
+   "index": 711,
+   "addr": "0x16F751160",
+   "file": "entities\\e0711_16F751160.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "25d5f3af44d0f2e3"
+  },
+  {
+   "index": 712,
+   "addr": "0x19C1D0A60",
+   "file": "entities\\e0712_19C1D0A60.bin",
+   "size": 5648,
+   "signifier": "ziprail",
+   "scriptName": "",
+   "model": "",
+   "sha256": "b1726622fe0858c1"
+  },
+  {
+   "index": 713,
+   "addr": "0x16F752890",
+   "file": "entities\\e0713_16F752890.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "2f357d6ae4b3c40b"
+  },
+  {
+   "index": 714,
+   "addr": "0x19C1D1D30",
+   "file": "entities\\e0714_19C1D1D30.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "c5240e50e3769964"
+  },
+  {
+   "index": 880,
+   "addr": "0x19C1D26A0",
+   "file": "entities\\e0880_19C1D26A0.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "2ab7fd108a9fefb3"
+  },
+  {
+   "index": 885,
+   "addr": "0x19C1D3D20",
+   "file": "entities\\e0885_19C1D3D20.bin",
+   "size": 5648,
+   "signifier": "info_target",
+   "scriptName": "target_victory_gcards_ref",
+   "model": "",
+   "sha256": "30887e57491d2a01"
+  },
+  {
+   "index": 889,
+   "addr": "0x19C1D4670",
+   "file": "entities\\e0889_19C1D4670.bin",
+   "size": 5648,
+   "signifier": "prop_dynamic",
+   "scriptName": "",
+   "model": "mdl/imc_base/imc_portable_ext_single_door_frame_dark_01.rmdl",
+   "sha256": "07c625f7e619236c"
+  },
+  {
+   "index": 913,
+   "addr": "0x19C1D89C0",
+   "file": "entities\\e0913_19C1D89C0.bin",
+   "size": 5648,
+   "signifier": "viewmodel",
+   "scriptName": "",
+   "model": "mdl/weapons/empty_handed/ptpov_emptyhand.rmdl",
+   "sha256": "505c7ade45941ac7"
+  },
+  {
+   "index": 915,
+   "addr": "0x19C1E6A60",
+   "file": "entities\\e0915_19C1E6A60.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "658194511d434e41"
+  },
+  {
+   "index": 917,
+   "addr": "0x19C1E80E0",
+   "file": "entities\\e0917_19C1E80E0.bin",
+   "size": 5648,
+   "signifier": "player_waypoint",
+   "scriptName": "",
+   "model": "",
+   "sha256": "70463557fc365fa3"
+  },
+  {
+   "index": 928,
+   "addr": "0x16F753FC0",
+   "file": "entities\\e0928_16F753FC0.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "3268af1415cdd8f7"
+  },
+  {
+   "index": 948,
+   "addr": "0x16F7556F0",
+   "file": "entities\\e0948_16F7556F0.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "57e18a5c4e9bb3e4"
+  },
+  {
+   "index": 949,
+   "addr": "0x16F756E20",
+   "file": "entities\\e0949_16F756E20.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "edbf2a4f3ad81be4"
+  },
+  {
+   "index": 986,
+   "addr": "0x16F758550",
+   "file": "entities\\e0986_16F758550.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "36300695e367ad57"
+  },
+  {
+   "index": 987,
+   "addr": "0x16F759C80",
+   "file": "entities\\e0987_16F759C80.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "84c40f22843095e0"
+  }
+ ]
+}

@@ -1,0 +1,80 @@
+        /* ---- 渲染层实时坐标：*(ent + 0xF88) + 0xA0 是 3x4 矩阵 ----
+         * 实测（2026-12-11 实战，35Hz 采样）：
+         *   mat  变化 102/106 次 = 34Hz（采样上限），3 秒移动 815 单位 ≈ 7m/s
+         *   +0x7830 同一窗口 0 次变化
+         * 矩阵布局：3x4，平移在 +0x0C / +0x1C / +0x2C
+         * 这正是 KDU 项目文档里的 mat:0xF88:0xA0（他们 run A 的主源）。
+         * 读不到就退回 shm 坐标，绝不外推。 */
+        if (g_arenaOn && ne > 0) {
+            BYTE  pbuf[BONE_MAXPLAYER][8];
+            BYTE  vbuf[BONE_MAXPLAYER][48];
+            unsigned long long pa[BONE_MAXPLAYER];
+            unsigned la[BONE_MAXPLAYER];
+            unsigned long long va[BONE_MAXPLAYER];
+            BYTE* po[BONE_MAXPLAYER];
+            BYTE* vo[BONE_MAXPLAYER];
+            unsigned lo[BONE_MAXPLAYER];
+            unsigned go1[BONE_MAXPLAYER], go2[BONE_MAXPLAYER];
+            int ea[BONE_MAXPLAYER];
+            int np = 0, nv = 0;
+
+            for (int i = 0; i < ne; i++) {
+                pa[np] = eInst[i] + 0xF88;
+                la[np] = 8;
+                po[np] = pbuf[i];
+                np++;
+            }
+            if (DrvBatch(pa, la, np, po, go1)) {
+                for (int i = 0; i < ne; i++) {
+                    if (go1[i] < 8) continue;
+                    unsigned long long q;
+                    memcpy(&q, pbuf[i], 8);
+                    if (q <= 0x10000ULL || q >= 0x0000800000000000ULL) continue;
+                    if (q & 3) continue;
+                    va[nv] = q + 0xA0;
+                    lo[nv] = 48;
+                    vo[nv] = vbuf[i];
+                    ea[nv] = i;
+                    nv++;
+                }
+                if (nv > 0 && DrvBatch(va, lo, nv, vo, go2)) {
+                    DWORD nowR = GetTickCount();
+                    AcquireSRWLockExclusive(&g_arenaLock);
+                    for (int k = 0; k < nv; k++) {
+                        if (go2[k] < 48) continue;
+                        float f[12];
+                        memcpy(f, vbuf[ea[k]], 48);
+                        /* 3x4：三行要像旋转，平移在 3/7/11 */
+                        float n0 = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+                        float n1 = sqrtf(f[4] * f[4] + f[5] * f[5] + f[6] * f[6]);
+                        if (n0 < 0.85f || n0 > 1.15f || n1 < 0.85f || n1 > 1.15f)
+                            continue;
+                        float x = f[3], y = f[7], z = f[11];
+                        if (!(x == x && y == y && z == z)) continue;
+                        if (fabsf(x) > 40000.0f || fabsf(y) > 40000.0f ||
+                            fabsf(z) > 8000.0f) continue;
+                        if (fabsf(x) < 1.0f && fabsf(y) < 1.0f) continue;
+                        int slot = -1;
+                        for (int s2 = 0; s2 < SHM_MAXENT; s2++) {
+                            if (g_arenaPos[s2].valid &&
+                                g_arenaPos[s2].inst == eInst[ea[k]]) {
+                                slot = s2;
+                                break;
+                            }
+                        }
+                        if (slot < 0) {
+                            slot = g_arenaNext;
+                            g_arenaNext = (g_arenaNext + 1) % SHM_MAXENT;
+                        }
+                        g_arenaPos[slot].inst = eInst[ea[k]];
+                        g_arenaPos[slot].x = x;
+                        g_arenaPos[slot].y = y;
+                        g_arenaPos[slot].z = z;
+                        g_arenaPos[slot].tMs = nowR;
+                        g_arenaPos[slot].valid = 1;
+                        InterlockedIncrement(&g_arenaHits);
+                    }
+                    ReleaseSRWLockExclusive(&g_arenaLock);
+                }
+            }
+        }

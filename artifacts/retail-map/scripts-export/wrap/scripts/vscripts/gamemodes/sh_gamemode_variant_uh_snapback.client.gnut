@@ -1,0 +1,279 @@
+
+global function GamemodeVariant_UH_SnapBack_Init
+
+
+
+global function GetSnapbackVictoryCameraPackage
+global function DEV_Snapback_TestWinScreenRui
+
+
+global function GamemodeVariant_UH_SnapBack_IsSnapBackEnabled
+global function ServerToClientCallback_PlayMatchEndMusic
+
+
+const string SNAPBACK_PODIUM_TREE_REF = "snapback_podium_tree"
+const vector SNAPBACK_PODIUM_LOCATION = <-17695, 20870, -6792>
+const float SNAPBACK_PODIUM_ASSET_CHECK_RADIUS = 1000.0
+
+
+const string SNAPBACK_SHOWDOWN_WINNERS_MUSIC = "Music_EndGame_Win_Snapback"
+const string SNAPBACK_SHOWDOWN_LOSERS_MUSIC = "Music_EndGame_Loss_Snapback"
+const string SFX_SNAPBACK_PERFECT_SPLASH = "Snbk_UI_Banner_Perfect_1p"
+
+struct
+{
+
+	var winScreenRui = null
+
+}
+file
+
+
+void function GamemodeVariant_UH_SnapBack_Init()
+{
+	if ( !GamemodeVariant_UH_SnapBack_IsSnapBackEnabled() )
+		return
+
+	SnapBack_DestructibleVehicle_Init()
+	SnapBack_Showdown_Init()
+	SnapbackFighterPrematchSelect_Init()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		AddCallback_GameStateEnter( eGameState.WinnerDetermined, Cl_Snapback_OnWinnerDetermined )
+		AddCallback_GameStateEnter( eGameState.Postmatch, Cl_Snapback_OnPostMatch )
+		Survival_SetVictorySoundPackageFunction( GetVictorySoundPackage )
+		Survival_SetLossMusicTrackOverride( SetLossMusicForSnapback )
+		SetChampionScreenSound( "diag_ap_ainotifyhype_snapbackwinnerfound" )
+
+
+	AddCallback_GameStateEnter( eGameState.Resolution, Snapback_HandleMatchResolution )
+
+	Survival_SetCallback_GetMusicForJump( SnapBack_Showdown_GetMusicForJump )
+
+	Remote_RegisterClientFunction( string( ServerToClientCallback_PlayMatchEndMusic ), "bool" )
+}
+
+
+bool function GamemodeVariant_UH_SnapBack_IsSnapBackEnabled()
+{
+	return GetCurrentPlaylistVarBool( "gamemodevariant_uh_snapback_enabled", false )
+}
+
+
+
+
+
+
+
+
+
+
+string ornull function SetLossMusicForSnapback()
+{
+	return SNAPBACK_SHOWDOWN_LOSERS_MUSIC
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function Snapback_HandleMatchResolution()
+{
+
+
+
+
+
+	Cl_Snapback_ShowPerfectVictoryRui()
+
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerToClientCallback_PlayMatchEndMusic( bool winningTeamPlayer )
+{
+
+	entity localPlayer = GetLocalClientPlayer()
+	if ( !IsValid( localPlayer ) )
+		return
+
+	if ( winningTeamPlayer )
+	{
+		EmitSoundOnEntity( localPlayer, SNAPBACK_SHOWDOWN_WINNERS_MUSIC )
+	}
+	else
+	{
+		EmitSoundOnEntity( localPlayer, SNAPBACK_SHOWDOWN_LOSERS_MUSIC )
+	}
+
+}
+
+
+void function Cl_Snapback_OnWinnerDetermined()
+{
+	
+	SetVictorySequenceLocation( SNAPBACK_PODIUM_LOCATION, <0, -147, 0> )
+}
+
+
+
+void function Cl_Snapback_ShowPerfectVictoryRui()
+{
+	if ( SnapBack_Showdown_IsPerfectFinish() )
+	{
+		thread Cl_Snapback_ShowPerfectVictoryRui_Internal()
+	}
+}
+
+void function Cl_Snapback_ShowPerfectVictoryRui_Internal()
+{
+	wait 1.2
+
+	entity localPlayer = GetLocalClientPlayer()
+	if ( IsValid( localPlayer ) )
+	{
+		EmitSoundOnEntity( localPlayer, SFX_SNAPBACK_PERFECT_SPLASH )
+	}
+
+	var rui = CreateFullscreenPostFXRui( $"ui/snapback_win_screen.rpak" )
+	RuiSetBool( rui, "isVisible", true )
+	RuiSetGameTime( rui, "startTime", Time() )
+	file.winScreenRui = rui
+}
+
+
+
+void function Cl_Snapback_OnPostMatch()
+{
+	if ( file.winScreenRui != null )
+	{
+		RuiDestroy( file.winScreenRui )
+		file.winScreenRui = null
+	}
+}
+
+
+
+VictoryCameraPackage function GetSnapbackVictoryCameraPackage()
+{
+	VictoryCameraPackage victoryCameraPackage
+
+	victoryCameraPackage.camera_offset_start = <0, 300, 100>
+	victoryCameraPackage.camera_offset_end = <0, 200, 30>
+	victoryCameraPackage.camera_focus_offset = <0, 0, 36>
+	victoryCameraPackage.camera_fov = 35.5
+
+	return victoryCameraPackage
+}
+
+
+
+VictorySoundPackage function GetVictorySoundPackage()
+{
+	VictorySoundPackage victorySoundPackage
+	victorySoundPackage.youAreChampPlural = "diag_ap_aiNotifyHype_snapbackWinnerIntro"
+	victorySoundPackage.youAreChampSingular = "diag_ap_aiNotifyHype_snapbackWinnerIntro"
+	victorySoundPackage.theyAreChampPlural = "diag_ap_aiNotifyHype_snapbackWinnerIntro"
+	victorySoundPackage.theyAreChampSingular = "diag_ap_aiNotifyHype_snapbackWinnerIntro"
+
+	return victorySoundPackage
+}
+
+
+
+void function DEV_Snapback_TestWinScreenRui()
+{
+	if ( file.winScreenRui != null )
+	{
+		RuiDestroy( file.winScreenRui )
+		file.winScreenRui = null
+	}
+
+	var rui = CreateFullscreenPostFXRui( $"ui/snapback_win_screen.rpak" )
+	RuiSetBool( rui, "isVisible", true )
+	RuiSetGameTime( rui, "startTime", Time() )
+	file.winScreenRui = rui
+}
+
+
+string function SnapBack_Showdown_GetMusicForJump( entity player )
+{
+	if ( IsValid( player ) )
+	{
+		return "Music_Jump_Snapback"
+	}
+
+	return MusicPack_GetSkydiveMusic( GetMusicPackForPlayer( player ) )
+}

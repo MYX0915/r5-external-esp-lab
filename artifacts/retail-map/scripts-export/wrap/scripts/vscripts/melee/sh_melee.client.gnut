@@ -1,0 +1,2607 @@
+
+
+
+
+
+#if DEV
+const bool VERBOSE_DEATHBOX_LOADOUTS = false
+#endif
+
+
+global function MeleeShared_Init
+global function Loadout_MeleeSkin
+global function Loadout_Deathbox
+global function Deathbox_GetDefaultItemFlavor
+global function Deathbox_GetGoldenHorseDeathbox
+global function MeleeWeapon_GetWeaponType
+global function MeleeWeapon_GetMainWeaponClassname
+global function MeleeWeapon_GetOffhandWeaponClassname
+global function MeleeSkin_GetMenuModel
+global function MeleeSkin_GetMenuAnimSeq
+global function MeleeSkin_GetMenuInspectAnimSeq
+global function MeleeSkin_HasSpecificCharacterFlavor
+global function MeleeSkin_GetCharacterFlavor
+global function MeleeSkin_GetSortOrdinal
+global function MeleeSkin_GetStoreImage
+global function MeleeSkin_GetEquipImage
+global function Melee_GetWeaponForSkin
+global function MeleeWeapon_GetKOSound
+global function MeleeWeapon_GetMenuModelRotation
+global function MeleeWeapon_GetItemInspectScale
+global function MeleeWeapon_GetItemInspectOffset
+global function MeleeWeapon_GetLootCeremonyOriginOffset
+global function MeleeWeapon_GetMilestoneEventOffset
+global function MeleeWeapon_GetLootCeremonyScale
+global function MeleeWeapon_GetBattlePassScale
+global function MeleeWeapon_GetInspectVectorScale
+global function MeleeWeapon_GetStoreVectorScale
+global function MeleeWeapon_GetLootCeremonyVectorScale
+global function MeleeWeapon_GetBattlePassVectorScale
+global function MeleeSkin_ShouldHideIfLocked
+global function MeleeSkin_IsItemFlavorUnlocked
+global function MeleeCustomization_ShouldHideIfLocked
+global function Loadout_MeleeAddOns
+global function Loadout_GetEquippedMeleeAddOnsForWeapon
+global function Loadout_DoesMeleeAddOnAutoEquip
+global function MeleeSkin_HasActivationAddOn
+global function MeleeSkin_GetAllActivationAddOns
+global function MeleeAddOns_IsActivationEmoteAddOn
+global function MeleeAddon_GetStoreImage
+global function Melee_RegisterMeleeWeaponInterface
+
+
+
+
+
+
+
+
+
+global function ArtifactsCallback_AddArtifactDeathboxesToCharacterLoadouts
+
+global function Deathbox_GetVideo
+global function Deathbox_GetSkinName
+global function RequestSetDeathboxEquipForMeleeSkin
+global function Deathbox_GetEquipped
+
+
+global function ServerCallback_Loadouts_DeathboxEquipForMeleeSkinToggled
+
+
+
+
+
+
+
+
+global function DoesWeaponTriggerMeleeAttack
+global function DoesWeaponClassTriggerMeleeAttack
+global function IsWeaponClassMelee
+global function GetPlayerMeleeOffhandWeapon
+global function AttackerCanStartMelee
+global function IsValidMeleeAttackTarget
+global function MeleeWeaponCosmetics_Apply
+global function MeleeWeaponCosmetics_ApplyForWeapon
+global function MeleeSkin_GetSkinName
+global function MeleeSkin_GetCamoIndex
+global function MeleeSkin_GetSkinNameFromPlayer
+global function MeleeSkin_GetMeleeSkinFromPlayer
+global function MeleeSkin_ShouldPlayAnimSeqInLootCeremony
+global function PrecacheAllParticleSystemsOfMeleeSkinVfxAliases
+global function MeleeWeapon_OnGenericMeleeWeaponPrimaryAttack
+
+
+
+global function CodeCallback_OnMeleePressed
+global function CodeCallback_OnMeleeStartActivity
+global function CodeCallback_OnMeleeHeld
+global function CodeCallback_OnMeleeReleased
+global function CodeCallback_IsValidMeleeAttackTarget
+global function CodeCallback_OnMeleeAttackAnimEvent
+global function Melee_Attack
+
+
+
+
+
+
+
+
+
+
+
+
+global function ClientCodeCallback_ShowMeleePrompt
+global function MeleeAddons_SetIsKillLeader
+global function MeleeAddons_SetIsMixtapeLeader
+global function MeleeAddOns_CheckCanPlayActivationEmoteWithMeleeAddOn
+
+
+
+global function MeleeAddOns_ActivationEmoteComplete
+
+
+
+global function Melee_AddCallback_OnMeleeAttackAnimEvent
+global function Melee_AddCallback_OnMeleeAttackPlayImpactEffects
+global function Melee_AddCallback_OnMeleeHeld
+global function Melee_AddCallback_OnMeleeHit
+global function Melee_RemoveCallback_OnMeleeHit
+
+
+
+
+
+
+
+#if DEV
+global function DEV_SetMenuHeirloomOverrideGUID
+global function DEV_GetMenuHeirloomOverrideGUID
+#endif
+
+global enum eMeleeWeaponType {
+	HEIRLOOM
+	ARTIFACT
+	UNIVERSAL
+	COUNT
+}
+
+
+
+
+
+
+
+global function Melee_AddCallback_MeleeEmoteCompletedWithWeaponSkin
+global function Melee_AddCallback_CheckCanPlayActivationEmoteWithWeaponAddOn
+
+
+global const string LOADOUT_CLIENT_CALLBACK_TOGGLE_DEATHBOX = "ClientCallback_Loadouts_ToggleDeathboxEquipForMeleeSkin"
+global const string LOADOUT_SERVER_CALLBACK_DEATHBOX_TOGGLED = "ServerCallback_Loadouts_DeathboxEquipForMeleeSkinToggled"
+
+global const GH_DEATHBOX_FX = $"P_death_box_fx_gh" 
+
+global const string MELEE_KNOCKED_MOD = "proto_melee_knocked"
+
+global const int DEFAULT_MELEE_WEAPON_SKIN_GUID = 519356259
+const int DEFAULT_MELEE_WEAPON_GUID = 1222621873
+const int GOLDEN_HORSE_DEATHBOX_GUID = 705533011
+const int DEFAULT_DEATHBOX_GUID = 989815244
+
+const string FX_CORE = "FX_CORE"
+const string FX_CENTER = "FX_CENTER"
+
+const asset DEFAULT_DEATHBOX = $"settings/itemflav/artifact_components/deathbox_default.rpak"
+const asset GOLDEN_HORSE_DEATHBOX = $"settings/itemflav/artifact_components/deathbox_ragold.rpak"
+
+const string WEAPON_TYPE_SETTINGS_BLOCK_KEY = "meleeWeaponType"
+
+
+
+
+
+const asset DEFAULT_MELEE_SKIN = $"settings/itemflav/melee_skin/default.rpak"
+const int MELEE_VIEWHANDS_SLOT = 2
+const int MELEE_OFFHAND_SLOT = 5
+
+const float MELEE_CONFIRMATION_SEVERITY_SCALE_WHEN_ENEMY = 1.0
+const float MELEE_CONFIRMATION_SEVERITY_SCALE_WHEN_NOT_ENEMY = 0.5
+
+
+
+global const int MELEE_ADDONS_KILL_COUNTER_IS_OWNED = 1 << 0
+const int LOADOUTS_MAX_ADDONS = 5
+const asset DEFAULT_EMPTY_MELEE_ADDON = $"settings/itemflav/melee_addon/_empty.rpak"
+
+
+
+
+
+
+global struct MeleeWeaponInterface
+{
+	void functionref ( entity, entity, entity )														callback_OnMeleeHit						= null
+	vector functionref ( entity, entity, entity, vector )											callback_GetCustomKnockbackForce		= null
+	bool functionref ( entity, entity, entity, vector )												callback_PerformCustomVictimKnockback	= null
+}
+
+struct CharacterAndMeleeWeapons
+{
+	ItemFlavor& character
+	array<ItemFlavor> meleeWeapons
+}
+
+struct FileStruct_LifetimeLevel
+{
+	table<ItemFlavor, LoadoutEntry> characterMeleeSkinLoadoutEntryMap
+
+	table<ItemFlavor, LoadoutEntry> characterDeathboxLoadoutEntryMap
+	array<ItemFlavor> fullDeathboxList
+
+	table<ItemFlavor, int> cosmeticFlavorSortOrdinalMap
+
+	table<ItemFlavor, CharacterAndMeleeWeapons > charactersMeleeWeaponsMap 
+
+	table< ItemFlavor, array< ItemFlavor > > weaponAddOnsMap 
+	array< ItemFlavor > allMeleeAddOns = [] 
+	array< LoadoutEntry > meleeAddOnLoadoutSlots = [] 
+
+
+
+
+
+#if DEV
+	int menuHeirloomOverrideGUID = -1
+#endif
+}
+FileStruct_LifetimeLevel& fileLevel
+
+struct
+{
+	float breachGlassBoost = 400.0
+} tuning
+
+struct
+{
+	array< bool functionref ( entity, entity, int ) > callbacks_OnMeleeAttackAnimEvent = []
+	array< void functionref( entity, vector, vector, vector, int, int, int, int, entity, int ) > callbacks_OnMeleeAttackPlayImpactEffects_ClientServer = []
+	array< void functionref ( entity, entity ) > callbacks_OnMeleeHeld = []
+	array< void functionref ( entity, entity, entity ) > callbacks_OnMeleeHit = []
+
+
+
+
+
+
+	table< int, void functionref( entity, ItemFlavor ) > weaponGuidToEmoteCompletedFuncRefWithWeaponSkin
+	table< int, bool functionref( ItemFlavor ) > weaponGuidToCheckCanPlayActivationEmoteFuncRefWithWeaponAddOn
+
+} callbacks_FileLevel
+
+struct
+{
+	table< string, MeleeWeaponInterface >															weaponClassToMeleeWeaponInterface
+} file
+
+
+void function MeleeShared_Init()
+{
+	RegisterTuningStruct( "tuning", "melee_" )
+
+	FileStruct_LifetimeLevel newFileLevel
+	fileLevel = newFileLevel
+
+
+
+
+
+
+	AddCallback_RegisterRootItemFlavors( void function() {
+		foreach ( asset meleeWeaponAsset in GetBaseItemFlavorsFromArray( "meleeWeapons" ) )
+			RegisterItemFlavorFromSettingsAsset( meleeWeaponAsset )
+	} )
+
+	AddCallback_OnItemFlavorRegistered( eItemType.character, OnItemFlavorRegistered_Character )
+	AddCallback_OnItemFlavorRegistered( eItemType.melee_weapon, OnItemFlavorRegistered_Melee_Weapon )
+
+	AddCallback_OnPreAllItemFlavorsRegistered( OnAllItemFlavorsRegistered_Melee_Weapon )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function Melee_AddCallback_MeleeEmoteCompletedWithWeaponSkin( int weaponGuid, void functionref( entity, ItemFlavor ) callback )
+{
+	Assert( !( weaponGuid in callbacks_FileLevel.weaponGuidToEmoteCompletedFuncRefWithWeaponSkin ) )
+	callbacks_FileLevel.weaponGuidToEmoteCompletedFuncRefWithWeaponSkin[weaponGuid] <- callback
+}
+
+
+
+void function Melee_AddCallback_CheckCanPlayActivationEmoteWithWeaponAddOn( int weaponGuid, bool functionref( ItemFlavor ) callback )
+{
+	Assert( !( weaponGuid in callbacks_FileLevel.weaponGuidToCheckCanPlayActivationEmoteFuncRefWithWeaponAddOn ) )
+	callbacks_FileLevel.weaponGuidToCheckCanPlayActivationEmoteFuncRefWithWeaponAddOn[weaponGuid] <- callback
+}
+
+
+void function OnItemFlavorRegistered_Character( ItemFlavor character )
+{
+	CharacterAndMeleeWeapons obj
+	obj.character = character
+	obj.meleeWeapons = []
+
+	fileLevel.charactersMeleeWeaponsMap[character] <- obj
+}
+
+void function OnItemFlavorRegistered_Melee_Weapon( ItemFlavor meleeWeapon )
+{
+
+		PrecacheWeapon( MeleeWeapon_GetMainWeaponClassname( meleeWeapon ) )
+		PrecacheWeapon( MeleeWeapon_GetOffhandWeaponClassname( meleeWeapon ) )
+
+
+	array<ItemFlavor> legendsList = RegisterReferencedItemFlavorsFromArray( meleeWeapon, "legends", "flavor" )
+
+	
+	if ( legendsList.len() == 0 )
+	{
+		Assert( ItemFlavor_GetGUID( meleeWeapon ) == DEFAULT_MELEE_WEAPON_GUID || MeleeWeapon_GetWeaponType( meleeWeapon ) == eMeleeWeaponType.ARTIFACT || MeleeWeapon_GetWeaponType( meleeWeapon ) == eMeleeWeaponType.UNIVERSAL )
+
+		foreach ( obj in fileLevel.charactersMeleeWeaponsMap )
+		{
+			obj.meleeWeapons.append( meleeWeapon )
+		}
+	}
+	else 
+	{
+		Assert( MeleeWeapon_GetWeaponType( meleeWeapon ) == eMeleeWeaponType.HEIRLOOM )
+		foreach ( legend in legendsList )
+		{
+			fileLevel.charactersMeleeWeaponsMap[legend].meleeWeapons.append( meleeWeapon )
+		}
+	}
+
+	if ( MeleeWeapon_GetWeaponType( meleeWeapon ) == eMeleeWeaponType.ARTIFACT && Artifacts_GetConfigurationFramework( meleeWeapon ) == eArtifactConfigurationType.COMPONENT )
+		RegisterArtifactComponentsForWeapon( meleeWeapon )
+}
+
+
+void function PrecacheAllParticleSystemsOfMeleeSkinVfxAliases( ItemFlavor meleeSkin )
+{
+	
+	
+
+	ItemFlavor_ForEachVfxAliasOfTableOwner( meleeSkin, bool function( string aliasName, asset vfxAsset ) {
+		PrecacheParticleSystem( vfxAsset )
+		return true
+	} )
+}
+
+
+void function OnAllItemFlavorsRegistered_Deathboxes()
+{
+	ItemFlavor ornull defaultBox = RegisterItemFlavorFromSettingsAsset( DEFAULT_DEATHBOX )
+	Assert( defaultBox != null, "Failed to register default Deathbox from asset " + DEFAULT_DEATHBOX ) 
+	fileLevel.fullDeathboxList.append( expect ItemFlavor( defaultBox ) )
+
+	ItemFlavor ornull goldenHorseBox = RegisterItemFlavorFromSettingsAsset( GOLDEN_HORSE_DEATHBOX )
+	if ( goldenHorseBox != null ) 
+	{
+		expect ItemFlavor( goldenHorseBox )
+
+		fileLevel.fullDeathboxList.append( goldenHorseBox )
+
+
+			Artifact_PrecacheDeathboxModelAndFX( goldenHorseBox )
+
+	}
+}
+
+void function OnAllItemFlavorsRegistered_Melee_Weapon()
+{
+	OnAllItemFlavorsRegistered_Deathboxes()
+
+	array<ItemFlavor> allMeleeWeapons
+
+	
+	foreach ( obj in fileLevel.charactersMeleeWeaponsMap )
+	{
+		array<ItemFlavor> fullMeleeSkinList = []
+		ItemFlavor character = obj.character
+
+		foreach ( meleeWeapon in obj.meleeWeapons )
+		{
+			array<ItemFlavor> meleeSkinList = RegisterReferencedItemFlavorsFromArray( meleeWeapon, "skins", "flavor" )
+			foreach ( meleeSkin in meleeSkinList )
+			{
+				fullMeleeSkinList.append( meleeSkin )
+			}
+
+			if ( !allMeleeWeapons.contains( meleeWeapon ) )
+			{
+				allMeleeWeapons.append( meleeWeapon )
+			}
+		}
+
+		MakeItemFlavorSet( fullMeleeSkinList, fileLevel.cosmeticFlavorSortOrdinalMap, true )
+
+		LoadoutEntry skinEntry = RegisterLoadoutSlot( eLoadoutEntryType.ITEM_FLAVOR, "character_meleeskin_for_" + ItemFlavor_GetGUIDString( character ), eLoadoutEntryClass.CHARACTER )
+		skinEntry.category     = eLoadoutCategory.CHARACTER_MELEESKINS
+#if DEV
+			skinEntry.pdefSectionKey = "character " + ItemFlavor_GetGUIDString( character )
+			skinEntry.DEV_name       = ItemFlavor_GetCharacterRef( character ) + " Melee Skin"
+#endif
+		skinEntry.defaultItemFlavor         = GetItemFlavorByAsset( DEFAULT_MELEE_SKIN )
+		skinEntry.validItemFlavorList       = fullMeleeSkinList
+		skinEntry.isSlotLocked              = bool function( EHI playerEHI ) { return !IsLobby() }
+		skinEntry.associatedCharacterOrNull = character
+		skinEntry.networkTo                 = eLoadoutNetworking.PLAYER_GLOBAL
+		skinEntry.networkVarName			= "MeleeSkin"
+		skinEntry.stryderCharDataArrayIndex = ePlayerStryderCharDataArraySlots.MELEE_SKIN
+		skinEntry.isItemFlavorUnlocked      = MeleeSkin_IsItemFlavorUnlocked
+		fileLevel.characterMeleeSkinLoadoutEntryMap[character] <- skinEntry
+
+
+
+
+
+
+
+		LoadoutEntry boxEntry = RegisterLoadoutSlot( eLoadoutEntryType.ITEM_FLAVOR, "character_deathbox_for_" + ItemFlavor_GetGUIDString( character ), eLoadoutEntryClass.CHARACTER )
+		boxEntry.category     = eLoadoutCategory.DEATHBOX
+#if DEV
+			boxEntry.pdefSectionKey = "character " + ItemFlavor_GetGUIDString( character )
+			boxEntry.DEV_name       = ItemFlavor_GetCharacterRef( character ) + " Death Box"
+#endif
+		boxEntry.defaultItemFlavor         = fileLevel.fullDeathboxList[0]
+		boxEntry.validItemFlavorList       = fileLevel.fullDeathboxList
+		boxEntry.isSlotLocked              = bool function( EHI playerEHI ) { return !IsLobby() }
+		boxEntry.associatedCharacterOrNull = character
+		boxEntry.networkTo                 = eLoadoutNetworking.PLAYER_EXCLUSIVE
+		boxEntry.stryderCharDataArrayIndex = ePlayerStryderCharDataArraySlots.INVALID
+		fileLevel.characterDeathboxLoadoutEntryMap[character] <- boxEntry
+	}
+
+	foreach ( meleeWeapon in allMeleeWeapons )
+	{
+		array<ItemFlavor> meleeSkinList = RegisterReferencedItemFlavorsFromArray( meleeWeapon, "skins", "flavor" )
+		foreach ( meleeSkin in meleeSkinList )
+		{
+
+				foreach ( string impactTable in GetSkinImpactTableAliases( ItemFlavor_GetGUID( meleeSkin ) ) )
+					PrecacheImpactEffectTable( impactTable )
+
+		}
+
+		RegisterMeleeAddOnsForWeapon( meleeWeapon )
+	}
+
+	OnAllItemFlavorsRegistered_MeleeAddOns()
+}
+
+int function MeleeSkin_GetSortOrdinal( ItemFlavor flavor )
+{
+	Assert( ItemFlavor_GetType( flavor ) == eItemType.melee_skin )
+
+	return fileLevel.cosmeticFlavorSortOrdinalMap[flavor]
+}
+
+int function MeleeWeapon_GetWeaponType( ItemFlavor flavor )
+{
+	var flavorBlock = ItemFlavor_GetSettingsBlock( flavor )
+	string typeName = GetSettingsBlockString( flavorBlock, WEAPON_TYPE_SETTINGS_BLOCK_KEY )
+
+	Assert ( typeName in eMeleeWeaponType )
+	return eMeleeWeaponType[ typeName ]
+}
+
+
+
+void function Melee_RegisterMeleeWeaponInterface( string weaponClassName, MeleeWeaponInterface meleeWeaponInterface )
+{
+	Assert( !(weaponClassName in file.weaponClassToMeleeWeaponInterface) )
+	file.weaponClassToMeleeWeaponInterface[weaponClassName] <- meleeWeaponInterface
+}
+
+
+
+void function MeleeWeaponCosmetics_Apply( entity player, bool skipOffhand = false )
+{
+	entity primaryWeapon = player.GetNormalWeapon( MELEE_VIEWHANDS_SLOT )
+	MeleeWeaponCosmetics_ApplyForWeapon( player, primaryWeapon )
+
+	if ( skipOffhand )
+		return
+
+	entity offhandWeapon = player.GetOffhandWeapon( MELEE_OFFHAND_SLOT )
+	MeleeWeaponCosmetics_ApplyForWeapon( player, offhandWeapon )
+}
+
+void function MeleeWeaponCosmetics_ApplyForWeapon( entity player, entity weapon )
+{
+	if ( !IsValid( weapon ) || !IsValid( player ) )
+		return
+
+	ItemFlavor character = LoadoutSlot_GetItemFlavor( ToEHI( player ), Loadout_Character() )
+	ItemFlavor meleeSkin = LoadoutSlot_GetItemFlavor( ToEHI( player ), Loadout_MeleeSkin( character ) )
+
+	if ( Artifacts_Loadouts_IsConfigPointerItemFlavor( meleeSkin ) )
+	{
+		
+		ItemFlavor artifactWeapon = ResolveMeleeSkinOrMeleeWeapon( meleeSkin )
+		string weaponClassname = weapon.GetWeaponClassName()
+		if ( weaponClassname == MeleeWeapon_GetOffhandWeaponClassname( artifactWeapon ) || weaponClassname == MeleeWeapon_GetMainWeaponClassname( artifactWeapon ) )
+		{
+			Artifacts_StoreLoadoutDataOnPlayerEntityStruct( player, weapon, false )
+			Artifacts_Loadouts_SetupWeaponComponents( weapon, player )
+
+			return
+		}
+
+		meleeSkin = GetDefaultItemFlavorForLoadoutSlot( Loadout_MeleeSkin( character ) )
+	}
+
+	MeleeWeaponCosmetics_Apply_Internal( weapon, meleeSkin )
+}
+
+void function MeleeWeaponCosmetics_Apply_Internal( entity weapon, ItemFlavor meleeSkin )
+{
+	weapon.SetSkin( 0 ) 
+
+	int skinIndex = weapon.GetSkinIndexByName( MeleeSkin_GetSkinName( meleeSkin ) )
+	int camoIndex = MeleeSkin_GetCamoIndex( meleeSkin )
+
+	
+	if ( skinIndex == -1 )
+	{
+		skinIndex = 0
+		camoIndex = 0
+	}
+
+	Assert( skinIndex >= 0 )
+	Assert( camoIndex >= 0 )
+
+	weapon.SetSkin( skinIndex )
+	weapon.SetCamo( camoIndex )
+
+
+
+
+}
+
+string function MeleeSkin_GetSkinName( ItemFlavor meleeSkin )
+{
+	if ( ItemFlavor_GetType( meleeSkin ) == Artifacts_Loadouts_GetMeleeSkinNetVarOverrideType( false ) || Artifacts_Loadouts_IsConfigPointerItemFlavor( meleeSkin ) )
+		return ""
+
+	return GetGlobalSettingsString( ItemFlavor_GetAsset( meleeSkin ), "skinName" )
+}
+
+int function MeleeSkin_GetCamoIndex( ItemFlavor meleeSkin )
+{
+	if ( ItemFlavor_GetType( meleeSkin ) == Artifacts_Loadouts_GetMeleeSkinNetVarOverrideType( false ) || Artifacts_Loadouts_IsConfigPointerItemFlavor( meleeSkin ) )
+		return 0
+
+	Assert( ItemFlavor_GetType( meleeSkin ) == eItemType.melee_skin )
+
+	return GetGlobalSettingsInt( ItemFlavor_GetAsset( meleeSkin ), "camoIndex" )
+}
+
+string function MeleeSkin_GetSkinNameFromPlayer( entity player )
+{
+	ItemFlavor character = LoadoutSlot_GetItemFlavor( ToEHI( player ), Loadout_Character() )
+	ItemFlavor meleeSkin = LoadoutSlot_GetItemFlavor( ToEHI( player ), Loadout_MeleeSkin( character ) )
+
+	return MeleeSkin_GetSkinName( meleeSkin )
+}
+
+ItemFlavor function MeleeSkin_GetMeleeSkinFromPlayer( entity player )
+{
+	ItemFlavor character = LoadoutSlot_GetItemFlavor( ToEHI( player ), Loadout_Character() )
+	ItemFlavor meleeSkin = LoadoutSlot_GetItemFlavor( ToEHI( player ), Loadout_MeleeSkin( character ) )
+
+	return meleeSkin
+}
+
+bool function MeleeSkin_ShouldPlayAnimSeqInLootCeremony( ItemFlavor meleeSkin )
+{
+	Assert( ItemFlavor_GetType( meleeSkin ) == eItemType.melee_skin )
+	return GetGlobalSettingsBool( ItemFlavor_GetAsset( meleeSkin ), "playAnimSeqInLootCeremony" )
+}
+
+
+
+asset function MeleeSkin_GetStoreImage( ItemFlavor rawMeleeSkin )
+{
+	ItemFlavor meleeSkinOrMeleeWeapon = ResolveMeleeSkinOrMeleeWeapon( rawMeleeSkin )
+	return GetGlobalSettingsAsset( ItemFlavor_GetAsset( meleeSkinOrMeleeWeapon ), "storeImage" )
+}
+
+
+
+asset function MeleeAddon_GetStoreImage( ItemFlavor meleeAddon )
+{
+	Assert( ItemFlavor_GetType( meleeAddon ) == eItemType.melee_addon )
+	return GetGlobalSettingsAsset( ItemFlavor_GetAsset( meleeAddon ), "storeImage" )
+}
+
+
+
+asset function MeleeSkin_GetEquipImage( ItemFlavor rawMeleeSkin )
+{
+	ItemFlavor meleeSkinOrMeleeWeapon = ResolveMeleeSkinOrMeleeWeapon( rawMeleeSkin )
+	return GetGlobalSettingsAsset( ItemFlavor_GetAsset( meleeSkinOrMeleeWeapon ), "equipImage" )
+}
+
+
+
+
+ItemFlavor function Melee_GetWeaponForSkin( ItemFlavor meleeSkin )
+{
+	Assert( ItemFlavor_GetType( meleeSkin ) == eItemType.melee_skin )
+	ItemFlavor ornull parentWeapon = ItemFlavor_GetParentFlavor( meleeSkin )
+	Assert( parentWeapon != null )
+	return expect ItemFlavor( parentWeapon )
+}
+
+
+
+
+float function MeleeWeapon_GetItemInspectScale( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsFloat( ItemFlavor_GetAsset( meleeWeapon ), "itemInspectScale" )
+}
+
+
+
+
+vector function MeleeWeapon_GetItemInspectOffset( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsVector( ItemFlavor_GetAsset( meleeWeapon ), "itemInspectOffset" )
+}
+
+
+vector function MeleeWeapon_GetMilestoneEventOffset( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsVector( ItemFlavor_GetAsset( meleeWeapon ), "milestoneItemOffset" )
+}
+
+
+bool function MeleeSkin_ShouldHideIfLocked( ItemFlavor meleeSkin )
+{
+	if ( ItemFlavor_GetType( meleeSkin ) != eItemType.melee_skin )
+		return false
+
+	return GetGlobalSettingsBool( ItemFlavor_GetAsset( meleeSkin ), "shouldHideIfLocked" )
+}
+
+
+
+bool function MeleeSkin_IsItemFlavorUnlocked( EHI playerEHI, ItemFlavor meleeSkin, bool shouldIgnoreGRX = false, bool shouldIgnoreOtherSlots = false )
+{
+	if ( Artifacts_Loadouts_IsConfigPointerItemFlavor( meleeSkin ) )
+		return Artifacts_Loadouts_IsAnyArtifactUnlocked( playerEHI, shouldIgnoreGRX )
+
+	return IsItemFlavorGRXUnlockedForLoadoutSlot( playerEHI, meleeSkin, shouldIgnoreGRX, shouldIgnoreOtherSlots )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function MeleeCustomization_ShouldHideIfLocked( ItemFlavor component )
+{
+	if ( ItemFlavor_GetType( component ) <= eItemType.artifact_component_START || ItemFlavor_GetType( component ) >= eItemType.artifact_component_END )
+		return false
+
+	return GetSettingsBlockBool( ItemFlavor_GetSettingsBlock( component ), "shouldHideIfLocked" )
+}
+
+
+
+LoadoutEntry function Loadout_MeleeSkin( ItemFlavor character )
+{
+	Assert( ItemFlavor_GetType( character ) == eItemType.character )
+
+	return fileLevel.characterMeleeSkinLoadoutEntryMap[character]
+}
+
+
+
+LoadoutEntry function Loadout_Deathbox( ItemFlavor character )
+{
+	Assert( ItemFlavor_GetType( character ) == eItemType.character )
+
+	return fileLevel.characterDeathboxLoadoutEntryMap[character]
+}
+
+
+
+void function ArtifactsCallback_AddArtifactDeathboxesToCharacterLoadouts( array< ItemFlavor > deathboxList )
+{
+	foreach ( ItemFlavor character, CharacterAndMeleeWeapons unused in fileLevel.charactersMeleeWeaponsMap )
+		Loadout_Deathbox( character ).validItemFlavorList = deathboxList
+}
+
+
+
+asset function Deathbox_GetVideo( ItemFlavor deathbox )
+{
+	Assert( ItemFlavor_GetType( deathbox ) == eItemType.artifact_component_deathbox )
+
+	return GetGlobalSettingsStringAsAsset( ItemFlavor_GetAsset( deathbox ), "video" )
+}
+
+
+
+asset function Deathbox_GetSkinName( ItemFlavor deathbox )
+{
+	Assert( ItemFlavor_GetType( deathbox ) == eItemType.artifact_component_deathbox )
+
+	return GetGlobalSettingsStringAsAsset( ItemFlavor_GetAsset( deathbox ), "skinName" )
+}
+
+
+
+ItemFlavor function Deathbox_GetDefaultItemFlavor()
+{
+	Assert( IsValidItemFlavorGUID( DEFAULT_DEATHBOX_GUID ) )
+	return GetItemFlavorByGUID( DEFAULT_DEATHBOX_GUID  )
+}
+
+ItemFlavor ornull function Deathbox_GetGoldenHorseDeathbox()
+{
+	if ( IsValidItemFlavorGUID( GOLDEN_HORSE_DEATHBOX_GUID ) )
+		return GetItemFlavorByGUID( GOLDEN_HORSE_DEATHBOX_GUID  )
+
+	return null
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function RequestSetDeathboxEquipForMeleeSkin( EHI playerEHI, LoadoutEntry entry, ItemFlavor meleeSkin, ItemFlavor deathbox )
+{
+	Assert( playerEHI == LocalClientEHI(), "Tried to use RequestSetDeathboxEquipForMeleeSkin on a different player" )
+	int slotContentsIndex = ConvertItemFlavorToLoadoutSlotContentsIndex( entry, meleeSkin )
+
+	ItemFlavor ornull character = entry.associatedCharacterOrNull
+	Assert( character != null )
+	expect ItemFlavor( character )
+	Remote_ServerCallFunction( LOADOUT_CLIENT_CALLBACK_TOGGLE_DEATHBOX, ItemFlavor_GetGUID( character ), slotContentsIndex, deathbox.guid )
+}
+
+
+
+ItemFlavor function Deathbox_GetEquipped( ItemFlavor character, ItemFlavor meleeSkin )
+{
+	EHI playerEHI = LocalClientEHI()
+
+	if ( Artifacts_Loadouts_IsConfigPointerItemFlavor( meleeSkin ) )
+	{
+		int configIdx = Artifacts_Loadouts_GetConfigIndex( meleeSkin )
+		LoadoutEntry loadoutSlot = Artifacts_Loadouts_GetEntryForConfigIndexAndType( configIdx, eArtifactComponentType.DEATHBOX )
+		return LoadoutSlot_GetItemFlavor( playerEHI, loadoutSlot )
+	}
+
+	ItemFlavor ornull boxBackup = Loadout_GetSecondaryBackupForPrimary( playerEHI, meleeSkin )
+	if ( boxBackup == null )
+	{
+		LoadoutEntry boxSlot = Loadout_Deathbox( character )
+		return GetDefaultItemFlavorForLoadoutSlot( boxSlot )
+	}
+
+	expect ItemFlavor( boxBackup )
+	return boxBackup
+}
+
+
+
+void function MeleeAddons_SetIsKillLeader( entity weapon, entity player )
+{
+	if ( GetGlobalNetEnt( "killLeader" ) == player && IsBitFlagSet( weapon.GetScriptFlags0(), MELEE_ADDONS_KILL_COUNTER_IS_OWNED ) )
+		weapon.SetScriptClientInt0( 1 )
+	else
+		weapon.SetScriptClientInt0( 0 )
+}
+
+
+
+void function MeleeAddons_SetIsMixtapeLeader( entity weapon, bool isLeader )
+{
+	isLeader = isLeader && IsBitFlagSet( weapon.GetScriptFlags0(), MELEE_ADDONS_KILL_COUNTER_IS_OWNED )
+	weapon.SetScriptClientInt0( isLeader ? 1 : 0 )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function MeleeAddOns_ActivationEmoteComplete( entity weapon, ItemFlavor meleeSkin )
+{
+	ItemFlavor meleeWeapon = ItemFlavor_GetParentFlavorOFType( meleeSkin, eItemType.melee_weapon )
+	if ( meleeWeapon.guid in callbacks_FileLevel.weaponGuidToEmoteCompletedFuncRefWithWeaponSkin )
+	{
+		callbacks_FileLevel.weaponGuidToEmoteCompletedFuncRefWithWeaponSkin[ meleeWeapon.guid ]( weapon, meleeSkin )
+	}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function MeleeAddOns_CheckCanPlayActivationEmoteWithMeleeAddOn( ItemFlavor meleeAddOn )
+{
+	Assert( MeleeAddOns_IsActivationEmoteAddOn( meleeAddOn ) )
+
+	ItemFlavor meleeWeapon = ItemFlavor_GetParentFlavorOFType( meleeAddOn, eItemType.melee_weapon )
+	if ( meleeWeapon.guid in callbacks_FileLevel.weaponGuidToCheckCanPlayActivationEmoteFuncRefWithWeaponAddOn )
+	{
+		return callbacks_FileLevel.weaponGuidToCheckCanPlayActivationEmoteFuncRefWithWeaponAddOn[ meleeWeapon.guid ]( meleeAddOn )
+	}
+
+	return false
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerCallback_Loadouts_DeathboxEquipForMeleeSkinToggled( int characterGUID, int skinGUID, int deathboxGUID )
+{
+	if ( !IsValidItemFlavorGUID( characterGUID ) || !IsValidItemFlavorGUID( skinGUID ) || !IsValidItemFlavorGUID( deathboxGUID ) )
+		return
+
+	ItemFlavor character = GetItemFlavorByGUID( characterGUID )
+	ItemFlavor meleeSkin = GetItemFlavorByGUID( skinGUID )
+	Assert( ItemFlavor_GetType( GetItemFlavorByGUID( characterGUID ) ) == eItemType.character && ItemFlavor_GetType( GetItemFlavorByGUID( skinGUID ) ) == eItemType.melee_skin )
+
+	RunUIScript( "MeleeCustomizationScreen_ClientToUI_UpdateDeathboxEquipState", characterGUID, skinGUID, deathboxGUID )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+string function MeleeWeapon_GetMainWeaponClassname( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+
+	return GetGlobalSettingsString( ItemFlavor_GetAsset( meleeWeapon ), "mainWeaponClassname" )
+}
+
+
+
+
+string function MeleeWeapon_GetOffhandWeaponClassname( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+
+	return GetGlobalSettingsString( ItemFlavor_GetAsset( meleeWeapon ), "offhandWeaponClassname" )
+}
+
+
+
+
+asset function MeleeSkin_GetMenuModel( ItemFlavor meleeSkin )
+{
+	Assert( ItemFlavor_GetType( meleeSkin ) == eItemType.melee_skin )
+
+	asset meleeWeaponAsset = GetGlobalSettingsAsset( ItemFlavor_GetAsset( meleeSkin ), "parentItemFlavor" )
+	ItemFlavor meleeWeapon = GetItemFlavorByAsset( meleeWeaponAsset )
+	string mainWeaponClassname = MeleeWeapon_GetMainWeaponClassname( meleeWeapon )
+	return GetWeaponInfoFileKeyFieldAsset_Global( mainWeaponClassname, "viewmodel" )
+}
+
+
+
+ItemFlavor function ResolveMeleeSkinOrMeleeWeapon( ItemFlavor rawMeleeSkin )
+{
+	Assert( ItemFlavor_GetType( rawMeleeSkin ) == eItemType.melee_skin )
+
+	ItemFlavor meleeSkin = rawMeleeSkin
+	if ( Artifacts_Loadouts_IsConfigPointerItemFlavor( meleeSkin ) )
+	{
+		
+		asset meleeWeaponAsset = GetGlobalSettingsAsset( ItemFlavor_GetAsset( meleeSkin ), "parentItemFlavor" )
+		meleeSkin = GetItemFlavorByAsset( meleeWeaponAsset )
+	}
+	return meleeSkin
+}
+
+
+
+asset function MeleeSkin_GetMenuAnimSeq( ItemFlavor rawMeleeSkin )
+{
+	ItemFlavor meleeSkinOrMeleeWeapon = ResolveMeleeSkinOrMeleeWeapon( rawMeleeSkin )
+	return GetGlobalSettingsAsset( ItemFlavor_GetAsset( meleeSkinOrMeleeWeapon ), "menuAnimSeq" )
+}
+
+
+
+
+asset function MeleeSkin_GetMenuInspectAnimSeq( ItemFlavor rawMeleeSkin )
+{
+	asset animSeq
+
+	ItemFlavor meleeSkinOrMeleeWeapon = ResolveMeleeSkinOrMeleeWeapon( rawMeleeSkin )
+
+	
+	if ( ItemFlavor_GetType( meleeSkinOrMeleeWeapon ) == eItemType.melee_skin )
+	{
+		animSeq = GetGlobalSettingsAsset( ItemFlavor_GetAsset( meleeSkinOrMeleeWeapon ), "menuInspectAnimSeq" )
+	}
+
+	if ( animSeq == $"" )
+	{
+		animSeq = MeleeSkin_GetMenuAnimSeq( rawMeleeSkin )
+	}
+
+	return animSeq
+}
+
+
+
+
+string function MeleeWeapon_GetKOSound( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsString( ItemFlavor_GetAsset( meleeWeapon ), "koSound" )
+}
+
+
+
+
+vector function MeleeWeapon_GetMenuModelRotation( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsVector( ItemFlavor_GetAsset( meleeWeapon ), "menuMdlRot" )
+}
+
+
+
+vector function MeleeWeapon_GetLootCeremonyOriginOffset( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsVector( ItemFlavor_GetAsset( meleeWeapon ), "lootCeremonyOriginOffset" )
+}
+
+
+
+float function MeleeWeapon_GetLootCeremonyScale( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsFloat( ItemFlavor_GetAsset( meleeWeapon ), "lootCeremonyScale" )
+}
+
+
+
+float function MeleeWeapon_GetBattlePassScale( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsFloat( ItemFlavor_GetAsset( meleeWeapon ), "battlePassScale" )
+}
+
+
+
+float function MeleeWeapon_GetInspectVectorScale( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsFloat( ItemFlavor_GetAsset( meleeWeapon ), "inspectVectorScale" )
+}
+
+
+
+float function MeleeWeapon_GetStoreVectorScale( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsFloat( ItemFlavor_GetAsset( meleeWeapon ), "storeVectorScale" )
+}
+
+
+
+float function MeleeWeapon_GetLootCeremonyVectorScale( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsFloat( ItemFlavor_GetAsset( meleeWeapon ), "lootCeremonyVectorScale" )
+}
+
+
+
+float function MeleeWeapon_GetBattlePassVectorScale( ItemFlavor meleeWeapon )
+{
+	Assert( ItemFlavor_GetType( meleeWeapon ) == eItemType.melee_weapon )
+	return GetGlobalSettingsFloat( ItemFlavor_GetAsset( meleeWeapon ), "battlePassVectorScale" )
+}
+
+
+
+
+bool function MeleeSkin_HasSpecificCharacterFlavor( ItemFlavor meleeSkin )
+{
+	Assert( ItemFlavor_GetType( meleeSkin ) == eItemType.melee_skin )
+
+	asset meleeWeapon = GetGlobalSettingsAsset( ItemFlavor_GetAsset( meleeSkin ), "parentItemFlavor" )
+	Assert( ItemFlavor_GetType( GetItemFlavorByAsset( meleeWeapon ) ) == eItemType.melee_weapon )
+
+	asset character = GetGlobalSettingsAsset( meleeWeapon, "parentItemFlavor" )
+
+	if ( character == "" )
+		return false
+
+	Assert( ItemFlavor_GetType( GetItemFlavorByAsset( character ) ) == eItemType.character )
+
+	return true
+}
+
+
+
+
+ItemFlavor function MeleeSkin_GetCharacterFlavor( ItemFlavor meleeSkin )
+{
+	Assert( ItemFlavor_GetType( meleeSkin ) == eItemType.melee_skin )
+
+	asset meleeWeapon = GetGlobalSettingsAsset( ItemFlavor_GetAsset( meleeSkin ), "parentItemFlavor" )
+	Assert( ItemFlavor_GetType( GetItemFlavorByAsset( meleeWeapon ) ) == eItemType.melee_weapon )
+
+	asset character = GetGlobalSettingsAsset( meleeWeapon, "parentItemFlavor" )
+	Assert( character != "", "Implies all characters can use this melee weapon. Check this case with MeleeSkin_HasSpecificCharacterFlavor()" )
+	Assert( ItemFlavor_GetType( GetItemFlavorByAsset( character ) ) == eItemType.character )
+
+	return GetItemFlavorByAsset( character )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function Melee_AddCallback_OnMeleeAttackAnimEvent( bool functionref( entity, entity, int ) callbackFunction )
+{
+	Assert( !callbacks_FileLevel.callbacks_OnMeleeAttackAnimEvent.contains( callbackFunction ) )
+	callbacks_FileLevel.callbacks_OnMeleeAttackAnimEvent.append( callbackFunction )
+}
+
+void function Melee_AddCallback_OnMeleeAttackPlayImpactEffects( void functionref( entity, vector, vector, vector, int, int, int, int, entity, int ) callbackFunction )
+{
+	Assert( !callbacks_FileLevel.callbacks_OnMeleeAttackPlayImpactEffects_ClientServer.contains( callbackFunction ) )
+	callbacks_FileLevel.callbacks_OnMeleeAttackPlayImpactEffects_ClientServer.append( callbackFunction )
+}
+
+
+
+void function RegisterMeleeAddOnsForWeapon( ItemFlavor meleeWeapon )
+{
+	fileLevel.weaponAddOnsMap[ meleeWeapon ] <- []
+	var settingsBlock = ItemFlavor_GetSettingsBlock( meleeWeapon )
+	foreach ( var addOnBlock in IterateSettingsArray( GetSettingsBlockArray( settingsBlock, "meleeAddOns" ) ) )
+	{
+		asset addOnAsset = GetSettingsBlockAsset( addOnBlock, "flavor" )
+		ItemFlavor ornull addOnFlav = RegisterItemFlavorFromSettingsAsset( addOnAsset )
+		if ( addOnFlav != null )
+		{
+			expect ItemFlavor( addOnFlav )
+			fileLevel.weaponAddOnsMap[ meleeWeapon ].append( addOnFlav )
+			fileLevel.allMeleeAddOns.append( addOnFlav )
+		}
+		else
+		{
+			Warning( format( "Melee Weapon %s refers to Invalid Asset '%s'", ItemFlavor_GetGUIDString( meleeWeapon), string( addOnAsset ) ) )
+		}
+	}
+}
+
+
+
+void function OnAllItemFlavorsRegistered_MeleeAddOns()
+{
+	ItemFlavor ornull emptyAddOn = RegisterItemFlavorFromSettingsAsset( DEFAULT_EMPTY_MELEE_ADDON )
+	Assert( emptyAddOn != null, "Failed to register default Melee Add On from asset " + DEFAULT_EMPTY_MELEE_ADDON ) 
+	expect ItemFlavor( emptyAddOn )
+	fileLevel.allMeleeAddOns.append( emptyAddOn )
+
+	for ( int i = 0; i < LOADOUTS_MAX_ADDONS; i++ )
+	{
+		LoadoutEntry addOnEntry 			 = RegisterLoadoutSlot( eLoadoutEntryType.ITEM_FLAVOR, format( "melee_addon_%d", i ) , eLoadoutEntryClass.ACCOUNT )
+		addOnEntry.category     			 = eLoadoutCategory.MELEE_ADDONS
+		addOnEntry.defaultItemFlavor         = emptyAddOn
+		addOnEntry.validItemFlavorList       = fileLevel.allMeleeAddOns
+		addOnEntry.isSlotLocked              = bool function( EHI playerEHI ) { return !IsLobby() }
+		addOnEntry.isAllowedToChangeDuringMatch = true 
+		addOnEntry.associatedCharacterOrNull = null
+		addOnEntry.networkTo                 = eLoadoutNetworking.PLAYER_EXCLUSIVE
+		addOnEntry.stryderCharDataArrayIndex = ePlayerStryderCharDataArraySlots.INVALID
+
+		fileLevel.meleeAddOnLoadoutSlots.append( addOnEntry )
+	}
+}
+
+
+
+array< LoadoutEntry > function Loadout_MeleeAddOns()
+{
+	return fileLevel.meleeAddOnLoadoutSlots
+}
+
+
+
+bool function Loadout_DoesMeleeAddOnAutoEquip( ItemFlavor addOn )
+{
+	Assert( ItemFlavor_GetType( addOn ) == eItemType.melee_addon )
+	return GetGlobalSettingsBool( ItemFlavor_GetAsset( addOn ), "autoEquip" )
+}
+
+
+
+bool function MeleeSkin_HasActivationAddOn( ItemFlavor meleeSkin )
+{
+	Assert( ItemFlavor_GetType( meleeSkin ) == eItemType.melee_skin )
+	ItemFlavor meleeWeapon = expect ItemFlavor( ItemFlavor_GetParentFlavor( meleeSkin ) )
+	foreach ( ItemFlavor addOn in fileLevel.weaponAddOnsMap[ meleeWeapon ] )
+	{
+		if ( MeleeAddOns_IsActivationEmoteAddOn( addOn ) )
+			return true
+	}
+
+	return false
+}
+
+
+
+array< ItemFlavor > function MeleeSkin_GetAllActivationAddOns( ItemFlavor meleeSkin )
+{
+	array< ItemFlavor > addOns = []
+	Assert( ItemFlavor_GetType( meleeSkin ) == eItemType.melee_skin )
+	ItemFlavor meleeWeapon = expect ItemFlavor( ItemFlavor_GetParentFlavor( meleeSkin ) )
+	foreach ( ItemFlavor addOn in fileLevel.weaponAddOnsMap[ meleeWeapon ] )
+	{
+		if ( MeleeAddOns_IsActivationEmoteAddOn( addOn ) )
+			addOns.append( addOn )
+	}
+	return addOns
+}
+
+
+
+bool function MeleeAddOns_IsActivationEmoteAddOn( ItemFlavor addOn )
+{
+	Assert( ItemFlavor_GetType( addOn ) == eItemType.melee_addon )
+	return ( GetGlobalSettingsBool( ItemFlavor_GetAsset( addOn ), "activationEmote" ) )
+}
+
+
+
+array< ItemFlavor > function Loadout_GetEquippedMeleeAddOnsForWeapon( EHI playerEHI, ItemFlavor meleeWeapon )
+{
+	array< ItemFlavor > equippedAddOns = []
+	foreach ( LoadoutEntry entry in Loadout_MeleeAddOns() )
+	{
+		ItemFlavor equippedItem = LoadoutSlot_GetItemFlavor( playerEHI, entry )
+		if ( fileLevel.weaponAddOnsMap[ meleeWeapon ].contains( equippedItem ) )
+			equippedAddOns.append( equippedItem )
+	}
+
+	return equippedAddOns
+}
+
+
+
+bool function DoesWeaponTriggerMeleeAttack( entity weapon )
+{
+	return (weapon.IsWeaponOffhandMelee() || weapon.GetWeaponSettingBool( eWeaponVar.attack_button_presses_melee ))
+}
+
+
+
+
+bool function DoesWeaponClassTriggerMeleeAttack( string weaponName )
+{
+	return (IsWeaponClassMelee( weaponName ) || GetWeaponInfoFileKeyField_GlobalBool( weaponName, "attack_button_presses_melee" ))
+}
+
+
+
+
+bool function IsWeaponClassMelee( string weaponName )
+{
+	
+	int fireMode = expect int(GetWeaponInfoFileKeyField_Global( weaponName, "fire_mode" ))
+	return (fireMode == eWeaponFireMode.offhandMelee)
+}
+
+
+
+
+entity function GetPlayerMeleeOffhandWeapon( entity player )
+{
+	entity meleeAttackWeapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand ) 
+
+	bool isValid = IsValid( meleeAttackWeapon )
+
+	if ( !isValid || !meleeAttackWeapon.IsWeaponOffhandMelee() )
+	{
+		meleeAttackWeapon = player.GetOffhandWeapon( eOffhandInv.MELEE ) 
+
+		if ( !IsValid( meleeAttackWeapon ) )
+			return null
+	}
+
+	Assert( meleeAttackWeapon.IsWeaponOffhandMelee() )
+
+	return meleeAttackWeapon
+}
+
+
+
+
+bool function IsValidMeleeAttackTarget( entity attacker, entity inputWeaponOrNull, entity attackWeapon, entity target )
+{
+	if ( attacker == target )
+		return false
+
+	if ( !IsValid( target ) )
+		return false
+
+	if ( target.IsBreakableGlass() )
+		return true 
+
+	if ( !target.CanBeMeleed() )
+		return false
+
+	entity targetOwner = target.GetOwner()
+	if( IsValid( targetOwner ) && attacker == targetOwner && !target.CanBeMeleedByOwner() )
+		return false
+
+	if ( IsFriendlyTeam( attacker.GetTeam(), target.GetTeam() ) )
+	{
+		if ( target.IgnoresFriendlyMelee() )
+			return false;
+
+		if ( ShouldPreventDamageDueToFriendlyFire( attacker, target, null ) )
+			return false
+	}
+
+	if ( !attacker.DoesShareRealms( target ) )
+		return false
+
+	if ( IsValid( attackWeapon ) && !attackWeapon.GetMeleeCanHitHumanSized() && IsHumanSized( target ) )
+		return false
+
+	if ( target.IsPhaseShifted() )
+		return false
+
+	if ( attacker.IsPhaseShifted() )
+		return false
+
+	if ( target.IsPlayer() || target.IsNPC() )
+	{
+		
+		if ( target.ContextAction_IsMeleeExecutionTarget() )
+			return false
+	}
+
+#if TITAN_VEHICLE
+		if ( attacker.IsDrivingTitan() && attacker.GetVehicleDriven() == target )
+			return false
+#endif
+
+	return true
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+entity function GetMeleeAttackLungeTarget( entity attacker, entity meleeAttackWeapon )
+{
+	return PlayerMelee_LungeConeTrace( attacker, meleeAttackWeapon, SHARED_CB_IS_VALID_MELEE_ATTACK_TARGET )
+}
+
+
+
+
+bool function AttackerCanStartMelee( entity attacker, entity inputWeaponOrNull )
+{
+	Assert( attacker.IsPlayer() )
+
+	if ( !IsAlive( attacker ) )
+		return false
+
+	if ( attacker.PlayerMelee_GetState() != PLAYER_MELEE_STATE_NONE )
+		return false
+
+	if ( attacker.IsWeaponSlotDisabled( eActiveInventorySlot.mainHand ) ) 
+		return false
+
+	
+	
+
+	if ( attacker.IsPhaseShifted() )
+		return false
+
+	if ( attacker.Lunge_IsActive() )
+		return false
+
+	if ( IsValid( inputWeaponOrNull ) && !GetCurrentPlaylistVarBool( "quick_melee_enabled", true )
+	&& inputWeaponOrNull == attacker.GetOffhandWeapon( eOffhandInv.MELEE ) )
+		return false
+
+	return true
+}
+
+
+
+
+bool function CodeCallback_IsValidMeleeAttackTarget( entity attacker, entity target )
+{
+	entity meleeInputWeapon  = null 
+	entity meleeAttackWeapon = GetPlayerMeleeOffhandWeapon( attacker )
+
+	if ( !IsValidMeleeAttackTarget( attacker, meleeInputWeapon, meleeAttackWeapon, target ) )
+		return false
+
+	return true
+}
+
+
+
+
+void function CodeCallback_OnMeleePressed( entity attacker, entity meleeInputWeapon, int input )
+{
+	if ( !AttackerCanStartMelee( attacker, meleeInputWeapon ) )
+		return
+
+	
+	entity offhandMeleeWeapon = GetPlayerMeleeOffhandWeapon( attacker )
+	if ( !IsValid( meleeInputWeapon ) )
+		meleeInputWeapon = offhandMeleeWeapon
+
+
+		if ( BoostKit_TryOverrideMelee( attacker, meleeInputWeapon, input ) )
+			return
+
+
+
+
+
+
+
+
+	if ( Endorsement_PhasePull_CheckCanUse( attacker ) && MeleeGrapple_TryMeleeGrapple( attacker, offhandMeleeWeapon ) )
+		return
+
+
+	if ( !IsValid( meleeInputWeapon ) )
+		return
+
+	int inputWeaponFlags = meleeInputWeapon.GetWeaponTypeFlags()
+	if ( ((inputWeaponFlags & WPT_VIEWHANDS) != 0) || meleeInputWeapon == offhandMeleeWeapon ) 
+	{
+		entity currentWeapon              = attacker.GetActiveWeapon( eActiveInventorySlot.mainHand )
+		bool restoreMainOffhandAfterMelee = (IsValid( currentWeapon ) && currentWeapon.IsWeaponOffhand() && currentWeapon.GetWeaponSettingBool( eWeaponVar.offhand_restore_after_melee ))
+		entity offhandToRestore           = restoreMainOffhandAfterMelee ? currentWeapon : null
+
+		attacker.ClearOffhand( eActiveInventorySlot.mainHand )
+		attacker.PlayerMelee_StartAttack( PLAYER_MELEE_STATE_KICK_ATTACK, offhandToRestore, meleeInputWeapon )
+
+
+
+
+
+
+
+
+
+
+
+		TryDoorLunge( attacker, offhandMeleeWeapon )
+
+
+
+
+
+		attacker.SetSelectedOffhand( eActiveInventorySlot.mainHand, offhandMeleeWeapon )
+	}
+}
+
+
+
+void function TryDoorLunge( entity attacker, entity lungeWeapon )
+{
+	
+	{
+		bool isShadowSquad = false
+
+
+
+
+		bool doorLungeEnabled = !isShadowSquad && GetCurrentPlaylistVarBool( "blockable_door_can_be_hurt_by_special_kick", true )
+		entity lungeTarget    = GetMeleeAttackLungeTarget( attacker, lungeWeapon )
+
+		vector eyeTraceHitPos
+
+		if ( GetCurrentPlaylistVarBool( "melee_knocked_enabled", true ) )
+		{
+
+			if ( !SnapBack_IsPlayerInFightersGear( attacker ) )
+
+			{
+				if ( IsValid( lungeTarget ) && !lungeWeapon.HasMod( "proto_door_kick" ) )
+				{
+					int damageAmount    = lungeWeapon.GetDamageAmountForArmorType( 0 )
+					int healthRemaining = lungeTarget.GetShieldHealth() + lungeTarget.GetHealth()
+					float damageScale   = 1.0
+					if ( lungeTarget.IsPlayer() )
+					{
+						ItemFlavor lungeFlavor = LoadoutSlot_GetItemFlavor( ToEHI( lungeTarget ), Loadout_Character() )
+						damageScale = CharacterClass_GetDamageScale( lungeFlavor )
+					}
+					float finalDamage = ceil( damageScale * damageAmount )
+					if ( finalDamage >= healthRemaining )
+					{
+						if ( lungeWeapon.HasMod( "sword_rt01" ) )
+							lungeWeapon.RemoveMod( "sword_rt01" )
+						lungeWeapon.AddMod( MELEE_KNOCKED_MOD )
+					}
+					else if ( lungeWeapon.HasMod( MELEE_KNOCKED_MOD ) )
+						lungeWeapon.RemoveMod( MELEE_KNOCKED_MOD )
+				}
+				else if ( lungeWeapon.HasMod( MELEE_KNOCKED_MOD ) )
+				{
+					lungeWeapon.RemoveMod( MELEE_KNOCKED_MOD )
+				}
+			}
+
+			else if ( lungeWeapon.HasMod( MELEE_KNOCKED_MOD ) )
+			{
+				lungeWeapon.RemoveMod( MELEE_KNOCKED_MOD )
+			}
+
+		}
+
+		if ( doorLungeEnabled && !IsValid( lungeTarget ) )
+		{
+			TraceResults eyeTrace = TraceLine(
+				attacker.EyePosition(), attacker.EyePosition() + 150.0 * attacker.GetViewVector(),
+				[ attacker ], TRACE_MASK_NPCWORLDSTATIC, TRACE_COLLISION_GROUP_NONE, attacker
+			)
+			lungeTarget = eyeTrace.hitEnt
+			eyeTraceHitPos = eyeTrace.endPos
+
+			TraceResults rebuiltDoorTrace = TraceLine(
+				attacker.EyePosition(), attacker.EyePosition() + 150.0 * attacker.GetViewVector(),
+				[ attacker ], TRACE_MASK_SHOT, TRACE_COLLISION_GROUP_NONE
+			)
+
+			if( rebuiltDoorTrace.fraction <= eyeTrace.fraction && IsValid( rebuiltDoorTrace.hitEnt ) && IsRebuiltDoor( rebuiltDoorTrace.hitEnt ) )
+			{
+				lungeTarget = rebuiltDoorTrace.hitEnt
+				eyeTraceHitPos = rebuiltDoorTrace.endPos
+			}
+		}
+
+		if ( doorLungeEnabled && !lungeWeapon.HasMod( MELEE_KNOCKED_MOD ) && IsValid( lungeTarget ) && ( IsDoor( lungeTarget ) || IsRebuiltDoor( lungeTarget ) ) )
+		{
+			
+			{
+				if ( lungeWeapon.HasMod( "sword_rt01" ) )
+					lungeWeapon.RemoveMod( "sword_rt01" )
+
+
+					if ( SnapBack_IsPlayerInFightersGear( attacker ) )
+					{
+						string fighterMod = FightersGear_GetFighterSpecificMeleeMod( attacker )
+
+						if ( fighterMod != "" && lungeWeapon.HasMod( fighterMod ) )
+						{
+							lungeWeapon.RemoveMod( fighterMod )
+						}
+					}
+
+			}
+
+			lungeWeapon.AddMod( "proto_door_kick" )
+
+			attacker.Lunge_SetTargetPosition( <eyeTraceHitPos.x, eyeTraceHitPos.y, lungeTarget.GetWorldSpaceCenter().z - 52 > ) 
+			attacker.Lunge_SetSmoothTime( 0.7 )
+			attacker.Lunge_EnableFlying()
+		}
+		else if ( lungeWeapon.HasMod( "proto_door_kick" ) )
+		{
+			lungeWeapon.RemoveMod( "proto_door_kick" )
+
+			if( SnapBack_IsPlayerInFightersGear( attacker ) )
+			{
+				string fighterMod = FightersGear_GetFighterSpecificMeleeMod( attacker )
+				if ( fighterMod != "" )
+				{
+					lungeWeapon.AddMod( fighterMod )
+				}
+			}
+
+		}
+	}
+}
+
+
+
+int function MeleeWeapon_OnGenericMeleeWeaponPrimaryAttack( entity weapon, entity player )
+{
+	if ( !IsValid( weapon ) || !IsValid( player ) )
+		return PLAYER_MELEE_STATE_NONE
+
+	
+	return PLAYER_MELEE_STATE_KICK_ATTACK
+}
+
+
+
+void function CodeCallback_OnMeleeStartActivity( entity attacker, entity meleeAttackWeapon )
+{
+	if ( GetBugReproNum() == 53982 )
+		Assert( attacker.PlayerMelee_IsAttackActive() )
+	else if ( !attacker.PlayerMelee_IsAttackActive() )
+		return 
+
+	const float STUN_EFFECT_CUTOFF = 0.05
+	float movestunEffect = StatusEffect_GetSeverity( attacker, eStatusEffect.move_slow )
+	bool shouldLunge = (movestunEffect <= STUN_EFFECT_CUTOFF)
+
+	if ( shouldLunge )
+	{
+		entity lungeTarget = GetMeleeAttackLungeTarget( attacker, meleeAttackWeapon )
+
+		if ( IsValid( lungeTarget ) )
+		{
+			bool lungeStartWasSuccessful = attacker.Lunge_SetTargetEntity( lungeTarget )
+
+			if ( lungeStartWasSuccessful && attacker.IsOnGround() )
+				attacker.Lunge_LockPitch( true )
+		}
+
+
+
+
+
+
+	}
+
+	
+
+
+
+
+
+
+
+
+
+}
+
+
+
+void function Melee_AddCallback_OnMeleeHeld( void functionref( entity, entity ) callbackFunction )
+{
+	Assert( !callbacks_FileLevel.callbacks_OnMeleeHeld.contains( callbackFunction ) )
+	callbacks_FileLevel.callbacks_OnMeleeHeld.append( callbackFunction )
+}
+
+
+
+void function CodeCallback_OnMeleeHeld( entity player, entity weapon )
+{
+	foreach ( void functionref( entity, entity ) callbackFunction in callbacks_FileLevel.callbacks_OnMeleeHeld )
+	{
+		if ( callbackFunction( player, weapon ) )
+			return
+	}
+}
+
+
+
+
+void function CodeCallback_OnMeleeReleased( entity player, entity weapon )
+{
+	
+}
+
+
+
+void function Melee_AddCallback_OnMeleeHit( void functionref( entity, entity, entity ) callbackFunction )
+{
+	Assert( !callbacks_FileLevel.callbacks_OnMeleeHit.contains( callbackFunction ) )
+	callbacks_FileLevel.callbacks_OnMeleeHit.append( callbackFunction )
+}
+
+void function Melee_RemoveCallback_OnMeleeHit( void functionref( entity, entity, entity ) callbackFunction )
+{
+	Assert( callbacks_FileLevel.callbacks_OnMeleeHit.contains( callbackFunction ) )
+	callbacks_FileLevel.callbacks_OnMeleeHit.fastremovebyvalue( callbackFunction )
+}
+
+
+
+
+void function CodeCallback_OnMeleeAttackAnimEvent( entity attacker, entity meleeAttackWeapon, int impactTableOverride )
+{
+	Assert( IsValid( attacker ) )
+
+	if ( !attacker.PlayerMelee_IsAttackActive() )
+		return 
+
+	Assert( attacker.PlayerMelee_GetState() != PLAYER_MELEE_STATE_NONE )
+	Assert( !attacker.PlayerMelee_GetAttackHitEntity() )
+
+
+
+
+
+		if ( TitanSword_TryMultiAttack( attacker, meleeAttackWeapon, impactTableOverride ) )
+			return
+
+
+
+		if ( FightersGear_TryMultiAttack( attacker, meleeAttackWeapon, impactTableOverride ) )
+			return
+
+
+	foreach ( bool functionref( entity, entity, int ) callbackFunction in callbacks_FileLevel.callbacks_OnMeleeAttackAnimEvent )
+	{
+		if ( callbackFunction( attacker, meleeAttackWeapon, impactTableOverride ) )
+			return
+	}
+
+	float attackRange = meleeAttackWeapon.GetMeleeAttackRange()
+
+	
+	table legacyTraceResults = PlayerMelee_AttackTrace( attacker, attackRange, (bool function( entity attacker, entity target ) : (meleeAttackWeapon) {
+		return IsValidMeleeAttackTarget( attacker, null, meleeAttackWeapon, target )
+	}) )
+
+	Melee_Attack( attacker, meleeAttackWeapon, impactTableOverride, legacyTraceResults )
+}
+
+void function Melee_Attack( entity attacker, entity meleeAttackWeapon, int impactTableOverride, table legacyTraceResults )
+{
+	entity target                         = expect entity(legacyTraceResults.ent)
+	vector endPosition                    = expect vector(legacyTraceResults.position)
+	int surfaceProp                       = expect int(legacyTraceResults.surfaceProp)
+	int staticPropID                      = expect int(legacyTraceResults.staticPropID)
+	int impactEffectFlags                 = expect int(legacyTraceResults.impactEffectFlags)
+	int codeDamageType                    = expect int(legacyTraceResults.damageType)
+	vector startPosition                  = expect vector(legacyTraceResults.startPosition)
+	bool shouldHitForward                 = expect bool(legacyTraceResults.hitWithFlatTrace)
+	float attackRange                     = meleeAttackWeapon.GetMeleeAttackRange()
+	vector hitNormal                      = Normalize( startPosition - endPosition )
+	int meleeAttackWeaponImpactTableIndex = impactTableOverride >= 0 ? impactTableOverride : meleeAttackWeapon.GetImpactTableIndex()
+	string weaponClassName  = meleeAttackWeapon.GetWeaponClassName()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	if ( IsValid( target ) )
+	{
+		
+		
+
+		
+		if ( !attacker.PlayerMelee_IsAttackActive() )
+			return
+
+		
+		attacker.PlayerMelee_SetAttackHitEntity( target )
+		if ( !target.IsWorld() )
+			attacker.PlayerMelee_SetAttackRecoveryShouldBeQuick( true )
+
+		
+		if ( target.IsBreakableGlass() )
+		{
+
+
+
+		}
+		else
+		{
+			
+			bool targetIsEnemy  = IsEnemyTeam( attacker.GetTeam(), target.GetTeam() )
+			float severityScale = (targetIsEnemy ? MELEE_CONFIRMATION_SEVERITY_SCALE_WHEN_ENEMY : MELEE_CONFIRMATION_SEVERITY_SCALE_WHEN_NOT_ENEMY)
+			meleeAttackWeapon.DoMeleeHitConfirmation( severityScale )
+
+
+
+
+		}
+	}
+	else
+	{
+		
+		
+		
+		
+
+		vector impactEffectTraceBegin        = meleeAttackWeapon.GetAttackPosition()
+		vector impactEffectTraceEnd          = impactEffectTraceBegin + (attackRange * meleeAttackWeapon.GetAttackDirection())
+		int colGroup = GetConVarBool("melee_script_trace_player_movement_col_group") ? TRACE_COLLISION_GROUP_PLAYER_MOVEMENT : TRACE_COLLISION_GROUP_NONE
+		TraceResults impactEffectTraceResult = TraceLineHighDetail( impactEffectTraceBegin, impactEffectTraceEnd, attacker, TRACE_MASK_SHOT, colGroup, attacker )
+		if ( impactEffectTraceResult.hitEnt )
+		{
+			target = impactEffectTraceResult.hitEnt
+
+			
+			if ( target.IsPlayer() && IsEnemyTeam( attacker.GetTeam(), target.GetTeam() ) )
+				return
+
+			startPosition = impactEffectTraceBegin
+			endPosition = impactEffectTraceResult.endPos
+			hitNormal = impactEffectTraceResult.surfaceNormal
+			surfaceProp = impactEffectTraceResult.surfaceProp
+			staticPropID = impactEffectTraceResult.staticPropID
+
+
+
+		}
+	}
+
+	
+	
+	
+	
+
+	if ( IsValid( target ) )
+	{
+		attacker.DispatchImpactEffects( target, startPosition, endPosition, hitNormal, surfaceProp, staticPropID, codeDamageType, meleeAttackWeaponImpactTableIndex, attacker, impactEffectFlags )
+		foreach ( void functionref( entity, vector, vector, vector, int, int, int, int, entity, int ) callbackFunction in callbacks_FileLevel.callbacks_OnMeleeAttackPlayImpactEffects_ClientServer )
+		{
+			if ( callbackFunction( target, startPosition, endPosition, hitNormal, surfaceProp, staticPropID, codeDamageType, meleeAttackWeaponImpactTableIndex, attacker, impactEffectFlags ) )
+				return
+		}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	}
+
+	
+	if ( weaponClassName in file.weaponClassToMeleeWeaponInterface )
+	{
+		MeleeWeaponInterface meleeWeaponInterface = file.weaponClassToMeleeWeaponInterface[weaponClassName]
+		if ( IsValid( target ) )
+		{
+			if ( meleeWeaponInterface.callback_OnMeleeHit != null )
+			{
+				meleeWeaponInterface.callback_OnMeleeHit( attacker, target, meleeAttackWeapon )
+			}
+		}
+	}
+	
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+	if ( IsValid( target ) )
+	{
+		float  knockbackMagnitude	= meleeAttackWeapon.GetWeaponSettingFloat( eWeaponVar.melee_knockback_velocity_magnitude )
+		vector lookDirection		= attacker.GetViewForward()
+		if ( shouldHitForward )
+		{
+			lookDirection.z = 0
+			lookDirection = Normalize( lookDirection )
+		}
+		vector pushBackVelocity = knockbackMagnitude * lookDirection
+
+		
+		if ( target.IsBreachableGlass() )
+		{
+
+
+
+			if ( target.GetHealth() <=  BreachableGlass_GetMeleeDamage() ) 
+
+			{
+				if ( !attacker.IsOnGround() )
+				{
+					if ( !target.IsDynamicBreachableGlass() )
+					{
+						target.SetSolid( SOLID_NONE )
+					}
+
+					vector launch = Normalize( lookDirection ) * tuning.breachGlassBoost
+					launch.z = Clamp( launch.z, -60.0, 60.0 )
+					attacker.PlayerLaunch( launch, false )
+				}
+
+				pushBackVelocity = <0.0, 0.0, 0.0>
+			}
+		}
+		else if ( target.CanBeMeleed() )
+		{
+			if ( target.IsPlayer() || target.IsNPC() || target.IsPlayerDecoy() )
+			{
+				vector targetDirection = target.GetWorldSpaceCenter() - attacker.GetWorldSpaceCenter()
+				if ( DotProduct( lookDirection, targetDirection ) < 0 )
+				{
+					pushBackVelocity = -pushBackVelocity
+				}
+
+				if ( weaponClassName in file.weaponClassToMeleeWeaponInterface )
+				{
+					MeleeWeaponInterface meleeWeaponInterface = file.weaponClassToMeleeWeaponInterface[weaponClassName]
+					if ( meleeWeaponInterface.callback_GetCustomKnockbackForce != null )
+					{
+						pushBackVelocity = meleeWeaponInterface.callback_GetCustomKnockbackForce( meleeAttackWeapon, attacker, target, pushBackVelocity )
+					}
+				}
+
+				bool performStandardKnockback = true
+				if ( weaponClassName in file.weaponClassToMeleeWeaponInterface )
+				{
+					MeleeWeaponInterface meleeWeaponInterface = file.weaponClassToMeleeWeaponInterface[weaponClassName]
+					if ( meleeWeaponInterface.callback_PerformCustomVictimKnockback != null )
+					{
+						performStandardKnockback = !meleeWeaponInterface.callback_PerformCustomVictimKnockback( meleeAttackWeapon, attacker, target, pushBackVelocity )
+					}
+				}
+
+				
+				
+				else if ( TitanSword_VictimHitOverride( meleeAttackWeapon, attacker, target, pushBackVelocity ) )
+				{
+					performStandardKnockback = false
+				}
+
+
+				if ( performStandardKnockback )
+				{
+					if ( target.IsPlayer() )
+					{
+						float knockbackDuration = meleeAttackWeapon.GetWeaponSettingFloat( eWeaponVar.melee_knockback_duration )
+						if ( LengthSqr( pushBackVelocity ) > 0.0 && !target.ContextAction_IsBeingRevived() )
+						{
+							target.KnockBack( pushBackVelocity, knockbackDuration )
+						}
+					}
+
+
+
+
+
+
+
+				}
+			}
+
+			foreach ( void functionref( entity, entity, entity ) callbackFunction in callbacks_FileLevel.callbacks_OnMeleeHit )
+			{
+				callbackFunction( attacker, target, meleeAttackWeapon )
+			}
+		}
+
+		
+		attacker.Lunge_ClearTarget()
+
+		vector attackerKnockBackVelocity = -pushBackVelocity
+		bool isAttackingGround = false
+		const float GroundOffset = 10
+
+		isAttackingGround           = (endPosition.z - GroundOffset) <= attacker.GetOrigin().z
+
+		attackerKnockBackVelocity.z = 0.0
+		float attackerKnockbackReduction = 0.5
+		if ( attacker.HasPassive( ePassives.PAS_EXTRA_MELEE_KNOCKBACK ) && meleeAttackWeapon.HasMod( EXTRA_MELEE_KNOCKBACK_MOD ) )
+		{
+			attackerKnockbackReduction = meleeAttackWeapon.GetWeaponSettingFloat( eWeaponVar.melee_knockback_velocity_reduction_magnitude )
+		}
+
+		else if ( SnapBack_IsPlayerInFightersGear( attacker ) )
+		{
+			attackerKnockbackReduction = 1.0 - meleeAttackWeapon.GetWeaponSettingFloat( eWeaponVar.melee_knockback_velocity_reduction_magnitude )
+		}
+
+
+
+
+
+
+
+
+		attackerKnockBackVelocity *= attackerKnockbackReduction
+
+		float currentVelDotInKnockbackDir = -1.0
+		if ( LengthSqr( attackerKnockBackVelocity ) > 0.0 && !isAttackingGround )
+		{
+			vector currentVel = attacker.GetVelocity()
+			currentVelDotInKnockbackDir = DotProduct(Normalize(attackerKnockBackVelocity), Normalize(currentVel))
+
+			bool doKnockback = currentVelDotInKnockbackDir <= 0.0 
+			if ( doKnockback )
+			{
+				attacker.KnockBack( attackerKnockBackVelocity, 0.25 )
+			}
+		}
+
+
+#if DEV
+			const bool DEBUG_MELEE_KNOCKBACK = false
+			if ( DEBUG_MELEE_KNOCKBACK )
+			{
+				DebugDrawSphere( <endPosition.x, endPosition.y, endPosition.z - GroundOffset>, 2, <0, 100, 255>, false, 5.0 )
+				DebugDrawSphere( endPosition, 3, COLOR_RED, false, 5.0 )
+				DebugDrawSphere( attacker.GetOrigin(), 4, COLOR_GREEN, false, 5.0 )
+				DebugDrawArrow( attacker.GetOrigin(), endPosition, 3, <100, 255, 0>, false, 5.0 )
+
+				if( currentVelDotInKnockbackDir <= 0.0 )
+				{
+					printt("Melee knockback YES")
+				}
+				else
+				{
+					printt("Melee knockback NO - would have sped us up")
+				}
+
+				printt( "Melee knockback isAttackingGround: " + isAttackingGround + " endPosition.z: " + endPosition.z + " attackerOrigin.z: " + attacker.GetOrigin().z )
+			}
+#endif
+
+		attacker.GrappleDetach()
+	}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function ClientCodeCallback_ShowMeleePrompt( entity player )
+{
+	return false
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if DEV
+void function DEV_SetMenuHeirloomOverrideGUID( int guid )
+{
+	fileLevel.menuHeirloomOverrideGUID = guid
+}
+
+
+int function DEV_GetMenuHeirloomOverrideGUID()
+{
+	return fileLevel.menuHeirloomOverrideGUID
+}
+#endif

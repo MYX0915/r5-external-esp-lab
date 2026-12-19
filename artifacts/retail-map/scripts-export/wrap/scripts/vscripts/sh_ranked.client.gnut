@@ -1,0 +1,5560 @@
+global function Sh_Ranked_Init
+global function Sh_Ranked_ItemRegistrationInit
+global function GetCurrentRankedDivisionFromScoreAndLadderPosition
+global function GetCurrentRankedDivisionFromScore
+global function GetCurrentRankedDivisions
+global function GetNextRankedDivisionFromScore
+global function GetPlayerRankScore
+global function GetPrevSeasonPeakPlayerRankScore
+global function IsRankedInSeason
+global function GetRankedPersistenceData
+global function GetRankedGameData
+global function Ranked_ShouldShowRankedBadge
+global function Ranked_ShouldShowPreRankedBadge
+
+global function Ranked_EntryCostAdjustmentEnabled
+global function Ranked_ShowObitFeedRP
+global function Ranked_GetFairScoringMatchType
+global function Ranked_GetFairScoringMatchType_ForPlayer
+
+global function Ranked_GetFairScoringMatchType_ForTeam
+
+global function Ranked_GetSquadTierScore_FromRPData
+global function Ranked_GetSquadTierScore_ForPlayer
+global function Ranked_GetLobbyTier
+
+global function Ranked_GetSquadTierScore_ForTeam
+
+
+global function Ranked_GetConnectingTeammatesInfo
+global function Ranked_RemoveReplayDelayFromSquadTierScore
+
+
+
+global function Ranked_IsMatchOverForPlayer
+
+
+
+
+
+
+
+
+
+
+
+
+global function Ranked_GetRankedLevelRequirement
+global function Ranked_GetTiers
+global function Ranked_GetCostForEntry
+global function Ranked_GetDemotionPenaltyForScoreChange
+
+global function Ranked_GetRankedDivisionDataForTier
+global function Ranked_GetTierName
+global function Ranked_GetNextTierData
+global function Ranked_GetLadderPosition
+
+
+
+global function GetDemotionProtectionBuffer
+
+global function Ranked_PlayerInDemotionProtection
+global function Ranked_GetPlayerDemotionProtectionThreshold
+
+global function Ranked_GetHigherOfTwoTiers
+global function Ranked_PlayedGamesInPeriod
+global function Ranked_GetPlayedGamesInPeriod
+global function Ranked_IsValidHistoricalRankedPeriodGUID
+global function Ranked_GetHistoricalRankScore
+global function Ranked_GetHistoricalFirstSplitRankScore
+global function Ranked_GetHistoricalRankedDivisionFromScore
+global function Ranked_GetHighestHistoricalRankedTierData 
+global function Ranked_GetHistoricalRankedDivisionFromScoreAndLadderPosition
+global function Ranked_GetHistoricalRankedTiers
+global function Ranked_GetHistoricalLadderPosition
+global function Ranked_GetHistoricalLadderOnlyDivision
+global function Ranked_GetNewDivisionForNewSeasonOrSplitReset
+global function Ranked_PeriodHasLadderOnlyDivision
+global function Ranked_UpdateEHIRankScore
+global function Ranked_UpdateEHIRankedLadderPosition
+global function Ranked_GetNumPlayersOnLadder
+global function Ranked_UpdateEHIRankScorePrevSeason
+global function Ranked_UpdateEHIRankedLadderPositionPrevSeason
+global function Ranked_GetStryderLadderNameForLatestRankedPeriod
+global function SharedRanked_CompareDivision
+global function SharedRanked_GetEmblemDisplayModeFromEmblemText
+global function SharedRanked_GetNumPlayerOnLaddersOverridePlaylistVar
+global function Ranked_PlayerDeservesRewardsInPeriod
+global function Ranked_GetXProgMergedPersistenceData
+
+global function Ranked_GetCurrentActiveRankedPeriod
+global function Ranked_GetCurrentPeriodGUIDString
+global function Ranked_GetAllRanked2Pt0Periods
+global function Ranked_GetSeasonForRanked2Pt0Period
+global function Ranked_GetAllRankedPeriodsInAscendingChronologicalOrder
+global function Ranked_HasActiveLadderOnlyDivision
+global function Ranked_GetActiveLadderOnlyDivisionData
+global function Ranked_GetRankedV2SplitStatus
+global function Ranked_GetRankedV2Sibling
+
+global function Ranked_GetSoloQueueRankScoreThreshold
+
+
+
+#if DEV
+global function DEV_Ranked_SetSoloQueueRankScoreThresholdOverride
+#endif
+
+
+global function RankedAccessLevelExp_IsEnabled
+global function RankedAccessLevelExp_GetAssignedExperiment
+global function RankedAccessLevelExp_GetRankedAccessLevel
+global function RankedAccessLevelExp_FabricateRankedUnlockTokenReward
+
+
+
+
+
+
+
+global function Ranked_IsPlayerAbandoning
+global function SharedRanked_DidPlayerEverHaveAFullTeam
+global function SharedRanked_GetAbandonPenaltyLength
+
+
+
+global function Ranked_GetHistoricalRankScoreAcrossSplitsForPlayer
+global function Ranked_GetHistoricalRankedPersistenceData
+global function Ranked_RankedPartyMaxTierDifferential
+global function Ranked_RankedPartyMaxTierDifferentialDisplay
+global function Ranked_ShowRankedSummary
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global function CodeCallback_MatchSkill_CachePlayerName
+
+
+global function Ranked_GetCurrentRankedPeriodEndTimeWithRumble
+
+global function Ranked_IsRankedV2FirstSplit
+global function Ranked_IsRankedV2SecondSplit
+global function Ranked_IsDisablePointGain
+global function Ranked_IsPastRankedSeasonEndDate
+global function Ranked_GetCurrentRankedPeriodEndTime
+global function Ranked_GetCurrentRankedPeriodStartTime
+global function Ranked_GetCurrentRankedPeriodLockTime
+
+
+
+
+
+
+
+
+
+
+global function Ranked_MeetRankedRequirement
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global function Ranked_RankedPeriodHasPlayerEvaluation
+global function IsPostS25RankedPeriod
+
+
+
+
+
+
+global const int SHARED_RANKED_LEVEL_REQUIREMENT = (20 - 1) 
+global const int RANKED_ACCESS_LEVEL_EXPERIMENT_LEVEL_15 = 14
+global const int RANKED_ACCESS_LEVEL_EXPERIMENT_LEVEL_10 = 9
+
+global const int SHARED_RANKED_NUM_ABANDON_FORGIVENESS_GAMES = 3
+global const int RANKED_RESET_DIVISION_COUNT = 6 
+global const int RANKED_RESET_DIVISION_FLOOR = 4 
+global const int RANKED_MIN_TIER = 4
+
+global const int SHARED_RANKED_ROOKIE_FLOOR_VALUE = 1
+global const int SHARED_RANKED_INVALID_RANK_SCORE = -1
+global const int SHARED_RANKED_INVALID_LADDER_POSITION = -1
+global const int SHARED_RANKED_NOT_INITIALIZED_LADDER_POSITION = -2
+
+
+
+
+
+global const string RANKED_SEASON_02_GUIDSTRING = "SAID00747315762" 
+global const string RANKED_SEASON_03_GUIDSTRING = "SAID00091805734" 
+global const string RANKED_SEASON_04_GUIDSTRING = "SAID00609587000" 
+global const string RANKED_SEASON_05_GUIDSTRING = "SAID00638209737" 
+global const string RANKED_SEASON_10_GUIDSTRING = "SAID01091892544" 
+global const string RANKED_SEASON_13_GUIDSTRING = "SAID02144147554" 
+global const string RANKED_SEASON_15_GUIDSTRING = "SAID00102643758" 
+global const string RANKED_SEASON_16_GUIDSTRING = "SAID02005235415" 
+
+global const string RANKED_2PT0_PERIOD_17_GUIDSTRING = "SAID01711148254" 
+global const string RANKED_2PT0_PERIOD_19_GUIDSTRING = "SAID01234567890" 
+
+global const string RANKED_DEV_SEASON_1_SPLIT_1_GUIDSTRING = "SAID00398719079"
+
+global const int SEASON_25_GUID = 1353540285
+
+
+const string RANKED_2PT0_PERIOD_20_SPLIT_2_GUIDSTRING = "SAID01350373342"
+
+global const int RANKED_2PT0_NON_SPLIT = 0
+global const int RANKED_2PT0_SPLIT1 = 1
+global const int RANKED_2PT0_SPLIT2 = 2
+global const string RANKED_V2_SPLIT2_START_TIME_POSTFIX = "_split2_start_time"
+global const string RANKED_V2_SPLIT2_START_TIME_FIELD_NAME = "split2StartTime"
+
+global const int DEMOTION_BUFFER_MAX = 3
+
+global const asset RANKED_PLACEMENT_BADGE = $"ui/ranked_badge_placement.rpak"
+global const asset RANKED_PLACEMENT_ICON = $"ui_image/rui/menu/ranked/rank_emblem_placement.rpak"
+global const asset RANKED_PLACEMENT_LEVEL_UP_BADGE = $"ui/rank_emblem_rank_up_anim_placement.rpak"
+
+global const string RANKED_LAST_INITIALIZED_PERIOD_GUID_VAR_NAME = "lastInitializedRankedPeriodGUID"
+global const string RANKED_CURRENT_SCORE_PERSISTENCE_VAR_NAME = "currentRankedScore"
+global const string RANKED_PROVISIONAL_MATCH_COUNT_PERSISTENCE_VAR_NAME = "rankedProvisionalMatchesCompleted"
+global const string RANKED_PROVISIONAL_MATCH_HAS_PROGRESSED_OUT_PERSISTENCE_VAR_NAME = "rankedHasProgressedOutOfProvisional"
+global const string RANKED_PROVISIONAL_MATCH_CONVAR_KILL_SWITCH = "ranked_disable_placement_matches"
+global const string RANKED_ENABLE_2PT0_CROSS_SPLIT_REWARD = "ranked_enable_2pt0_cross_split_reward"
+global const string RANKED_TOP_5_STREAK_PERSISTENCE_VAR_NAME = "rankedTop5StreakCount"
+global const string RANKED_SEASON_GAMES_COMPLETED_PERSISTENCE_VAR_NAME = "rankedSeasonGamesCompleted"
+global const string RANKED_CAREER_GAMES_COMPLETED_PERSISTENCE_VAR_NAME = "rankedCareerGamesCompleted"
+global const string RANKED_PROVISONAL_MATCH_RESULTS = "rankedProvisionalMatchScores"
+global const string RANKED_PROVISONAL_MATCH_RESULTS_FORMAT_STRINGS = RANKED_PROVISONAL_MATCH_RESULTS + "[%s]"
+global const string RANKED_SHOW_RANKED_SUMMARY_PERSISTENCE_VAR_NAME = "showRankedSummary"
+
+
+
+
+global const string RANKED_ACCESS_STATE_PERSISTENCE_VAR_NAME = "rankedAccessState"
+
+global const string RANKED_ENABLE_NON_RANKED_SCORE_POSITION = "ranked_enable_non_ranked_score_position"
+global const string RANKED_CHAMPION_TRAILS_ENABLED = "ranked_champion_trails_enabled"
+global const string RANKED_REWARD_HAS_MIN_MATCH_REQUIREMENT = "ranked_reward_has_min_match_requirement"
+global const int RANKED_REWARD_MIN_MATCH_COUNT = 25
+global const string LAST_RANKED_PERIOD_WITHOUT_PLAYER_EVALUATION = "SAID00596849492"
+
+const array< string > XPROG_MERGED_PLATFORM_PERSISTENCE_FIELDS = [
+	RANKED_CURRENT_SCORE_PERSISTENCE_VAR_NAME,
+	RANKED_PROVISIONAL_MATCH_COUNT_PERSISTENCE_VAR_NAME,
+	RANKED_PROVISIONAL_MATCH_HAS_PROGRESSED_OUT_PERSISTENCE_VAR_NAME,
+	RANKED_SHOW_RANKED_SUMMARY_PERSISTENCE_VAR_NAME,
+	RANKED_TOP_5_STREAK_PERSISTENCE_VAR_NAME,
+	RANKED_PROVISONAL_MATCH_RESULTS + "[0]",
+	RANKED_PROVISONAL_MATCH_RESULTS + "[1]",
+	RANKED_PROVISONAL_MATCH_RESULTS + "[2]",
+	RANKED_PROVISONAL_MATCH_RESULTS + "[3]",
+	RANKED_PROVISONAL_MATCH_RESULTS + "[4]",
+	RANKED_PROVISONAL_MATCH_RESULTS + "[5]",
+	RANKED_PROVISONAL_MATCH_RESULTS + "[6]",
+	RANKED_PROVISONAL_MATCH_RESULTS + "[7]",
+	RANKED_PROVISONAL_MATCH_RESULTS + "[8]",
+	RANKED_PROVISONAL_MATCH_RESULTS + "[9]",
+	RANKED_SEASON_GAMES_COMPLETED_PERSISTENCE_VAR_NAME,
+	RANKED_CAREER_GAMES_COMPLETED_PERSISTENCE_VAR_NAME,
+]
+
+global const string XPROG_PERSISTENCE_RANKED_STRUCT_NAME = "xProgRanked"
+global const string XPROG_PERSISTENCE_PREFIX_FORMAT_STRING = XPROG_PERSISTENCE_MERGED_PLAT_STRUCT_NAME + "[ %s ]." + XPROG_PERSISTENCE_RANKED_STRUCT_NAME + "." 
+global const string XPROG_PERSISTENCE_FORMAT_STRING = XPROG_PERSISTENCE_PREFIX_FORMAT_STRING + "%s" 
+
+
+global const string RANKED_IGNORE_MAX_TIER_DIFFERENTIAL_PLAYLIST_VAR = "ranked_ignore_party_rank_difference"
+global const string RANKED_PARTY_IGNORE_MAX_TIER_DIFFERENTIAL_PLAYLIST_VAR = "ranked_ignore_full_party_rank_difference"
+
+global const string RANKED_DEV_PLAYTEST_PLAYLIST_VAR = "ranked_dev_playtest"
+global const string RANKED_SOLO_QUEUE_RANK_SCORE_THRESHOLD_PLAYLIST_VAR = "ranked_solo_queue_rank_score_threshold"
+const string RANKED_PARTY_MAX_TIER_DIFFERENTIAL_PLAYLIST_VAR = "ranked_party_max_tier_differential"
+const string RANKED_LOOKUP_MASTERS_LADDER_POSITION_ONCONNECT_VAR = "ranked_lookup_masters_ladder_position_onconnect"
+const int RANKED_PARTY_MAX_TIER_DIFFERENTIAL = 3
+global const int MAX_TEAM_SIZE = 3
+
+global const float RANKED_LEAVER_PENALTY_TIME_LIMIT_SEC = 60.0
+
+
+
+
+
+
+#if DEV
+const bool FAIR_SCORING_DEBUG = false
+#endif
+
+
+#if DEV
+bool DEV_RANK_DISTRIBUTION_DEBUG = false
+#endif
+
+
+global const TUTORIAL_WHY_PLAY_RANKED = "tutorial_why_play_ranked"
+
+
+const string RANKED_ACCESS_LEVEL_EXP_CONVAR_KILLSWITCH = "ranked_access_level_exp_disabled"
+
+const array<string> RANKED_2PT0_PERSISTENCE_FIELDS = [
+	RANKED_CURRENT_SCORE_PERSISTENCE_VAR_NAME,
+	"highestRankedScore",
+	"endSeriesLadderPosition",
+	"rewardSeq",
+]
+
+global enum emblemDisplayMode 
+{
+	DISPLAY_DIVISION,
+	DISPLAY_RP,
+	DISPLAY_LADDER_POSITION,
+	NONE,
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global enum eRankedAccessState
+{
+	UNINITIALIZED = 0,
+	UNDER_LEVELED = 1,
+	HAVE_ACCESS = 2
+}
+
+
+global enum eRankedAccessLevelExperiment
+{
+	NONE = 0,
+	CONTROL = 1,
+	LEVEL_15 = 2,
+}
+
+global enum eRankedAccessLevelExperimentInitializationStage
+{
+	NONE = 0,
+	PRE_INITIALIZATION = 1,
+}
+
+
+global enum eFairScoringMatchType
+{
+	INVALID = 0,
+	STANDARD = 1,
+	CHALLENGER = 2,
+	GOLIATH = 3,
+}
+
+
+global enum eRankedTierIndex
+{
+	ROOKIE_RANK_IDX = 0,
+	BRONZE_RANK_IDX = 1,
+	SILVER_RANK_IDX = 2,
+	GOLD_RANK_IDX = 3
+	PLATINUM_RANK_IDX = 4,
+	DIAMOND_RANK_IDX = 5,
+	MASTER_RANK_IDX = 6,
+	PREDATOR_RANK_IDX = 7
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global const array<string> DIVISION_ORDERING_BY_LOC_KEY =
+[
+	"#RANKED_DIVISION_ROOKIE_IV",
+	"#RANKED_DIVISION_ROOKIE_III",
+	"#RANKED_DIVISION_ROOKIE_II",
+	"#RANKED_DIVISION_ROOKIE_I",
+	"#RANKED_DIVISION_BRONZE_IV",
+	"#RANKED_DIVISION_BRONZE_III",
+	"#RANKED_DIVISION_BRONZE_II",
+	"#RANKED_DIVISION_BRONZE_I",
+	"#RANKED_DIVISION_SILVER_IV",
+	"#RANKED_DIVISION_SILVER_III",
+	"#RANKED_DIVISION_SILVER_II",
+	"#RANKED_DIVISION_SILVER_I",
+	"#RANKED_DIVISION_GOLD_IV",
+	"#RANKED_DIVISION_GOLD_III",
+	"#RANKED_DIVISION_GOLD_II",
+	"#RANKED_DIVISION_GOLD_I",
+	"#RANKED_DIVISION_PLATINUM_IV",
+	"#RANKED_DIVISION_PLATINUM_III",
+	"#RANKED_DIVISION_PLATINUM_II",
+	"#RANKED_DIVISION_PLATINUM_I",
+
+
+
+
+
+
+	"#RANKED_DIVISION_DIAMOND_IV",
+	"#RANKED_DIVISION_DIAMOND_III",
+	"#RANKED_DIVISION_DIAMOND_II",
+	"#RANKED_DIVISION_DIAMOND_I",
+	"#RANKED_DIVISION_MASTER",
+	"#RANKED_DIVISION_APEX_PREDATOR"
+]
+
+global const array<string> TIER_ORDERING_BY_LOC_KEY =
+[
+	"#RANKED_TIER_ROOKIE",
+	"#RANKED_TIER_BRONZE",
+	"#RANKED_TIER_SILVER",
+	"#RANKED_TIER_GOLD",
+	"#RANKED_TIER_PLATINUM",
+
+
+
+	"#RANKED_TIER_DIAMOND",
+	"#RANKED_TIER_MASTER",
+	"#RANKED_TIER_APEX_PREDATOR"
+]
+
+
+global struct SharedRankedReward
+{
+	string previewName
+	bool   previewIconShowBox
+	asset  previewIcon
+	asset  previewImage
+	asset  rewardAsset
+}
+
+
+global struct RankedConnectingPlayerInfo
+{
+	string nucID = ""
+	string name = ""
+	int rp = 0
+	int ladderScore = 0
+}
+
+
+global struct SharedRankedTierData
+{
+	string                    name
+	int                       scoreMin
+	int                       index
+	asset                     icon
+
+
+
+	asset					  ladderIcon
+	asset                     iconRuiAsset
+	asset                     bgImage
+	asset					  glowImage
+	asset                     levelUpRuiAsset
+	asset					  promotionalMetallicImage
+	asset					  iconSimple
+	int                       entryCost = 9999999
+
+	int						  demotionProtectionThreshold = -1
+
+	int 					  maxProtection
+	int 					  minProtection
+	bool					  allowsDemotion = true
+	bool					  isTopEnd = false
+	int						  lpDecayAmount = 1000
+	string                    promotionAnnouncement
+	bool                      isLadderOnlyTier = false
+
+
+
+	array<SharedRankedReward> rewards
+	
+}
+
+
+global struct SharedRankedDivisionData
+{
+	string                divisionName
+	string                emblemText
+	SharedRankedTierData& tier
+	int                   scoreMin
+	int                   index
+	int                   emblemDisplayMode = emblemDisplayMode.DISPLAY_DIVISION
+	bool                  isLadderOnlyDivision = false
+	int 				  divisionEntryCost
+}
+
+
+struct RankedResetStruct
+{
+	string previousDivisionName
+	string currentDivisionName
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+struct
+{
+	bool                                               initialized = false
+	bool                                               itemRegistrationInitialized = false
+	array<SharedRankedTierData>                        rankedTiers
+	array<SharedRankedDivisionData>                    rankedDivisions
+	SharedRankedDivisionData ornull                    ladderOnlyDivision = null
+	int                                                numPlayersOnLadder = 0
+	table<string, int >                          	   historicalNumPlayersOnLadder
+	table<string, SharedRankedDivisionData >           historicalLadderOnlyDivision
+	table< string, array < SharedRankedTierData > >    historicalRankedTiers
+	table< string, array< SharedRankedDivisionData > > historicalRankedDivisions
+
+
+
+
+
+	SharedRankedDivisionData& topRankedDivisionData
+
+	table<string, string > stryderLadderNameToPeriodGUIDStringTable
+
+
+
+
+
+
+
+
+
+	array<ItemFlavor> allRanked2Pt0Periods
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if DEV
+		int rankedSoloQueueRankScoreThresholdOverride = -1
+#endif
+
+
+
+
+
+
+
+
+
+		array< RankedConnectingPlayerInfo > connectingTeammatesInfo
+
+
+
+#if DEV
+
+		table<int, int> devTestMap
+
+#endif
+
+
+
+
+} file
+
+struct
+{
+	bool highSkillKillAdjustmentsEnabled = true
+
+
+	bool entryCostAdjustmentEnabled = true
+	int fairScoringRankThreshold = 2
+	bool lobbyTierUsesAvg = false
+
+	bool showObitFeedRP = true
+	int obitPlacementRPUpdateMax = 64 
+	int obitKPUpdateMax = 128 
+
+	bool showTeammateDataEarly = true
+
+	bool updateSquadTierWhenDownTeammates = true
+
+	bool showSkydiveAnnouncement = true
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+} tuning
+
+void function Sh_Ranked_Init()
+{
+	
+
+	if ( !file.initialized ) 
+	{
+		
+		Sh_RankedScoring_Init()
+
+
+
+		RegisterSignal( "Ranked_NotifyRankedPeriodScoreChanged" )
+		file.initialized = true
+
+		RegisterTuningStruct( "tuning", "ranked_" )
+	}
+
+
+		Sh_RankedTrials_Init() 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		Remote_RegisterServerFunction( "ClientCallback_SetLastRankedResetAcknowledgmentGUID", "int", INT_MIN, INT_MAX  )
+		Remote_RegisterServerFunction( "ClientCallback_rankedPeriodRewardAcknowledged" )
+
+		Remote_RegisterUIFunction( "ServerToUI_Ranked_NotifyRankedPeriodScoreChanged" ) 
+
+		Remote_RegisterClientFunction ( "ServerToClient_Ranked_UpdatePlayerPrevRankedScore" , "entity", "int", -1, INT_MAX )
+		Remote_RegisterClientFunction ( "ServerToClient_Ranked_UpdatePlayerPrevLadderPos" , "entity", "int", -1, INT_MAX )
+
+
+
+
+
+
+
+
+
+
+
+
+
+		
+		if ( !GameModeVariant_IsActive( eGameModeVariants.SURVIVAL_RANKED ) )
+			return
+
+
+		if ( Ranked_ShowObitFeedRP() )
+		{
+			Remote_RegisterClientFunction( "ServerToClient_Ranked_PlacementUpdated_UpdateRP", "int", -1, MAX_TEAMS + 2, "int", 0, tuning.obitPlacementRPUpdateMax, "int", 0, tuning.obitKPUpdateMax )
+		}
+
+		if ( tuning.showSkydiveAnnouncement )
+		{
+			Remote_RegisterClientFunction( "ServertoClient_Ranked_AnnounceFairScoringMatchType" )
+		}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+
+
+void function Sh_Ranked_ItemRegistrationInit()
+{
+
+
+
+
+	AddCallback_RegisterRootItemFlavors( RegisterRanked2Pt0Periods )
+	AddCallback_OnPreAllItemFlavorsRegistered( RankedTrials_RegisterAllRankedTrials )
+
+
+
+
+
+
+
+
+
+	
+	if ( !file.itemRegistrationInitialized ) 
+	{
+
+
+
+
+		AddCallback_OnItemFlavorRegistered( eItemType.calevent_rankedperiod, OnRankedPeriodRegistered )
+		AddCallback_OnItemFlavorRegistered( eItemType.ranked_2pt0_period, OnRankedPeriodRegistered )
+		AddCallbackOrMaybeCallNow_OnAllItemFlavorsRegistered( Ranked_AllItemFlavorsRegistered )
+		file.itemRegistrationInitialized = true
+	}
+}
+
+void function RegisterRanked2Pt0Periods()
+{
+
+
+
+	foreach ( asset rp2pt0 in GetBaseItemFlavorsFromArray( "ranked2Pt0Periods" ) )
+	{
+		if ( rp2pt0 == $"" )
+			continue
+
+		ItemFlavor ornull rp2Pt0Flavor = RegisterItemFlavorFromSettingsAsset( rp2pt0 )
+		if ( rp2Pt0Flavor == null )
+			printt( "Failed to register ItemFlavor from Settings Asset ", rp2pt0 )
+		else
+		{
+#if DEV
+			ItemFlavor rankedPeriod    = expect ItemFlavor( rp2Pt0Flavor )
+			if ( Ranked_IsRankedV2SecondSplit( rankedPeriod ) )
+			{
+				var settingsBlock          = ItemFlavor_GetSettingsBlock( rankedPeriod )
+				string split2StartTime = GetSettingsBlockString( settingsBlock, RANKED_V2_SPLIT2_START_TIME_FIELD_NAME )
+				Assert( DateTimeStringToUnixTimestamp( split2StartTime ) != null, "Ranked 2.0 second split must have " + RANKED_V2_SPLIT2_START_TIME_FIELD_NAME )
+			}
+#endif
+			file.allRanked2Pt0Periods.append( expect ItemFlavor( rp2Pt0Flavor ) )
+		}
+	}
+}
+
+
+void function OnRankedPeriodRegistered( ItemFlavor rp )
+{
+	array< SharedRankedTierData > tierData
+	array< SharedRankedDivisionData  > divisionData
+
+	foreach ( var tierBlock in IterateSettingsAssetArray( ItemFlavor_GetAsset( rp ), "tiers" ) )
+	{
+		SharedRankedTierData tier
+		tier.name                  = GetSettingsBlockString( tierBlock, "name" )
+		tier.entryCost             = GetSettingsBlockInt( tierBlock, "entryCost" )
+		tier.maxProtection         = GetSettingsBlockInt( tierBlock, "maxProtection" )
+		tier.minProtection         = GetSettingsBlockInt( tierBlock, "minProtection" )
+		tier.allowsDemotion        = GetSettingsBlockBool( tierBlock, "allowsDemotion" )
+		tier.icon                  = GetSettingsBlockAsset( tierBlock, "icon" )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		tier.bgImage               = GetSettingsBlockAsset( tierBlock, "bgImage" )
+		tier.ladderIcon			   = GetSettingsBlockAsset( tierBlock, "ladderIcon" )
+		if ( ItemFlavor_GetType( rp ) == eItemType.ranked_2pt0_period )
+		{
+			tier.glowImage			   = GetSettingsBlockAsset( tierBlock, "glowImage" )
+			tier.isTopEnd			   = GetSettingsBlockBool( tierBlock, "isTopEnd" )
+			tier.promotionalMetallicImage = GetSettingsBlockAsset( tierBlock, "promotionalMetallicImage" )
+			tier.iconSimple 		   = GetSettingsBlockAsset( tierBlock, "iconSimple" )
+		}
+		tier.levelUpRuiAsset       = GetSettingsBlockStringAsAsset( tierBlock, "levelUpRuiAsset" )
+		tier.iconRuiAsset          = GetSettingsBlockStringAsAsset( tierBlock, "iconRuiAsset" )
+		tier.promotionAnnouncement = string( GetSettingsBlockStringAsAsset( tierBlock, "promotionAnnouncement" ) )
+
+		tier.scoreMin = 99999999
+		foreach ( var divBlock in IterateSettingsArray( GetSettingsBlockArray( tierBlock, "divisions" ) ) )
+		{
+			SharedRankedDivisionData data
+			data.divisionName      = GetSettingsBlockString( divBlock, "name" )
+			data.emblemText        = GetSettingsBlockString( divBlock, "emblemText" )
+			data.scoreMin          = GetSettingsBlockInt( divBlock, "scoreMin" )
+			data.divisionEntryCost = GetSettingsBlockInt ( divBlock, "divisionEntryCost")
+
+
+
+			data.emblemDisplayMode = SharedRanked_GetEmblemDisplayModeFromEmblemText( data.emblemText )
+			data.tier              = tier
+
+			if ( data.scoreMin < tier.scoreMin )
+				tier.scoreMin = data.scoreMin
+
+			divisionData.append( data )
+		}
+
+		foreach ( var rewardBlock in IterateSettingsArray( GetSettingsBlockArray( tierBlock, "rewards" ) ) )
+		{
+			SharedRankedReward data
+			data.previewName        = GetSettingsBlockString( rewardBlock, "previewName" )
+			data.previewIcon        = GetSettingsBlockAsset( rewardBlock, "previewIcon" )
+			data.previewIconShowBox = GetSettingsBlockBool( rewardBlock, "previewIconShowBox" )
+			data.previewImage       = GetSettingsBlockAsset( rewardBlock, "previewImage" )
+			data.rewardAsset        = GetSettingsBlockAsset( rewardBlock, "flavor" )
+
+			tier.rewards.append( data )
+		}
+
+		tier.index = tierData.len()
+
+
+
+
+
+
+		tierData.append( tier )
+		Assert ( TIER_ORDERING_BY_LOC_KEY.contains(tier.name) , "Tier Name : " + tier.name + " is not found in TIER_ORDERING_BY_LOC_KEY." )
+	}
+
+	
+	for ( int i = 0; i < tierData.len(); i++ )
+	{
+		tierData[i].isTopEnd = GetPlaylistVarBool( "defaults", "ranked_tier_isTopEnd_" + i, tierData[i].isTopEnd )
+	}
+
+	divisionData.sort( SharedRanked_CompareDivision )
+	for ( int i = 0; i < divisionData.len(); i++ )
+	{
+		SharedRankedDivisionData data = divisionData[i]
+		data.index = i
+
+		Assert ( DIVISION_ORDERING_BY_LOC_KEY.contains(divisionData[i].divisionName) , "Divionsion name: " + divisionData[i].divisionName + " is not found in DIVISION_ORDERING_BY_LOC_KEY.")		
+		divisionData[i].divisionEntryCost = GetCurrentPlaylistVarInt ( "ranked_division_entry_cost_" + i , divisionData[i].divisionEntryCost )
+
+		SharedRankedTierData tier = divisionData[i].tier
+		if ( tier.allowsDemotion && divisionData[i].divisionEntryCost > 0 && tier.demotionProtectionThreshold == -1 )
+		{		
+			tier.demotionProtectionThreshold = tier.scoreMin + divisionData[i].divisionEntryCost + Ranked_GetFairScoringEntryCostForMatchType_Adjustment( eFairScoringMatchType.GOLIATH, divisionData[i].divisionEntryCost )
+		}
+
+	}
+
+	int ladderOnlyTiers = 0
+
+	foreach ( var tierBlock in IterateSettingsAssetArray( ItemFlavor_GetAsset( rp ), "ladderOnlyTier" ) ) 
+	{
+		Assert( ladderOnlyTiers == 0 ) 
+		++ladderOnlyTiers
+
+		SharedRankedTierData ladderOnlyTier
+		ladderOnlyTier.name                  = GetSettingsBlockString( tierBlock, "name" )
+		ladderOnlyTier.entryCost             = GetSettingsBlockInt( tierBlock, "entryCost" )
+		ladderOnlyTier.icon                  = GetSettingsBlockAsset( tierBlock, "icon" )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		ladderOnlyTier.ladderIcon			 = GetSettingsBlockAsset( tierBlock, "ladderIcon" )
+		ladderOnlyTier.bgImage               = GetSettingsBlockAsset( tierBlock, "bgImage" )
+		if ( ItemFlavor_GetType( rp ) == eItemType.ranked_2pt0_period )
+		{
+			ladderOnlyTier.isTopEnd				 = GetSettingsBlockBool( tierBlock, "isTopEnd" )
+			ladderOnlyTier.glowImage			 = GetSettingsBlockAsset( tierBlock, "glowImage" )
+			ladderOnlyTier.promotionalMetallicImage = GetSettingsBlockAsset( tierBlock, "promotionalMetallicImage" )
+			ladderOnlyTier.iconSimple 		   	 = GetSettingsBlockAsset( tierBlock, "iconSimple" )
+		}
+		ladderOnlyTier.levelUpRuiAsset       = GetSettingsBlockStringAsAsset( tierBlock, "levelUpRuiAsset" )
+		ladderOnlyTier.iconRuiAsset          = GetSettingsBlockStringAsAsset( tierBlock, "iconRuiAsset" )
+		ladderOnlyTier.promotionAnnouncement = string( GetSettingsBlockStringAsAsset( tierBlock, "promotionAnnouncement" ) )
+		ladderOnlyTier.isLadderOnlyTier      = true
+		ladderOnlyTier.index                 = tierData.len()
+
+		int ladderOnlyDivisions = 0
+
+		string rpGUIDString = ItemFlavor_GetGUIDString( rp )
+
+		foreach ( var divBlock in IterateSettingsArray( GetSettingsBlockArray( tierBlock, "divisions" ) ) )
+		{
+			Assert( ladderOnlyDivisions == 0 ) 
+			++ladderOnlyDivisions
+
+			SharedRankedDivisionData data
+			data.divisionName         = GetSettingsBlockString( divBlock, "name" )
+			data.emblemText           = GetSettingsBlockString( divBlock, "emblemText" )
+			data.scoreMin             = GetSettingsBlockInt( divBlock, "scoreMin" )
+			data.divisionEntryCost    = GetSettingsBlockInt( divBlock, "divisionEntryCost" )
+
+
+
+			data.emblemDisplayMode    = SharedRanked_GetEmblemDisplayModeFromEmblemText( data.emblemText )
+			Assert( data.emblemDisplayMode == emblemDisplayMode.DISPLAY_LADDER_POSITION )
+			data.tier                 = ladderOnlyTier
+			data.isLadderOnlyDivision = true
+			data.index                = divisionData.len()
+			ladderOnlyTier.scoreMin   = data.scoreMin
+
+
+			file.historicalNumPlayersOnLadder[ rpGUIDString ]  <- GetSettingsBlockInt( divBlock, "numPlayersOnLadder" )
+			file.historicalLadderOnlyDivision[ rpGUIDString  ] <- data
+		}
+
+		Assert( ladderOnlyDivisions == 1 ) 
+
+		foreach ( var rewardBlock in IterateSettingsArray( GetSettingsBlockArray( tierBlock, "rewards" ) ) )
+		{
+			SharedRankedReward data
+			data.previewName        = GetSettingsBlockString( rewardBlock, "previewName" )
+			data.previewIcon        = GetSettingsBlockAsset( rewardBlock, "previewIcon" )
+			data.previewIconShowBox = GetSettingsBlockBool( rewardBlock, "previewIconShowBox" )
+			data.previewImage       = GetSettingsBlockAsset( rewardBlock, "previewImage" )
+			data.rewardAsset        = GetSettingsBlockAsset( rewardBlock, "flavor" )
+
+			ladderOnlyTier.rewards.append( data )
+		}
+	}
+
+	string rankedPeriodGUID = ItemFlavor_GetGUIDString( rp )
+	file.historicalRankedTiers[ rankedPeriodGUID ] <- tierData
+	file.historicalRankedDivisions[ rankedPeriodGUID ] <- divisionData
+
+	if ( SharedRankedPeriod_HasSplits( rp ) )
+	{
+		string stryderFirstSplitLadderName = Ranked_GetStryderLadderNameForHistoricalRankedPeriod( rp, true )
+		file.stryderLadderNameToPeriodGUIDStringTable[ stryderFirstSplitLadderName ] <- rankedPeriodGUID
+		string stryderSecondSplitLadderName = Ranked_GetStryderLadderNameForHistoricalRankedPeriod( rp, false )
+		file.stryderLadderNameToPeriodGUIDStringTable[ stryderSecondSplitLadderName ] <- rankedPeriodGUID
+	}
+	else
+	{
+		string stryderLadderName = Ranked_GetStryderLadderNameForHistoricalRankedPeriod( rp, false )
+		file.stryderLadderNameToPeriodGUIDStringTable[ stryderLadderName ] <- rankedPeriodGUID
+	}
+}
+
+ItemFlavor ornull function Ranked_GetCurrentActiveRankedPeriod( bool ignoreEmptyServerUpdate = false )
+{
+	string currentPeriodGUIDString = Ranked_GetCurrentPeriodGUIDString( ignoreEmptyServerUpdate )
+	int currentPeriodGUID = ConvertItemFlavorGUIDStringToGUID( currentPeriodGUIDString )
+	if ( IsValidItemFlavorGUID( currentPeriodGUID ) )
+		return GetItemFlavorByGUID( currentPeriodGUID )
+
+	return null
+}
+
+const string CURRENT_RANKED_PERIOD_GUID_CONVAR = "ranked_current_period_guidstring"
+string function Ranked_GetCurrentPeriodGUIDString( bool ignoreEmptyServerUpdate = false )
+{
+
+
+
+
+	return GetConVarString( CURRENT_RANKED_PERIOD_GUID_CONVAR )
+}
+
+
+array<ItemFlavor> function Ranked_GetAllRankedPeriodsInAscendingChronologicalOrder()
+{
+	array<ItemFlavor> rankedPeriodList = clone( GetAllRankedPeriodCalEventFlavorsByType( eItemType.calevent_rankedperiod ) )
+	array<ItemFlavor> ranked2Pt0PeriodList = clone( Ranked_GetAllRanked2Pt0Periods() )
+	rankedPeriodList.extend( ranked2Pt0PeriodList )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	return rankedPeriodList
+}
+
+
+array<ItemFlavor> function Ranked_GetAllRanked2Pt0Periods()
+{
+	return file.allRanked2Pt0Periods
+}
+
+ItemFlavor function Ranked_GetSeasonForRanked2Pt0Period( ItemFlavor period )
+{
+	asset parentAsset = GetGlobalSettingsAsset( ItemFlavor_GetAsset( period ), "parentItemFlavor" )
+	Assert( IsValidItemFlavorSettingsAsset( parentAsset ) )
+	return GetItemFlavorByAsset( parentAsset )
+}
+
+int function SharedRanked_GetEmblemDisplayModeFromEmblemText( string emblemText )
+{
+	switch( emblemText )
+	{
+		case "#RANKED_DIVISION_I":
+		case "#RANKED_DIVISION_II":
+		case "#RANKED_DIVISION_III":
+		case "#RANKED_DIVISION_IV":
+		{
+			return emblemDisplayMode.DISPLAY_DIVISION
+		}
+
+		case "SHOW_RP":
+		{
+			return emblemDisplayMode.DISPLAY_RP
+		}
+
+		case "LADDER_POSITION":
+		{
+			return emblemDisplayMode.DISPLAY_LADDER_POSITION
+		}
+
+		default:
+		{
+			return emblemDisplayMode.NONE
+		}
+	}
+
+	unreachable
+}
+
+
+void function Ranked_AllItemFlavorsRegistered()
+{
+	Assert( IsValidItemFlavorGUID( ConvertItemFlavorGUIDStringToGUID( Ranked_GetCurrentPeriodGUIDString( true ) ) ) )
+	Ranked_RefreshDataCache( Ranked_GetCurrentPeriodGUIDString( true ) )
+#if DEV
+	CheckSplit1EndDate()
+#endif
+}
+
+#if DEV
+void function CheckSplit1EndDate()
+{
+	ItemFlavor ornull currentPeriodOrNull = Ranked_GetCurrentActiveRankedPeriod( true )
+	if ( currentPeriodOrNull == null )
+		return
+	ItemFlavor currentPeriod = expect ItemFlavor( currentPeriodOrNull )
+
+	if ( Ranked_GetRankedV2SplitStatus( currentPeriod ) == RANKED_2PT0_NON_SPLIT )
+		return
+
+	ItemFlavor split2Period = Ranked_IsRankedV2SecondSplit( currentPeriod ) ? currentPeriod : Ranked_GetRankedV2Sibling( currentPeriod )
+	ItemFlavor season       = Ranked_GetSeasonForRanked2Pt0Period( split2Period )
+	if ( !Season_HasBattlePassV2( season ) )
+		return
+
+	
+	array<BattlePassV2ConfigStruct> bpConfigs = Season_GetAllBattlePassesV2Config( season )
+	Assert( bpConfigs.len() == 2, "Current season's ranked 2.0 period has a second split, but the season doesn't have exactly 2 BattlePassV2 configs" )
+
+	BattlePassV2ConfigStruct bpSplit1 = bpConfigs[0].startTime < bpConfigs[1].startTime ? bpConfigs[0] : bpConfigs[1]
+	BattlePassV2ConfigStruct bpSplit2 = bpConfigs[0].startTime < bpConfigs[1].startTime ? bpConfigs[1] : bpConfigs[0]
+	int split2StartUnixTime           = Ranked_GetRankedV2Split2StartTime( split2Period )
+
+	Assert( bpSplit1.finishTime == bpSplit2.startTime && bpSplit2.startTime == split2StartUnixTime,
+		format( "Ranked 2.0 split2 start (%d) must match current season's BattlePassV2 split boundary: split1 finish (%d), split2 start (%d)", split2StartUnixTime, bpSplit1.finishTime, bpSplit2.startTime ) )
+}
+#endif
+
+void function Ranked_RefreshDataCache( string latestRankedPeriodGUID )
+{
+	file.rankedTiers     = file.historicalRankedTiers[ latestRankedPeriodGUID ]
+	file.rankedDivisions = file.historicalRankedDivisions[ latestRankedPeriodGUID ]
+
+	if ( latestRankedPeriodGUID in file.historicalLadderOnlyDivision )
+	{
+		file.ladderOnlyDivision    = file.historicalLadderOnlyDivision[ latestRankedPeriodGUID  ]
+		file.topRankedDivisionData = file.historicalLadderOnlyDivision[ latestRankedPeriodGUID  ]
+		file.numPlayersOnLadder    = file.historicalNumPlayersOnLadder[ latestRankedPeriodGUID ]
+	}
+	else
+	{
+		file.topRankedDivisionData = file.rankedDivisions.top()
+	}
+}
+
+
+int function Ranked_GetNumPlayersOnLadder()
+{
+	Assert( Ranked_GetCurrentActiveRankedPeriod() != null )
+	ItemFlavor latestRankedPeriod = expect ItemFlavor( Ranked_GetCurrentActiveRankedPeriod() )
+	string playlistOverrideVar    = SharedRanked_GetNumPlayerOnLaddersOverridePlaylistVar( latestRankedPeriod )
+	return GetCurrentPlaylistVarInt( playlistOverrideVar, file.numPlayersOnLadder )
+}
+
+
+string function SharedRanked_GetNumPlayerOnLaddersOverridePlaylistVar( ItemFlavor rankedPeriod )
+{
+	if ( ItemFlavor_GetType( rankedPeriod ) == eItemType.ranked_2pt0_period )
+		return ItemFlavor_GetGUIDString( rankedPeriod ) + "_num_players_on_ladder"
+
+	return ItemFlavor_GetCalEventRef( rankedPeriod ) + "_num_players_on_ladder"
+}
+
+SharedRankedTierData function Ranked_GetHighestHistoricalTierAcrossSplitsForPlayer2Pt0( entity player, ItemFlavor rankedPeriod, bool highScore )
+{
+	Assert( Ranked_GetRankedV2SplitStatus( rankedPeriod ) != RANKED_2PT0_NON_SPLIT )
+
+	string rankedPeriodGUID        = ItemFlavor_GetGUIDString( rankedPeriod )
+	string siblingRankedPeriodGUID = ItemFlavor_GetGUIDString( Ranked_GetRankedV2Sibling( rankedPeriod ) )
+
+	int rankedScore                 = Ranked_GetHistoricalRankScore( player, rankedPeriodGUID, highScore )
+	int ladderPosition              = Ranked_GetHistoricalLadderPosition( player, rankedPeriodGUID )
+	SharedRankedTierData rankedTier = Ranked_GetHistoricalRankedDivisionFromScoreAndLadderPosition( rankedScore, ladderPosition, rankedPeriodGUID ).tier
+
+	int siblingRankedScore                 = Ranked_GetHistoricalRankScore( player, siblingRankedPeriodGUID, highScore )
+	int siblingLadderPosition              = Ranked_GetHistoricalLadderPosition( player, siblingRankedPeriodGUID )
+	SharedRankedTierData siblingRankedTier = Ranked_GetHistoricalRankedDivisionFromScoreAndLadderPosition( siblingRankedScore, siblingLadderPosition, siblingRankedPeriodGUID ).tier
+
+	SharedRankedTierData highestTierAchieved = Ranked_GetHigherOfTwoTiers( rankedTier, siblingRankedTier )
+
+	
+	if ( rankedPeriodGUID == RANKED_2PT0_PERIOD_20_SPLIT_2_GUIDSTRING )
+		highestTierAchieved = rankedTier
+	else if ( siblingRankedPeriodGUID == RANKED_2PT0_PERIOD_20_SPLIT_2_GUIDSTRING )
+		highestTierAchieved = siblingRankedTier
+
+	return highestTierAchieved
+}
+
+SharedRankedTierData function Ranked_GetHighestHistoricalTierAcrossSplitsForPlayer( entity player, ItemFlavor rankedPeriod, bool highScore )
+{
+	Assert( SharedRankedPeriod_HasSplits( rankedPeriod ) )
+	Assert( Ranked_GetCurrentActiveRankedPeriod() != rankedPeriod )
+
+	string rankedPeriodGUID = ItemFlavor_GetGUIDString( rankedPeriod )
+
+	int firstSplitRankedScore                 = SharedRankedPeriod_HasSplits( rankedPeriod ) ? Ranked_GetHistoricalFirstSplitRankScore( player, rankedPeriodGUID, highScore ) : 0
+	int firstSplitLadderPosition              = SharedRankedPeriod_HasSplits( rankedPeriod ) ? Ranked_GetHistoricalLadderPosition( player, rankedPeriodGUID, true ) : SHARED_RANKED_INVALID_LADDER_POSITION
+	SharedRankedTierData firstSplitRankedTier = Ranked_GetHistoricalRankedDivisionFromScoreAndLadderPosition( firstSplitRankedScore, firstSplitLadderPosition, rankedPeriodGUID ).tier
+
+	int secondSplitRankedScore                 = Ranked_GetHistoricalRankScore ( player, rankedPeriodGUID, highScore )
+	int secondSplitLadderPosition              = Ranked_GetHistoricalLadderPosition( player, rankedPeriodGUID, false )
+	SharedRankedTierData secondSplitRankedTier = Ranked_GetHistoricalRankedDivisionFromScoreAndLadderPosition( secondSplitRankedScore, secondSplitLadderPosition, rankedPeriodGUID ).tier
+
+	SharedRankedTierData highestTierAchieved = Ranked_GetHigherOfTwoTiers( firstSplitRankedTier, secondSplitRankedTier )
+
+	return highestTierAchieved
+}
+
+
+int function Ranked_GetHistoricalRankScoreAcrossSplitsForPlayer( entity player, ItemFlavor rankedPeriod )
+{
+	Assert( SharedRankedPeriod_HasSplits( rankedPeriod ) )
+	Assert( Ranked_GetCurrentActiveRankedPeriod() != rankedPeriod )
+
+	string rankedPeriodGUID = ItemFlavor_GetGUIDString( rankedPeriod )
+
+	int firstSplitRankedScore    = SharedRankedPeriod_HasSplits( rankedPeriod ) ? Ranked_GetHistoricalFirstSplitRankScore( player, rankedPeriodGUID, true ) : 0
+	int secondSplitRankedScore   = Ranked_GetHistoricalRankScore ( player, rankedPeriodGUID, true )
+
+	return maxint ( firstSplitRankedScore , secondSplitRankedScore )
+}
+
+
+bool function Ranked_PlayedGamesInPeriod( entity player, string rankedPeriodGUID )
+{
+	if ( !GetCurrentPlaylistVarBool( "ranked_end_series_stryder_check", true ) )
+		return false
+
+	int numberOfRankedGames = GetStat_Int( player, ResolveStatEntry( CAREER_STATS.rankedperiod_games_played, rankedPeriodGUID ) )
+	if ( numberOfRankedGames == 0 )
+		return false
+
+	return true
+}
+
+int function Ranked_GetPlayedGamesInPeriod( entity player, string rankedPeriodGUID )
+{
+	if ( !GetCurrentPlaylistVarBool( "ranked_end_series_stryder_check", true ) )
+		return -1
+
+	return GetStat_Int( player, ResolveStatEntry( CAREER_STATS.rankedperiod_games_played, rankedPeriodGUID ) )
+}
+
+
+SharedRankedTierData function Ranked_GetHigherOfTwoTiers( SharedRankedTierData firstTier, SharedRankedTierData secondTier )
+{
+	
+
+	SharedRankedTierData highestTierAchieved = firstTier.index > secondTier.index ? firstTier : secondTier
+	return highestTierAchieved
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function CodeCallback_MatchSkill_CachePlayerName( string nucID, string name, int rp, int predRank )
+{
+
+	entity localPlayer = GetLocalViewPlayer()
+	if ( !IsValid( localPlayer ) || nucID == localPlayer.GetNucleusId() )
+		return
+
+	foreach ( connectingData in file.connectingTeammatesInfo )
+	{
+		if ( connectingData.nucID == nucID )
+			return
+	}
+
+	RankedConnectingPlayerInfo connectingTeammateInfo
+	connectingTeammateInfo.nucID = nucID
+	connectingTeammateInfo.name = name
+	connectingTeammateInfo.rp = rp
+	connectingTeammateInfo.ladderScore = predRank
+
+	file.connectingTeammatesInfo.append( connectingTeammateInfo )
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+string function Ranked_GetStryderLadderNameForLatestRankedPeriod()
+{
+	Assert( Ranked_GetCurrentActiveRankedPeriod() != null )
+	ItemFlavor latestPeriod = expect ItemFlavor( Ranked_GetCurrentActiveRankedPeriod() )
+	bool isFirstSplit = SharedRankedPeriod_IsFirstSplitActive( latestPeriod )
+
+	return Ranked_GetStryderLadderNameForHistoricalRankedPeriod( latestPeriod, isFirstSplit )
+}
+
+
+string function Ranked_GetStryderLadderNameForHistoricalRankedPeriod( ItemFlavor rankedPeriod, bool isFirstSplit )
+{
+	Assert( ItemFlavor_GetType( rankedPeriod ) == eItemType.ranked_2pt0_period || ItemFlavor_GetType( rankedPeriod ) == eItemType.calevent_rankedperiod )
+
+	if ( ItemFlavor_GetType( rankedPeriod ) == eItemType.ranked_2pt0_period )
+		return ItemFlavor_GetGUIDString( rankedPeriod )
+
+	
+	string baseLadderName
+
+	string periodGUIDString = ItemFlavor_GetGUIDString( rankedPeriod )
+
+	switch( periodGUIDString )
+	{
+		case RANKED_SEASON_02_GUIDSTRING:
+			baseLadderName = "calevent_rankedperiod01"
+			break
+
+		case RANKED_SEASON_03_GUIDSTRING:
+			baseLadderName = "calevent_rankedperiod02"
+			break
+
+		case RANKED_SEASON_04_GUIDSTRING:
+			baseLadderName = "calevent_rankedperiod03"
+			break
+
+		case RANKED_SEASON_05_GUIDSTRING:
+			baseLadderName = "calevent_rankedperiod04"
+			break
+
+		default:
+			baseLadderName = ItemFlavor_GetCalEventRef( rankedPeriod )
+			break
+	}
+
+	if ( !SharedRankedPeriod_HasSplits( rankedPeriod ) )
+		return baseLadderName
+
+	if ( isFirstSplit )
+		return baseLadderName + "_split_1"
+	else
+		return baseLadderName + "_split_2"
+
+	unreachable
+
+}
+
+
+string function Ranked_GetSeasonGUIDStringFromStryderLadderName( string stryderLadderName )
+{
+	return file.stryderLadderNameToPeriodGUIDStringTable[ stryderLadderName ]
+}
+
+
+bool function Ranked_IsValidHistoricalRankedPeriodGUID( string rankedPeriodGUID )
+{
+	return ( rankedPeriodGUID in file.historicalRankedDivisions )
+}
+
+
+bool function Ranked_PeriodHasLadderOnlyDivision( string rankedPeriodGUIDString )
+{
+	return rankedPeriodGUIDString in file.historicalLadderOnlyDivision
+}
+
+
+SharedRankedDivisionData function Ranked_GetHistoricalLadderOnlyDivision( string rankedPeriodGUIDString )
+{
+	Assert( rankedPeriodGUIDString in file.historicalLadderOnlyDivision )
+	return file.historicalLadderOnlyDivision[ rankedPeriodGUIDString  ]
+}
+
+
+int function Ranked_GetHistoricalNumPlayersOnLadder( string rankedPeriodGUIDString )
+{
+	Assert( rankedPeriodGUIDString in file.historicalNumPlayersOnLadder )
+	ItemFlavor historicalRankedPeriod = GetItemFlavorByGUID( ConvertItemFlavorGUIDStringToGUID( rankedPeriodGUIDString ) )
+	string playlistOverrideVar        = SharedRanked_GetNumPlayerOnLaddersOverridePlaylistVar( historicalRankedPeriod )
+	return  GetCurrentPlaylistVarInt( playlistOverrideVar, file.historicalNumPlayersOnLadder[ rankedPeriodGUIDString ] )
+}
+
+
+int function SharedRanked_CompareDivision( SharedRankedDivisionData a, SharedRankedDivisionData b )
+{
+	if ( a == b )
+		return 0
+
+	
+	if ( a.scoreMin != b.scoreMin )
+		return a.scoreMin - b.scoreMin
+
+	Assert( false, "Cannot have ranks with the same scoreMin " + a.divisionName + " " + b.divisionName )
+
+	unreachable
+}
+
+
+bool function Ranked_HasActiveLadderOnlyDivision()
+{
+	return file.ladderOnlyDivision != null
+}
+
+
+SharedRankedDivisionData function Ranked_GetActiveLadderOnlyDivisionData()
+{
+	Assert( file.ladderOnlyDivision != null )
+	return (expect SharedRankedDivisionData( file.ladderOnlyDivision ))
+}
+
+
+SharedRankedDivisionData function GetCurrentRankedDivisionFromScoreAndLadderPosition( int score, int ladderPosition )
+{
+	int numPlayersOnLadder = Ranked_GetNumPlayersOnLadder()
+	if ( (ladderPosition != SHARED_RANKED_INVALID_LADDER_POSITION) && (ladderPosition > 0) && (numPlayersOnLadder > 0) && (ladderPosition <= numPlayersOnLadder) )
+	{
+		SharedRankedDivisionData ladderDivisionData = expect SharedRankedDivisionData ( file.ladderOnlyDivision )
+
+		if ( ladderDivisionData.scoreMin > score ) 
+			return GetCurrentRankedDivisionFromScore( score )
+		else
+			return (ladderDivisionData)
+	}
+
+	return GetCurrentRankedDivisionFromScore( score )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+array<SharedRankedDivisionData> function GetCurrentRankedDivisions()
+{
+	return file.rankedDivisions
+}
+
+
+SharedRankedDivisionData function GetCurrentRankedDivisionFromScore( int score )
+{
+	if ( score <= 0 )
+	{
+		Assert( file.rankedDivisions.len() > 0 )
+		
+		Assert( file.rankedDivisions[ 0 ].scoreMin == 1 || file.rankedDivisions[ 0 ].scoreMin == 0  )
+		return file.rankedDivisions[ 0 ]
+	}
+
+	bool foundRank = false
+	SharedRankedDivisionData data
+
+	for ( int i = 0; i < file.rankedDivisions.len(); i++ )
+	{
+		if ( file.rankedDivisions[i].scoreMin > score )
+			break
+
+		foundRank = true
+
+		data = file.rankedDivisions[ i ]
+	}
+
+	Assert( foundRank )
+	return data
+}
+
+int function Ranked_GetDemotionPenaltyForScoreChange( int startingLP, int finalLP )
+{
+	SharedRankedDivisionData startingDivision = GetCurrentRankedDivisionFromScore( startingLP )
+	SharedRankedDivisionData finalDivision = GetCurrentRankedDivisionFromScore( finalLP )
+	if ( finalDivision.tier.index >= startingDivision.tier.index )
+		return 0
+
+	return GetCurrentPlaylistVarInt( "ranked_tier_demotion_penality", RANKED_LP_DEMOTION_PENALITY )
+}
+
+
+SharedRankedDivisionData ornull function GetNextRankedDivisionFromScore( int score )
+{
+	if ( score <= 0 )
+		score = 1 
+
+	bool foundRank = false
+	SharedRankedDivisionData data
+
+	int i = 0
+	for ( ; i < file.rankedDivisions.len(); i++ )
+	{
+		if ( file.rankedDivisions[i].scoreMin > score )
+			break
+
+		foundRank = true
+
+		data = file.rankedDivisions[ i ]
+	}
+
+	if ( i >= file.rankedDivisions.len() )
+	{
+		return null
+	}
+
+	data = file.rankedDivisions[ i ]
+
+	if ( data.isLadderOnlyDivision )
+		return null
+
+	Assert( foundRank )
+
+
+	return data
+}
+
+int function Ranked_GetCostForEntry( SharedRankedDivisionData currentRank )
+{
+
+
+
+
+	return GetCurrentPlaylistVarInt( "Ranked_EnryCost_Override_" + currentRank.index , abs( currentRank.divisionEntryCost ) )
+}
+
+int function Ranked_GetHistoricalRankScore( entity player, string rankedSeasonGUID, bool highScore = false )
+{
+	
+	
+
+	if ( !IsFullyConnected() )
+		return 0
+
+
+
+		Assert ( player == GetLocalClientPlayer() )
+
+
+
+
+
+
+	int score
+	if ( highScore )
+	{
+		score = expect int ( Ranked_GetHistoricalRankedPersistenceData( player, "highestRankedScore", rankedSeasonGUID ) )
+	}
+	else
+	{
+			score = expect int ( Ranked_GetHistoricalRankedPersistenceData( player, RANKED_CURRENT_SCORE_PERSISTENCE_VAR_NAME, rankedSeasonGUID ) )
+	}
+
+	return score
+}
+
+
+int function Ranked_GetHistoricalFirstSplitRankScore( entity player, string rankedSeasonGUID, bool highScore = false )
+{
+	Assert( SharedRankedPeriod_HasSplits( GetItemFlavorByGUID( ConvertItemFlavorGUIDStringToGUID( rankedSeasonGUID ) ) ) )
+	if ( !SharedRankedPeriod_HasSplits( GetItemFlavorByGUID( ConvertItemFlavorGUIDStringToGUID( rankedSeasonGUID ) ) ) )
+		return 0
+
+	
+
+	if ( !IsFullyConnected() )
+		return 0
+
+
+
+		Assert ( player == GetLocalClientPlayer() )
+
+
+
+
+
+
+	int score
+	if ( highScore )
+	{
+		score = expect int ( Ranked_GetHistoricalRankedPersistenceData( player, "firstSplitHighScore", rankedSeasonGUID ) )
+	}
+	else
+	{
+		score = expect int ( Ranked_GetHistoricalRankedPersistenceData( player, "firstSplitRankedScore", rankedSeasonGUID ) )
+	}
+
+	return score
+}
+
+
+SharedRankedDivisionData function Ranked_GetHistoricalRankedDivisionFromScore( int rankScore, string rankedSeasonGUID )
+{
+	Assert( rankedSeasonGUID in file.historicalRankedDivisions )
+
+	array< SharedRankedDivisionData > historicalRankedDivisionData = file.historicalRankedDivisions[ rankedSeasonGUID  ]
+
+	if ( rankScore <= 0 )
+	{
+		Assert( historicalRankedDivisionData.len() > 0 )
+			
+		Assert( historicalRankedDivisionData[ 0 ].scoreMin == 1 || historicalRankedDivisionData[ 0 ].scoreMin == 0  )
+		return historicalRankedDivisionData[ 0 ]
+	}
+
+	bool foundRank = false
+	SharedRankedDivisionData data
+
+	for ( int i = 0; i < historicalRankedDivisionData.len(); i++ )
+	{
+		if ( historicalRankedDivisionData[i].scoreMin > rankScore )
+			break
+
+		foundRank = true
+
+		data = historicalRankedDivisionData[ i ]
+	}
+
+	Assert( foundRank )
+	return data
+}
+
+
+SharedRankedTierData function Ranked_GetHighestHistoricalRankedTierData( entity player )
+{
+	SharedRankedTierData highestTier
+	int highestRankScore = 0
+	int highestLadderPos = 0
+
+	array< ItemFlavor > rankedPeriods = GetAllRankedPeriodCalEventFlavorsByType( eItemType.calevent_rankedperiod )
+
+	Assert ( rankedPeriods.len() > 0, "No Rank Period Flavor is found"  )
+
+	for  ( int i = 0 ; i < rankedPeriods.len(); i++)
+	{
+		ItemFlavor period = rankedPeriods[i]
+		string periodGUID       				= ItemFlavor_GetGUIDString( period )
+		int endRankScore        				= Ranked_GetHistoricalRankScore( player, periodGUID )
+		int firstSplitRankScore				 	= SharedRankedPeriod_HasSplits( period ) ? Ranked_GetHistoricalFirstSplitRankScore( player, periodGUID ) : 0
+		int bestRankScore       				= firstSplitRankScore > endRankScore ? firstSplitRankScore : endRankScore
+		SharedRankedTierData thisTier			= Ranked_GetHistoricalRankedDivisionFromScore (bestRankScore, periodGUID).tier
+
+		if ( i == 0 ) 
+		{
+			highestTier = thisTier
+		}
+
+		if ( DIVISION_ORDERING_BY_LOC_KEY.find( highestTier.name ) < DIVISION_ORDERING_BY_LOC_KEY.find( thisTier.name ) )
+		{
+			highestTier = thisTier
+		}
+
+	}
+	return highestTier
+}
+
+int function Ranked_RankedPartyMaxTierDifferential()
+{
+	return GetCurrentPlaylistVarInt( RANKED_PARTY_MAX_TIER_DIFFERENTIAL_PLAYLIST_VAR, RANKED_PARTY_MAX_TIER_DIFFERENTIAL )
+}
+
+int function Ranked_RankedPartyMaxTierDifferentialDisplay()
+{
+	return Ranked_RankedPartyMaxTierDifferential() - 1
+}
+
+#if DEV
+void function DEV_Ranked_SetSoloQueueRankScoreThresholdOverride( int thresholdOverride )
+{
+	file.rankedSoloQueueRankScoreThresholdOverride = thresholdOverride
+}
+#endif
+
+int function Ranked_GetSoloQueueRankScoreThreshold( string playlistName )
+{
+#if DEV
+	if ( file.rankedSoloQueueRankScoreThresholdOverride >= 0 )
+		return file.rankedSoloQueueRankScoreThresholdOverride
+#endif
+	return GetPlaylistVarInt( playlistName, RANKED_SOLO_QUEUE_RANK_SCORE_THRESHOLD_PLAYLIST_VAR, -1 )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function Ranked_ShowRankedSummary()
+{
+	bool rpGainDisabled = false
+	return !rpGainDisabled && Ranked_GetXProgMergedPersistenceData( GetLocalClientPlayer(), RANKED_SHOW_RANKED_SUMMARY_PERSISTENCE_VAR_NAME ) != 0
+}
+
+
+SharedRankedDivisionData function Ranked_GetHistoricalRankedDivisionFromScoreAndLadderPosition( int rankScore, int ladderPosition, string rankedSeasonGUID )
+{
+	if ( Ranked_PeriodHasLadderOnlyDivision( rankedSeasonGUID ) )
+	{
+		int historicalNumPlayersOnLadder = Ranked_GetHistoricalNumPlayersOnLadder( rankedSeasonGUID )
+		if ( ladderPosition != SHARED_RANKED_INVALID_LADDER_POSITION && ladderPosition > 0 && ladderPosition <= historicalNumPlayersOnLadder ) 
+			return Ranked_GetHistoricalLadderOnlyDivision( rankedSeasonGUID )
+	}
+
+	return Ranked_GetHistoricalRankedDivisionFromScore( rankScore, rankedSeasonGUID )
+
+	unreachable
+}
+
+array<SharedRankedTierData> function Ranked_GetHistoricalRankedTiers( string rankedSeasonGUID )
+{
+	return file.historicalRankedTiers[rankedSeasonGUID]
+}
+
+int function Ranked_GetHistoricalLadderPosition( entity player, string rankedSeasonGUID, bool forFirstSplit = false )
+{
+	Assert( rankedSeasonGUID in file.historicalRankedDivisions )
+	ItemFlavor historicalRankedPeriod = GetItemFlavorByGUID( ConvertItemFlavorGUIDStringToGUID( rankedSeasonGUID ) )
+
+	if ( !SharedRankedPeriod_HasSplits( historicalRankedPeriod ) || !forFirstSplit )
+		return expect int ( Ranked_GetHistoricalRankedPersistenceData( player, "endSeriesLadderPosition", rankedSeasonGUID ) )
+
+	if ( SharedRankedPeriod_HasSplits( historicalRankedPeriod ) && forFirstSplit )
+		return expect int ( Ranked_GetHistoricalRankedPersistenceData( player, "endFirstSplitLadderPosition", rankedSeasonGUID ) )
+
+	unreachable
+}
+
+bool function Ranked_PlayerDeservesRewardsInPeriod(entity player, string rankedPeriodGUID )
+{
+	
+	return Ranked_GetHistoricalRankedPersistenceData( player, "rewardSeq", rankedPeriodGUID ) != GRX_INVALID_SEQUENCE_NUMBER
+}
+
+
+var function Ranked_GetHistoricalRankedPersistenceData( entity player, string persistenceField, string rankedSeasonGUID )
+{
+#if DEV
+		if ( DEV_ShouldIgnorePersistence() )
+			return null
+#endif
+
+	Assert( rankedSeasonGUID in file.historicalRankedTiers )
+	if ( ItemFlavor_GetType( GetItemFlavorByGUID( ConvertItemFlavorGUIDStringToGUID( rankedSeasonGUID ) ) ) == eItemType.ranked_2pt0_period )
+	{
+		Assert( RANKED_2PT0_PERSISTENCE_FIELDS.contains( persistenceField ) )
+		if ( !(RANKED_2PT0_PERSISTENCE_FIELDS.contains( persistenceField )) )
+			return null
+
+
+
+			return player.GetPersistentVar( "rankedPeriodData[" + rankedSeasonGUID + "]." + persistenceField )
+
+	}
+	else
+	{
+
+
+
+			return player.GetPersistentVar( "allRankedData[" + rankedSeasonGUID + "]." + persistenceField )
+
+	}
+
+	unreachable
+}
+
+
+int function GetPrevSeasonPeakPlayerRankScore( entity player )
+{
+
+	if ( !IsFullyConnected() )
+		return 0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		Assert( !IsLobby() )
+		EHI playerEHI = ToEHI( player )
+		return GetEHIScriptStruct( playerEHI ).rankScorePrevSeason
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	unreachable
+}
+
+
+int function GetPlayerRankScore( entity player )
+{
+
+		if ( !IsFullyConnected() )
+			return 0
+
+
+
+	if ( !IsValidPlayer( player ) )
+		return 0
+
+
+
+
+
+#if DEV
+		int forcedLocalPlayerScore = GetConVarInt( "ranked_force_local_player_score" )
+		if ( forcedLocalPlayerScore > 0 )
+		{
+			entity localPlayer = null
+
+
+
+
+
+				localPlayer = GetLocalClientPlayer()
+
+
+			if ( IsValidPlayer( localPlayer ) && localPlayer == player )
+				return forcedLocalPlayerScore
+		}
+
+
+		
+		if ( IsValid( player ) && DEV_RANK_DISTRIBUTION_DEBUG )
+		{
+			int team = player.GetTeam()
+			if ( !(team in file.devTestMap) )
+			{
+				int value = RandomIntRange( 10000, 20000 )
+				if ( player == GP() )
+				{
+					value = 20000
+				}
+				file.devTestMap[team] <- value
+			}
+
+			return file.devTestMap[team]
+		}
+
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		Assert( !IsLobby() )
+		EHI playerEHI = ToEHI( player )
+		if ( !EHIHasValidScriptStruct( playerEHI ) )
+			return 0
+
+		return GetEHIScriptStruct( playerEHI ).rankScore
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	unreachable
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function Ranked_IsPlayerAbandoning( entity player )
+
+{
+	if ( !GameModeVariant_IsActive( eGameModeVariants.SURVIVAL_RANKED ) )
+		return false
+
+	if ( !GetCurrentPlaylistVarBool( "ranked_match_abandon_penalty", true ) )
+		return false
+
+	if ( bool( GetRankedGameData( player, "lastGameRankedForgiveness" ) ) )
+		return false
+
+	
+	
+	
+
+	if ( Ranked_IsMatchOverForPlayer( player ) )
+		return false
+
+	if ( Ranked_IsDeadAndCanExitWithoutPenalty( player ) )
+		return false
+
+	if ( GetGameState() >= eGameState.Prematch && !SharedRanked_DidPlayerEverHaveAFullTeam( player ) ) 
+		return false
+
+	return true
+}
+
+
+
+
+bool function SharedRanked_DidPlayerEverHaveAFullTeam( entity player )
+
+{
+	return player.GetPlayerNetBool( ABANDONMENT_DID_PLAYER_HAVE_FULL_TEAM )
+}
+
+
+
+
+
+int function SharedRanked_GetAbandonPenaltyLength( entity player )
+{
+	if( !IsValid( player ) )
+		return 0
+
+	int numGamesAbandoned = expect int ( player.GetPersistentVar( "numPenalizedAbandons" ) ) + 1
+	if ( numGamesAbandoned == 0 )
+		return 0
+
+	int banLengthInSeconds = 0
+
+	if ( GetCurrentPlaylistVarBool( "ranked_abandon_stacking_penalties", false ) )
+	{
+		switch( numGamesAbandoned )
+		{
+			case 1:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_1", 60 * 5 ) 
+				break
+
+			case 2:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_2", 60 * 10 ) 
+				break
+
+			case 3:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_3", 60 * 20 )  
+				break
+
+			case 4:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_4", 60 * 45 ) 
+				break
+
+			case 5:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_5", 60 * 90 ) 
+				break
+
+			case 6:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_6", 60 * 180 ) 
+				break
+
+			case 7:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_7", 60 * 360 ) 
+				break
+
+			case 8:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_8", 60 * 720 ) 
+				break
+
+			case 9:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_9", 60 * 1440 ) 
+				break
+
+			case 10:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_10", 60 * 1440 * 3 ) 
+				break
+
+			case 11:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_11", 60 * 1440 * 5 )  
+				break
+
+			case 12:
+			default:
+				banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_12", 60 * 1440 * 7 ) 
+				break
+		}
+	}
+	else
+	{
+		banLengthInSeconds = GetCurrentPlaylistVarInt( "ranked_abandon_penalty_1", 60 * 10 ) 
+	}
+
+	return banLengthInSeconds
+}
+
+
+
+
+
+
+
+
+
+
+
+
+bool function Ranked_IsMatchOverForPlayer( entity player )
+
+{
+	if ( GetGameState() >= eGameState.WinnerDetermined )
+		return true
+
+	
+	if ( GetGameState() >= eGameState.Playing && GetPlayerArrayOfTeam_Alive( player.GetTeam() ).len() == 0 ) 
+		return true
+
+	if ( PlayerMatchState_GetFor( player ) >= ePlayerMatchState.NORMAL )
+	{
+		switch ( GetRespawnStatus( player ) )
+		{
+			case eRespawnStatus.PICKUP_DESTROYED:
+
+				if ( Perk_CanTeammateCraftPlayerBanner( player ) )
+					return false
+
+			case eRespawnStatus.SQUAD_ELIMINATED: 
+				return true
+		}
+	}
+
+	return false
+}
+
+
+
+
+bool function Ranked_IsDeadAndCanExitWithoutPenalty( entity player )
+{
+	if ( IsAlive( player ) )
+		return false
+
+	if ( PlayerMatchState_GetFor( player ) < ePlayerMatchState.NORMAL )
+		return false
+
+	
+	
+	
+	
+	
+	
+
+	int respawnStatus = GetRespawnStatus( player )
+	float abandonPenaltyWaitPeriod = GetCurrentPlaylistVarFloat( "ranked_respawn_banner_pickedup_timeout", RANKED_LEAVER_PENALTY_TIME_LIMIT_SEC )
+	float timeOfDeath = player.GetDeathTime()
+
+	bool bannerCanBeCrafted = Perk_CanTeammateCraftPlayerBanner( player )
+
+
+
+	float exitWithoutAbandonTime = 0.0
+
+	
+	
+	if ( respawnStatus == eRespawnStatus.PICKUP_DESTROYED )
+	{
+		if ( !bannerCanBeCrafted )
+			return true
+
+		exitWithoutAbandonTime = timeOfDeath + RespawnBeacons_DNALifetime() + abandonPenaltyWaitPeriod
+		return Time() > exitWithoutAbandonTime
+	}
+
+	
+	
+	if ( respawnStatus == eRespawnStatus.WAITING_FOR_DELIVERY )
+	{
+		float timeBannerRecovered = player.GetPlayerNetTime( "respawnBannerPickedUpTime" )
+		Assert( timeBannerRecovered > -1 )
+
+		bool bannerRecoveredBeforeBoxTimerExpired = ( timeBannerRecovered - timeOfDeath ) <= RespawnBeacons_DNALifetime()
+
+		if ( bannerRecoveredBeforeBoxTimerExpired )
+			exitWithoutAbandonTime = timeBannerRecovered + abandonPenaltyWaitPeriod
+		else
+			exitWithoutAbandonTime = timeOfDeath + RespawnBeacons_DNALifetime() + abandonPenaltyWaitPeriod
+
+		return Time() > exitWithoutAbandonTime
+	}
+
+	
+	
+	return false
+}
+
+bool function Ranked_HasPlayerWaitedTooLongAfterBannerWasPickedUp( entity player )
+{
+	if ( IsAlive( player ) )
+		return false
+
+	if ( PlayerMatchState_GetFor( player ) < ePlayerMatchState.NORMAL )
+		return false
+
+	if ( GetRespawnStatus( player ) !=  eRespawnStatus.WAITING_FOR_DELIVERY )
+		return false
+
+	Assert( player.GetPlayerNetTime( "respawnBannerPickedUpTime" ) > -1 )
+	float timeSinceBeaconPickedUp = Time() - player.GetPlayerNetTime( "respawnBannerPickedUpTime" )
+
+	return (timeSinceBeaconPickedUp > GetCurrentPlaylistVarFloat( "ranked_respawn_banner_pickedup_timeout", 150.0 ))
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int function Ranked_GetXProgMergedPersistenceData( entity player, string persistenceField )
+{
+	Assert( XPROG_MERGED_PLATFORM_PERSISTENCE_FIELDS.contains( persistenceField ) )
+	string platformId = GetMergedPlatformIdForPlayer( player )
+	string persistenceKey = format( XPROG_PERSISTENCE_FORMAT_STRING, platformId, persistenceField )
+
+
+
+
+
+	return SafeGetPersistentVarAsInt( player, persistenceKey )
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+int function GetRankedPersistenceData( entity player, string persistenceField )
+{
+#if DEV
+		if ( DEV_ShouldIgnorePersistence() )
+			return 0
+#endif
+
+	
+	string ornull currentSeasonRefOrNull = GetCurrentStatRankedPeriodRefOrNullByType( eItemType.calevent_rankedperiod )
+	if ( currentSeasonRefOrNull != null )
+	{
+		expect string( currentSeasonRefOrNull )
+		if ( ItemFlavor_GetType( GetItemFlavorByGUID( ConvertItemFlavorGUIDStringToGUID( currentSeasonRefOrNull ) ) ) == eItemType.ranked_2pt0_period )
+		{
+			Assert( RANKED_2PT0_PERSISTENCE_FIELDS.contains( persistenceField ) )
+			if ( !(RANKED_2PT0_PERSISTENCE_FIELDS.contains( persistenceField )) )
+				return 0
+
+			if ( XPROG_MERGED_PLATFORM_PERSISTENCE_FIELDS.contains( persistenceField ) )
+			{
+				return Ranked_GetXProgMergedPersistenceData( player, persistenceField )
+			}
+			else
+			{
+
+
+
+				return player.GetPersistentVarAsInt( "rankedPeriodData[" + currentSeasonRefOrNull + "]." + persistenceField )
+
+			}
+		}
+		else
+		{
+
+
+
+			return player.GetPersistentVarAsInt( "allRankedData[" + currentSeasonRefOrNull + "]." + persistenceField )
+
+		}
+	}
+
+	return 0
+}
+
+int function GetRankedGameData( entity player, string persistenceField )
+{
+#if DEV
+		if ( DEV_ShouldIgnorePersistence() )
+			return 0
+#endif
+
+
+
+
+		return player.GetPersistentVarAsInt( "rankedGameData." + persistenceField )
+
+}
+
+
+int function GetDemotionProtectionBuffer( entity player )
+{
+	return expect int ( player.GetPersistentVar( "demotionBuffer" ) )
+}
+
+
+bool function Ranked_PlayerInDemotionProtection( entity player )
+{
+
+	if ( !IsValidPlayer( player ) )
+		return false
+
+
+
+
+
+	int playerScore = GetPlayerRankScore( player )
+	SharedRankedDivisionData currentDivision = GetCurrentRankedDivisionFromScore( playerScore )
+
+	if ( currentDivision.tier.demotionProtectionThreshold < 0 )
+		return false
+
+	bool isInDemotionProtectionRange = playerScore <= currentDivision.tier.demotionProtectionThreshold
+
+	return isInDemotionProtectionRange && currentDivision.tier.allowsDemotion
+}
+
+int function Ranked_GetPlayerDemotionProtectionThreshold( entity player )
+{
+
+	if ( !IsValidPlayer( player ) )
+		return -1
+
+
+
+
+
+	int playerScore = GetPlayerRankScore( player )
+	SharedRankedDivisionData currentDivision = GetCurrentRankedDivisionFromScore( playerScore )
+
+	return currentDivision.tier.demotionProtectionThreshold
+}
+
+
+bool function IsRankedInSeason()
+{
+	string ornull currentSeasonRefOrNull = GetCurrentStatRankedPeriodRefOrNullByType( eItemType.calevent_rankedperiod )
+
+	if ( currentSeasonRefOrNull == null )
+		return false
+
+	return true
+}
+
+
+bool function RankedAccessLevelExp_IsEnabled()
+{
+	
+	if ( GetConVarBool( RANKED_ACCESS_LEVEL_EXP_CONVAR_KILLSWITCH ) )
+	{
+		return false
+	}
+
+
+		if ( !IsFullyConnected() )
+			return false 
+
+
+	return true
+}
+
+
+
+int function Ranked_GetRankedLevelRequirement( entity player )
+{
+	
+	int rankedAccessLevel = GetPlaylistVarInt ( "defaults" , "ranked_level_requirement_0_base" , SHARED_RANKED_LEVEL_REQUIREMENT )
+
+	if ( RankedAccessLevelExp_IsEnabled() )
+	{
+		rankedAccessLevel = RankedAccessLevelExp_GetRankedAccessLevel( player )
+	}
+
+	return rankedAccessLevel
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int function RankedAccessLevelExp_GetExpVariant( string nucID )
+{
+	if ( !RankedAccessLevelExp_IsEnabled() )
+	{
+		return eRankedAccessLevelExperiment.NONE
+	}
+
+	int nucIDHashed = CalculateHashForString( nucID )
+	int rankedAccessLevelVariant = nucIDHashed & 1
+	return rankedAccessLevelVariant + 1  
+}
+
+
+
+int function RankedAccessLevelExp_GetAssignedExperiment( entity player )
+{
+	return player.GetPersistentVarAsInt( "rankedAccessLevelAssignedExperiment" )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int function RankedAccessLevelExp_GetRankedAccessLevel( entity player )
+{
+	switch ( RankedAccessLevelExp_GetAssignedExperiment( player ) )
+	{
+		case eRankedAccessLevelExperiment.LEVEL_15:
+			return RANKED_ACCESS_LEVEL_EXPERIMENT_LEVEL_15
+	}
+
+	return GetPlaylistVarInt ( "defaults" , "ranked_level_requirement_0_base" , SHARED_RANKED_LEVEL_REQUIREMENT )
+}
+
+
+const asset RANKED_UNLOCK_TOKEN_ASSET = $"settings/itemflav/feature_unlock_tokens/feature_unlock_token_ranked.rpak"
+
+
+BattlePassReward function RankedAccessLevelExp_FabricateRankedUnlockTokenReward( entity player )
+{
+	BattlePassReward reward
+
+	reward.flav = GetItemFlavorByAsset( RANKED_UNLOCK_TOKEN_ASSET )
+	reward.quantity = 1
+	reward.level = Ranked_GetRankedLevelRequirement( player )
+	reward.isPremium = false
+	reward.bpRewardTier = 0
+
+	reward.isChaseReward = Ranked_GetRankedLevelRequirement( player ) % 10 == 0
+
+
+	reward.iconOverride = ItemFlavor_GetBattlepassIcon( reward.flav )
+	if ( reward.iconOverride == $"" )
+	{
+		reward.iconOverride = GetGlobalSettingsAsset( ItemFlavor_GetAsset( reward.flav ), "icon" )
+	}
+
+
+	return reward
+}
+
+
+
+array<SharedRankedTierData> function Ranked_GetTiers()
+{
+	return file.rankedTiers
+}
+
+
+SharedRankedTierData ornull function Ranked_GetNextTierData( SharedRankedTierData data )
+{
+	if ( data.isLadderOnlyTier )
+		return null
+
+	if ( data.index + 1 < file.rankedTiers.len() )
+		return file.rankedTiers[ data.index + 1 ]
+
+	return null
+}
+
+
+array< SharedRankedDivisionData > function Ranked_GetRankedDivisionDataForTier( SharedRankedTierData tier )
+{
+	if ( tier.isLadderOnlyTier )
+	{
+		Assert( file.ladderOnlyDivision != null )
+		return [ expect SharedRankedDivisionData( file.ladderOnlyDivision ) ]
+	}
+
+	array< SharedRankedDivisionData > data
+
+	for ( int i = 0; i < file.rankedDivisions.len(); i++ )
+	{
+		if ( file.rankedDivisions[ i ].tier == tier )
+			data.append( file.rankedDivisions[ i ] )
+	}
+
+	return data
+}
+
+
+string function Ranked_GetTierName( int tierIdx )
+{
+	if ( tierIdx < 0 || tierIdx > eRankedTierIndex.PREDATOR_RANK_IDX )
+		return ""
+
+	if ( tierIdx == eRankedTierIndex.PREDATOR_RANK_IDX )
+		return "#RANKED_TIER_APEX_PREDATOR"
+
+	return Ranked_GetTiers()[tierIdx].name
+}
+
+
+int function Ranked_GetFairScoringMatchType( float squadTierScore, int lobbyTier )
+{
+	int fairScoringMatchType = eFairScoringMatchType.STANDARD
+	int squadTierDiff = int(squadTierScore) - lobbyTier
+	if ( squadTierDiff <= -1 * tuning.fairScoringRankThreshold )
+	{
+		fairScoringMatchType = eFairScoringMatchType.CHALLENGER
+	}
+	else if ( squadTierDiff >= tuning.fairScoringRankThreshold )
+	{
+		fairScoringMatchType = eFairScoringMatchType.GOLIATH
+	}
+
+	return fairScoringMatchType
+}
+
+int function Ranked_GetFairScoringMatchType_ForPlayer( entity player )
+{
+	if ( !Ranked_EntryCostAdjustmentEnabled() )
+		return eFairScoringMatchType.INVALID
+
+	if ( !IsValidPlayer( player ) )
+		return eFairScoringMatchType.INVALID
+
+	float squadTierScore = Ranked_GetSquadTierScore_ForPlayer( player )
+	int lobbyTier = Ranked_GetLobbyTier()
+	return Ranked_GetFairScoringMatchType( squadTierScore, lobbyTier ) 
+}
+
+
+int function Ranked_GetFairScoringMatchType_ForTeam( int team )
+{
+	if ( !Ranked_EntryCostAdjustmentEnabled() )
+		return eFairScoringMatchType.INVALID
+
+	float squadTierScore = Ranked_GetSquadTierScore_ForTeam( team )
+	if ( squadTierScore < 0 )
+		return eFairScoringMatchType.INVALID
+
+	int lobbyTier = Ranked_GetLobbyTier()
+	return Ranked_GetFairScoringMatchType( squadTierScore, lobbyTier ) 
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const int HIGH_PRED_RP = 300000 
+float function Ranked_GetSquadTierScore_FromRPData( int rpScore, int ladderPosition = SHARED_RANKED_INVALID_LADDER_POSITION )
+{
+	if ( rpScore < 0 )
+		return -1.0
+
+	SharedRankedDivisionData currentDivision = GetCurrentRankedDivisionFromScoreAndLadderPosition( rpScore, ladderPosition )
+	if ( currentDivision.tier.index >= eRankedTierIndex.PREDATOR_RANK_IDX - 1 )
+	{
+		
+		
+		const float EXPONENT_BASE = 0.85 
+		float x = float(rpScore - currentDivision.tier.scoreMin) / 1000
+		float percentThroughDivision = -1 * pow( EXPONENT_BASE, x ) + 1
+		return currentDivision.tier.index + percentThroughDivision
+	}
+
+	SharedRankedTierData ornull nextTier = Ranked_GetNextTierData( currentDivision.tier )
+	int nextTierScoreMin = HIGH_PRED_RP 
+	if ( nextTier != null )
+	{
+		expect SharedRankedTierData(nextTier)
+		nextTierScoreMin = nextTier.scoreMin
+	}
+
+	float percentThroughDivision = float(rpScore - currentDivision.tier.scoreMin) / (nextTierScoreMin - currentDivision.tier.scoreMin)
+
+	return currentDivision.tier.index + percentThroughDivision
+}
+
+float function Ranked_GetSquadTierScore_ForPlayer( entity player )
+{
+	if ( !IsValid( player ) )
+		return -1.0
+
+	float squadTierScore = player.GetPlayerNetFloat( "rankedSquadTierScore" )
+
+		squadTierScore = Ranked_RemoveReplayDelayFromSquadTierScore( squadTierScore )
+
+	return squadTierScore
+}
+
+
+
+float function Ranked_RemoveReplayDelayFromSquadTierScore( float squadTierScore )
+{
+	
+	if ( squadTierScore <= 0.0 )
+		return squadTierScore
+
+	return squadTierScore - GetReplayDelay()
+}
+
+
+int function Ranked_GetLobbyTier()
+{
+	return GetGlobalNonRewindNetInt( "fairScoringLobbyTier" )
+}
+
+
+float function Ranked_GetSquadTierScore_ForTeam( int team )
+{
+	array<entity> teamPlayers = GetPlayerArrayOfTeam( team )
+	foreach ( player in teamPlayers )
+	{
+		if ( !IsValid( player ) )
+			continue
+
+		return Ranked_GetSquadTierScore_ForPlayer( player )
+	}
+
+	return -1.0
+}
+
+
+
+array< RankedConnectingPlayerInfo > function Ranked_GetConnectingTeammatesInfo()
+{
+	return file.connectingTeammatesInfo
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function Ranked_UpdateEHIRankScore( EHI playerEHI, int rankScore )
+
+{
+	EHIScriptStruct ehiss = GetEHIScriptStruct( playerEHI )
+	ehiss.rankScore = rankScore
+}
+
+
+void function Ranked_UpdateEHIRankScorePrevSeason( EHI playerEHI, int rankScore )
+
+{
+	EHIScriptStruct ehiss = GetEHIScriptStruct( playerEHI )
+	ehiss.rankScorePrevSeason = rankScore
+
+}
+
+
+void function Ranked_UpdateEHIRankedLadderPosition( EHI playerEHI, int rankedLadderPosition )
+
+{
+	EHIScriptStruct ehiss = GetEHIScriptStruct( playerEHI )
+	ehiss.rankedLadderPosition = rankedLadderPosition
+
+
+
+
+
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function Ranked_UpdateEHIRankedLadderPositionPrevSeason( EHI playerEHI, int rankedLadderPosition )
+
+{
+	EHIScriptStruct ehiss = GetEHIScriptStruct( playerEHI )
+	ehiss.rankedLadderPositionPrevSeason = rankedLadderPosition
+}
+
+
+
+
+
+int function Ranked_GetLadderPosition( entity player )
+{
+
+		EHI playerEHI = ToEHI( player )
+		if ( !EHIHasValidScriptStruct( playerEHI ) )
+			return -1
+
+
+
+
+
+
+
+		Assert( !IsLobby() )
+		return GetEHIScriptStruct( playerEHI ).rankedLadderPosition
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	unreachable
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+SharedRankedDivisionData function Ranked_GetNewDivisionForNewSeasonOrSplitReset( entity player, ItemFlavor rankedPeriod, bool isSplitReset )
+{
+	string rankedPeriodRef = ItemFlavor_GetGUIDString( rankedPeriod )
+
+	ItemFlavor previousRankedPeriod
+	if ( isSplitReset )
+		previousRankedPeriod = rankedPeriod
+	else
+		previousRankedPeriod = expect ItemFlavor ( GetPrecedingRankedPeriod( rankedPeriod ) )
+	string previousRankedPeriodRef  = ItemFlavor_GetGUIDString( previousRankedPeriod )
+
+	int resetDivisionCount
+	switch ( rankedPeriodRef )
+	{
+		case RANKED_SEASON_13_GUIDSTRING:
+			
+			
+			resetDivisionCount = isSplitReset ? 4 : 2
+			break
+
+		default:
+			resetDivisionCount = RANKED_RESET_DIVISION_COUNT
+			break
+	}
+
+	
+	int previousRankedScore             = Ranked_GetHistoricalRankScore( player, previousRankedPeriodRef )
+	SharedRankedDivisionData divData    = Ranked_GetHistoricalRankedDivisionFromScore( previousRankedScore, previousRankedPeriodRef ) 
+
+	int resetDivisionIndex = maxint( 0,  divData.index - resetDivisionCount )
+
+	
+	if ( divData.index >= RANKED_RESET_DIVISION_FLOOR )
+	{
+		resetDivisionIndex = maxint( RANKED_RESET_DIVISION_FLOOR, resetDivisionIndex )
+	}
+	SharedRankedDivisionData newDivData = file.historicalRankedDivisions[ rankedPeriodRef ][ resetDivisionIndex ]
+
+	return newDivData
+}
+
+ItemFlavor function Ranked_GetRankedV2Sibling( ItemFlavor rankPeriodItemFlav )
+{
+	int rankPeriodStatus = Ranked_GetRankedV2SplitStatus( rankPeriodItemFlav )
+	Assert( rankPeriodStatus == RANKED_2PT0_SPLIT1 || rankPeriodStatus == RANKED_2PT0_SPLIT2, "Can't get sibling rank period for non split period " + string( ItemFlavor_GetAsset( rankPeriodItemFlav ) ) )
+	if ( rankPeriodStatus == RANKED_2PT0_SPLIT1 )
+	{
+		return expect ItemFlavor( GetFollowingRankedPeriod( rankPeriodItemFlav ) )
+	}
+	if ( rankPeriodStatus == RANKED_2PT0_SPLIT2 )
+	{
+		return expect ItemFlavor( GetPrecedingRankedPeriod( rankPeriodItemFlav ) )
+	}
+	unreachable
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int function Ranked_GetRankedV2SplitStatus( ItemFlavor rankPeriodItemFlav )
+{
+	if ( ItemFlavor_GetType( rankPeriodItemFlav ) == eItemType.ranked_2pt0_period )
+	{
+		var settingsBlock = ItemFlavor_GetSettingsBlock( rankPeriodItemFlav )
+		return ( GetSettingsBlockString( settingsBlock, "rankv2split" ) ).tointeger()
+	}
+	return RANKED_2PT0_NON_SPLIT
+}
+
+bool function Ranked_IsRankedV2FirstSplit( ItemFlavor rankPeriodItemFlav )
+{
+	return Ranked_GetRankedV2SplitStatus( rankPeriodItemFlav ) == RANKED_2PT0_SPLIT1
+}
+
+bool function Ranked_IsRankedV2SecondSplit( ItemFlavor rankPeriodItemFlav )
+{
+	return Ranked_GetRankedV2SplitStatus( rankPeriodItemFlav ) == RANKED_2PT0_SPLIT2
+}
+
+bool function Ranked_IsDisablePointGain( entity player )
+{
+	return GetConVarBool( "ranked_disable_point_gain" )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function Ranked_MeetRankedRequirement( entity player )
+{
+
+
+
+
+
+
+
+		return player.GetPersistentVarAsInt( RANKED_ACCESS_STATE_PERSISTENCE_VAR_NAME ) == eRankedAccessState.HAVE_ACCESS
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function Ranked_ShouldShowRankedBadge ()
+{
+	return GetCurrentPlaylistVarBool ( "Ranked_ShowRank" , true )
+}
+
+bool function Ranked_ShouldShowPreRankedBadge ()
+{
+	if  ( Ranked_ShouldShowRankedBadge () && GetCurrentPlaylistVarBool ( "ranked_show_prevrank" , false ) )
+		return true
+
+	return false
+}
+
+
+bool function Ranked_EntryCostAdjustmentEnabled()
+{
+	return tuning.entryCostAdjustmentEnabled
+}
+
+bool function Ranked_ShowObitFeedRP()
+{
+	return tuning.showObitFeedRP
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int ornull function Ranked_GetCurrentRankedPeriodEndTimeWithRumble()
+{
+	ItemFlavor currentRankedPeriod = GetItemFlavorByGUID( ConvertItemFlavorGUIDStringToGUID( Ranked_GetCurrentPeriodGUIDString() ) )
+
+	int ornull seasonEndDate = Playlist_GetRankedSeasonEndDate( Ranked_IsRankedV2FirstSplit( currentRankedPeriod ) )
+	int ornull playlistLockDate = Playlist_GetRankedPlaylistLockDate( Ranked_IsRankedV2FirstSplit( currentRankedPeriod ) )
+	if ( seasonEndDate != null && playlistLockDate != null )
+	{
+		expect int ( playlistLockDate )
+		expect int ( seasonEndDate )
+		if ( GetUnixTimestamp() < playlistLockDate )
+		{
+			return playlistLockDate
+		}
+		else
+		{
+			return seasonEndDate
+		}
+	}
+	return seasonEndDate
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int function Ranked_GetRankedV2Split2StartTime( ItemFlavor rankedPeriod )
+{
+	Assert( Ranked_IsRankedV2SecondSplit( rankedPeriod ) )
+
+	string playlistVarName = ItemFlavor_GetGUIDString( rankedPeriod ) + RANKED_V2_SPLIT2_START_TIME_POSTFIX
+	string str = GetCurrentPlaylistVarString( playlistVarName, "" )
+	if ( str != "" )
+	{
+		int ornull t = DateTimeStringToUnixTimestamp( str )
+		return expect int(t)
+		Warning( "Ranked period '%s' playlist var '%s' is not a valid datetime or Unix timestamp: \"%s\"", string(ItemFlavor_GetAsset( rankedPeriod )), playlistVarName, str )
+	}
+
+	var settingsBlock = ItemFlavor_GetSettingsBlock( rankedPeriod )
+	return expect int( DateTimeStringToUnixTimestamp( GetSettingsBlockString( settingsBlock, RANKED_V2_SPLIT2_START_TIME_FIELD_NAME ) ) )
+}
+
+bool function Ranked_IsPastRankedSeasonEndDate()
+{
+	int ornull seasonEndTime = Ranked_GetCurrentRankedPeriodEndTime()
+	if ( seasonEndTime != null )
+	{
+		expect int( seasonEndTime )
+		int current = GetUnixTimestamp()
+		return GetUnixTimestamp() >= seasonEndTime
+	}
+
+	return false
+}
+
+int ornull function Ranked_GetCurrentRankedPeriodEndTime()
+{
+	int ornull endTime = Ranked_GetRankedPeriodEndTime( GetItemFlavorByGUID( ConvertItemFlavorGUIDStringToGUID( Ranked_GetCurrentPeriodGUIDString() ) ) )
+	
+	return endTime
+}
+
+int ornull function Ranked_GetCurrentRankedPeriodLockTime()
+{
+	ItemFlavor rankedPeriod = GetItemFlavorByGUID( ConvertItemFlavorGUIDStringToGUID( Ranked_GetCurrentPeriodGUIDString() ) )
+	bool isFirstSplit = Ranked_IsRankedV2FirstSplit( rankedPeriod )
+	int ornull lockPlaylistDate = Playlist_GetRankedPlaylistLockDate( isFirstSplit )
+	return lockPlaylistDate
+}
+
+int ornull function Ranked_GetRankedPeriodEndTime( ItemFlavor rankedPeriod )
+{
+	
+	int ornull playlistEndTime = Playlist_GetRankedSeasonEndDate( Ranked_IsRankedV2FirstSplit( rankedPeriod ) )
+	if ( playlistEndTime != null )
+		return expect int( playlistEndTime )
+
+	if ( ItemFlavor_GetType( rankedPeriod ) == eItemType.ranked_2pt0_period )
+	{
+		if ( Ranked_IsRankedV2FirstSplit( rankedPeriod ) )
+		{
+			ItemFlavor ornull nextRankedPeriod = GetFollowingRankedPeriod( rankedPeriod )
+			Assert( nextRankedPeriod != null, format( "Ranked period: %s is first split but have no corresponding second split.", ItemFlavor_GetGUIDString( rankedPeriod ) ) )
+			return Ranked_GetRankedV2Split2StartTime( expect ItemFlavor( nextRankedPeriod ) )
+		}
+		else
+		{
+			return CalEvent_GetFinishUnixTime( Ranked_GetSeasonForRanked2Pt0Period( rankedPeriod ) )
+		}
+	}
+	else
+	{
+		return CalEvent_GetFinishUnixTime( rankedPeriod )
+	}
+
+	return null
+}
+
+
+
+int ornull function Ranked_GetRankedPeriodStartTime( ItemFlavor rankedPeriod )
+{
+	if ( ItemFlavor_GetType( rankedPeriod ) == eItemType.ranked_2pt0_period )
+	{
+		if ( Ranked_IsRankedV2SecondSplit( rankedPeriod ) )
+			return Ranked_GetRankedV2Split2StartTime( rankedPeriod )
+
+		return CalEvent_GetStartUnixTime( Ranked_GetSeasonForRanked2Pt0Period( rankedPeriod ) )
+	}
+
+	return CalEvent_GetStartUnixTime( rankedPeriod )
+}
+
+int ornull function Ranked_GetCurrentRankedPeriodStartTime()
+{
+	ItemFlavor ornull rankedPeriod = Ranked_GetCurrentActiveRankedPeriod()
+	if ( rankedPeriod == null )
+		return null
+
+	return Ranked_GetRankedPeriodStartTime( expect ItemFlavor( rankedPeriod ) )
+}
+
+bool function Ranked_RankedPeriodHasPlayerEvaluation( ItemFlavor rankedPeriod )
+{
+	if ( ItemFlavor_GetType( rankedPeriod ) != eItemType.ranked_2pt0_period )
+		return false
+	int lastRankedPeriodWithoutPlayerEvaluationEndTime = CalEvent_GetFinishUnixTime( Ranked_GetSeasonForRanked2Pt0Period( GetItemFlavorByGUID( ConvertItemFlavorGUIDStringToGUID( LAST_RANKED_PERIOD_WITHOUT_PLAYER_EVALUATION ) ) ) )
+	int rankedPeriodEndTime = CalEvent_GetFinishUnixTime( Ranked_GetSeasonForRanked2Pt0Period( rankedPeriod ) )
+	return rankedPeriodEndTime > lastRankedPeriodWithoutPlayerEvaluationEndTime
+}
+
+bool function IsPostS25RankedPeriod( ItemFlavor period )
+{
+	if ( ItemFlavor_GetType( period ) != eItemType.ranked_2pt0_period )
+		return false
+	return CalEvent_GetStartUnixTime( Ranked_GetSeasonForRanked2Pt0Period( period ) ) >= CalEvent_GetFinishUnixTime( GetItemFlavorByGUID( SEASON_25_GUID ) )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

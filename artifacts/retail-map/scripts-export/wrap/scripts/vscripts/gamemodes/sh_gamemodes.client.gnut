@@ -1,0 +1,1527 @@
+
+global function GameModes_Init
+
+
+
+
+
+global function GameMode_FindByDevName
+
+
+global function GameMode_RunServerInits
+global function GameMode_RunClientInits
+global function GameMode_RunSharedInits
+global function GameMode_IsActive
+global function GameMode_IsActiveForPlaylist
+global function GameMode_VerifyActiveMode
+global function RespawnBeacons_PLV_Enabled
+
+global function GameModeVariant_GetByDevName
+global function GameModeVariant_GetName
+global function GameModeVariant_GetIcon
+global function GameModeVariant_GetPlaylistFlag
+global function GameModeVariant_IsDefined
+global function GameModeVariant_IsActive
+global function GameModeVariant_IsActiveForPlaylist
+global function GameModeVariant_GetActiveMode
+
+
+global function GameMode_DoesModeDisplayIconsForAllFriendlyTeams
+global function GameMode_DoesModeDisplayIconsForAllTeams
+global function GameMode_DoesModeDisplayIconsForAllNPCs
+
+
+global struct GamemodeSettings
+{
+	string devName = ""
+	array<void functionref()> serverInits
+	array<void functionref()> clientInits
+	array<void functionref()> sharedInits
+}
+
+global struct GameModeVariantSettings
+{
+	string devName = ""
+	string name_localized = ""
+	asset icon = $""
+	int  baseMode
+	string playlist_flag = ""
+	array<void functionref()> serverInits
+	array<void functionref()> clientInits
+	array<void functionref()> sharedInits
+}
+
+
+
+
+global enum eGameModes
+{
+	invalid				= -1,
+
+	SURVIVAL 			= 0,
+	
+	
+	FREELANCE 			= 3,
+
+	ARENAS				= 4,
+
+
+	CONTROL				= 5,
+
+
+	FREEDM		 		= 6,
+
+
+
+	GUNGAME				= 7,
+
+
+
+	TDM					= 8,
+
+
+
+
+
+
+
+	UNHINGED			= 10,
+
+
+	_count
+}
+
+global enum eGameModeVariants
+{
+	invalid = -1,
+
+	SURVIVAL_FIRING_RANGE,
+	SURVIVAL_TRAINING,
+
+	SURVIVAL_RANKED,
+
+
+
+
+
+
+
+	SURVIVAL_AIRDROPEXTRA,
+
+
+
+
+
+
+
+	SURVIVAL_CAMPFIRE,
+
+
+
+
+
+
+
+
+
+
+	SURVIVAL_FRAGNCLEAR,
+	SURVIVAL_GOLDEN_HORSE,
+
+
+
+
+
+
+
+
+
+	SURVIVAL_RECRUIT,
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	SURVIVAL_VALENTINES_S15,
+
+
+
+
+
+
+
+	SURVIVAL_WINTEREXPRESS,
+
+
+
+
+
+
+
+
+
+	SURVIVAL_THE_HUNT,
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	SURVIVAL_SOLOS,
+
+
+
+
+
+
+
+
+
+
+	SURVIVAL_MYTHIC_S24,
+	SURVIVAL_ROCKET_BR,
+
+	SURVIVAL_UNHINGED,
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		ARENAS_RANKED,
+
+
+
+
+
+		FREEDM_TDM,
+
+
+		FREEDM_GUNGAME,
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	FREEDM_SCROUNGE,
+
+
+
+
+
+
+	_count
+}
+
+
+global enum eWinReason
+{
+	DEFAULT,
+	SCORE_LIMIT,
+	TIME_LIMIT,
+	ELIMINATION,
+	LOCKOUT, 
+	TEAM_FORFEIT, 
+	OBJECTIVE_COMPLETED, 
+	ADMIN_FORCED, 
+	_count
+}
+
+struct
+{
+	table<int , GamemodeSettings> gameModeDefs
+	table<int , GameModeVariantSettings> variantDefs
+
+	table<string, int> gameModesStringToIdMap
+
+	int activeVariantCache = eGameModeVariants._count 
+	table< int, bool > cachedVariantValue
+} file
+
+void function GameModes_Init()
+{
+	
+	
+	
+
+	
+	
+
+	GameMode_Create( eGameModes.SURVIVAL, SURVIVAL )
+
+
+
+		GameMode_AddClientInit( eGameModes.SURVIVAL, ClGamemodeSurvival_Init )
+
+
+
+
+
+
+		GameMode_AddSharedInit( eGameModes.SURVIVAL, GamemodeSurvivalShared_Init )
+
+
+	GameModeVariant_Create( eGameModeVariants.SURVIVAL_FIRING_RANGE, eGameModes.SURVIVAL )
+	GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_FIRING_RANGE, "survival_firingrange" )
+
+		GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_FIRING_RANGE, FiringRangeGameMode_Init )
+
+
+
+
+		GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_FIRING_RANGE, CombatRange_Init )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	GameModeVariant_Create( eGameModeVariants.SURVIVAL_TRAINING, eGameModes.SURVIVAL )
+	GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_TRAINING, "survival_training" )
+
+		GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_TRAINING, ShSurvivalTraining_Init )
+		GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_TRAINING, ShTutorial_Init )
+
+
+	GameModeVariant_Create( eGameModeVariants.SURVIVAL_RANKED, eGameModes.SURVIVAL )
+	GameModeVariant_SetDevName( eGameModeVariants.SURVIVAL_RANKED, GAMEMODE_SURVIVAL_RANKED )
+	GameModeVariant_SetName( eGameModeVariants.SURVIVAL_RANKED, "#PL_TRIO_RANKED" )
+	GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_RANKED, "is_ranked_game" )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	GameModeVariant_Create( eGameModeVariants.SURVIVAL_AIRDROPEXTRA, eGameModes.SURVIVAL )
+	GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_AIRDROPEXTRA, "airdrop_ltm_enabled" )
+
+		GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_AIRDROPEXTRA, AirdropExtra_Init )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		GameModeVariant_Create( eGameModeVariants.SURVIVAL_CAMPFIRE, eGameModes.SURVIVAL )
+		GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_CAMPFIRE, "is_campfire_mode" )
+
+			GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_CAMPFIRE, Campfire_Init )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+	
+
+
+
+
+
+
+
+	GameModeVariant_Create( eGameModeVariants.SURVIVAL_GOLDEN_HORSE, eGameModes.SURVIVAL )
+	GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_GOLDEN_HORSE, "is_golden_horse" )
+	GameModeVariant_SetDevName( eGameModeVariants.SURVIVAL_GOLDEN_HORSE, GAMEMODE_GOLDEN_HORSE )
+
+		GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_GOLDEN_HORSE, GoldenHorse_Init )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	GameModeVariant_Create( eGameModeVariants.SURVIVAL_RECRUIT, eGameModes.SURVIVAL )
+	GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_RECRUIT, "recruit_mode" )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		GameModeVariant_Create( eGameModeVariants.SURVIVAL_VALENTINES_S15, eGameModes.SURVIVAL )
+		GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_VALENTINES_S15, "is_valentines_s15" )
+		GameModeVariant_SetDevName( eGameModeVariants.SURVIVAL_VALENTINES_S15, GAMEMODE_DATE_NIGHT )
+
+			GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_VALENTINES_S15, Valentines_S15_Mode_Init )
+
+
+			GameModeVariant_AddClientInit( eGameModeVariants.SURVIVAL_VALENTINES_S15, ClValentines_Init )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		GameModeVariant_Create( eGameModeVariants.SURVIVAL_WINTEREXPRESS, eGameModes.SURVIVAL )
+		GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_WINTEREXPRESS, "is_winter_express_game" )
+		GameModeVariant_SetDevName( eGameModeVariants.SURVIVAL_WINTEREXPRESS, GAMEMODE_WINTER_EXPRESS )
+
+			GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_WINTEREXPRESS, WinterExpress_Init )
+
+
+
+
+
+
+
+
+		GameModeVariant_Create( eGameModeVariants.SURVIVAL_THE_HUNT, eGameModes.SURVIVAL )
+		GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_THE_HUNT, "bounty_hunt_enabled" )
+		GameModeVariant_SetDevName( eGameModeVariants.SURVIVAL_THE_HUNT, GAMEMODE_THE_HUNT_20 )
+
+			GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_THE_HUNT, BountyHunt_Init )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+	GameModeVariant_Create( eGameModeVariants.SURVIVAL_SOLOS, eGameModes.SURVIVAL )
+	GameModeVariant_SetDevName( eGameModeVariants.SURVIVAL_SOLOS, GAMEMODE_SURVIVAL_SOLOS )
+	GameModeVariant_SetName( eGameModeVariants.SURVIVAL_SOLOS, "#SURVIVAL_MODE_SOLOS" )
+	GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_SOLOS, "is_gamemode_solos" )
+
+		GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_SOLOS, Sh_Survival_Solos_Init )
+
+
+	
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	GameModeVariant_Create( eGameModeVariants.SURVIVAL_ROCKET_BR, eGameModes.SURVIVAL )
+	GameModeVariant_SetDevName( eGameModeVariants.SURVIVAL_ROCKET_BR, GAMEMODE_ROCKET_BR )
+	GameModeVariant_SetName( eGameModeVariants.SURVIVAL_ROCKET_BR, "#ROCKET_BR_NAME" )
+	GameModeVariant_SetPlaylistFlag( eGameModeVariants.SURVIVAL_ROCKET_BR, "is_rocket_br" )
+
+		GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_ROCKET_BR, Sh_Survival_RocketBR_Init )
+
+
+
+
+
+
+
+
+
+
+
+
+
+	GameModeVariant_Create( eGameModeVariants.SURVIVAL_UNHINGED, eGameModes.SURVIVAL )
+	GameModeVariant_SetDevName( eGameModeVariants.SURVIVAL_UNHINGED, GAMEMODE_SURVIVAL_UNHINGED )
+	
+
+		GameModeVariant_AddSharedInit( eGameModeVariants.SURVIVAL_UNHINGED, Sh_GamemodeSurvivalUnhinged_Init )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+
+
+
+
+
+
+	GameMode_Create( eGameModes.ARENAS, GAMEMODE_ARENAS )
+
+
+
+		GameMode_AddClientInit( eGameModes.ARENAS, ClGamemodeSurvival_Init )
+
+
+		GameMode_AddSharedInit( eGameModes.ARENAS, GamemodeSurvivalShared_Init )
+
+
+	
+
+
+
+
+
+
+		GameModeVariant_Create( eGameModeVariants.ARENAS_RANKED, eGameModes.ARENAS )
+		GameModeVariant_SetPlaylistFlag( eGameModeVariants.ARENAS_RANKED, "is_arenas_ranked" )
+
+
+
+
+	GameMode_Create( eGameModes.CONTROL, GAMEMODE_CONTROL )
+	
+	
+	
+
+
+
+		GameMode_AddClientInit( eGameModes.CONTROL, ClGamemodeSurvival_Init )
+
+
+		GameMode_AddSharedInit( eGameModes.CONTROL, GamemodeSurvivalShared_Init )
+
+
+
+
+
+
+
+
+	GameMode_Create( eGameModes.FREELANCE, GAMEMODE_FREELANCE )
+
+
+
+
+		GameMode_AddClientInit( eGameModes.FREELANCE, ClientInit_Freelance )
+
+
+		GameMode_AddSharedInit( eGameModes.FREELANCE, SharedInit_Freelance )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	GameMode_Create( eGameModes.FREEDM, GAMEMODE_FREEDM )
+
+
+
+		GameMode_AddClientInit( eGameModes.FREEDM, FreeDM_GamemodeInitClient )
+
+
+		GameMode_AddSharedInit( eGameModes.FREEDM, FreeDM_GamemodeInitShared )
+
+
+	
+	
+
+
+
+
+
+
+
+
+
+
+
+
+
+		GameModeVariant_Create( eGameModeVariants.FREEDM_TDM, eGameModes.FREEDM )
+		GameModeVariant_SetPlaylistFlag( eGameModeVariants.FREEDM_TDM, "freedm_tdm_active" )
+		GameModeVariant_SetDevName( eGameModeVariants.FREEDM_TDM, TEAM_DEATHMATCH )
+
+			GameModeVariant_AddSharedInit( eGameModeVariants.FREEDM_TDM, TDM_Init )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		GameModeVariant_Create( eGameModeVariants.FREEDM_GUNGAME, eGameModes.FREEDM )
+		GameModeVariant_SetPlaylistFlag( eGameModeVariants.FREEDM_GUNGAME, "freedm_gun_game_active" )
+
+			GameModeVariant_AddSharedInit( eGameModeVariants.FREEDM_GUNGAME, GunGame_Init )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+
+
+
+
+
+
+
+
+
+
+		file.cachedVariantValue.clear()
+
+
+
+
+
+
+
+
+	
+	GameMode_VerifyModes()
+}
+
+void function GameMode_NotifyUIOfModeChange( string gametypeStr, int gametypeID )
+{
+	GAMETYPE = gametypeStr
+	GAMETYPE_ID = gametypeID
+}
+
+
+
+
+
+void function GameMode_Create( int modeId, string stringModeName )
+{
+	Assert( !(modeId in file.gameModeDefs), "Gametype already defined!" )
+
+	GamemodeSettings settings
+	settings.devName = stringModeName
+
+	file.gameModeDefs[ modeId ] <- settings
+	file.gameModesStringToIdMap[ stringModeName ] <- modeId
+}
+
+void function GameMode_AddServerInit( int modeId, void functionref() func )
+{
+	Assert( modeId in file.gameModeDefs, "No MP Gametype specified in _settings.nut" )
+	file.gameModeDefs[ modeId ].serverInits.append( func )
+}
+
+void function GameMode_AddClientInit( int modeId, void functionref() func )
+{
+	Assert( modeId in file.gameModeDefs, "No MP Gametype specified in _settings.nut" )
+	file.gameModeDefs[ modeId ].clientInits.append( func )
+}
+
+void function GameMode_AddSharedInit( int modeId, void functionref() func )
+{
+	Assert( modeId in file.gameModeDefs, "No MP Gametype specified in _settings.nut" )
+	file.gameModeDefs[ modeId ].sharedInits.append( func )
+}
+
+
+
+void function GameModeVariant_Create( int variantId, int baseMode )
+{
+	Assert( !(variantId in file.variantDefs), "Variant already defined!" )
+
+	GameModeVariantSettings settings
+	settings.baseMode = baseMode
+	file.variantDefs[ variantId ] <- settings
+}
+
+void function GameModeVariant_SetDevName( int variantId, string devName )
+{
+	Assert( variantId in file.variantDefs, "No variant Gametype specified in _settings.nut" )
+	file.variantDefs[ variantId ].devName = devName
+}
+
+void function GameModeVariant_SetName( int variantId, string nameText )
+{
+	Assert( variantId in file.variantDefs, "No variant Gametype specified in _settings.nut" )
+	file.variantDefs[ variantId ].name_localized = nameText
+}
+
+void function GameModeVariant_SetIcon( int variantId, asset icon )
+{
+	Assert( variantId in file.variantDefs, "No variant Gametype specified in _settings.nut" )
+	file.variantDefs[ variantId ].icon = icon
+}
+
+void function GameModeVariant_SetPlaylistFlag( int variantId, string playlistFlag )
+{
+	Assert( variantId in file.variantDefs, "No variant Gametype specified in _settings.nut" )
+	file.variantDefs[ variantId ].playlist_flag = playlistFlag
+}
+
+void function GameModeVariant_AddServerInit( int variantId, void functionref() initFunc )
+{
+	file.variantDefs[ variantId ].serverInits.append( initFunc )
+}
+
+void function GameModeVariant_AddClientInit( int variantId, void functionref() initFunc )
+{
+	file.variantDefs[ variantId ].clientInits.append( initFunc )
+}
+
+void function GameModeVariant_AddSharedInit( int variantId, void functionref() initFunc )
+{
+	file.variantDefs[ variantId ].sharedInits.append( initFunc )
+}
+
+
+
+
+
+
+
+int function GameMode_FindByDevName( string gamemodeDevName )
+{
+	if ( !( gamemodeDevName in file.gameModesStringToIdMap ) )
+	{
+		return eGameModes.invalid
+	}
+
+	return file.gameModesStringToIdMap[ gamemodeDevName ]
+}
+
+bool function GameMode_IsActive( int modeId )
+{
+	return GAMETYPE_ID == modeId
+}
+
+bool function GameMode_IsActiveForPlaylist( string playlist, int modeId )
+{
+	for ( int i = 0; i < GetPlaylistGamemodesCount( playlist ); i++ )
+	{
+		if ( GameMode_FindByDevName( GetPlaylistGamemodeByIndex( playlist, i ) ) == modeId )
+		{
+			return true
+		}
+	}
+
+	return false
+}
+
+
+
+int function GameModeVariant_GetByDevName( string variantDevName )
+{
+	foreach ( variantId, variantDef in file.variantDefs )
+	{
+		if ( variantDef.devName == variantDevName )
+		{
+			return variantId
+		}
+	}
+
+	return eGameModeVariants.invalid
+}
+
+string function GameModeVariant_GetName( int variantId )
+{
+	Assert( variantId in file.variantDefs, "No variant gametype specified in _settings.nut" )
+	return file.variantDefs[ variantId ].name_localized
+}
+
+asset function GameModeVariant_GetIcon( int variantId )
+{
+	Assert( variantId in file.variantDefs, "No variant gametype specified in _settings.nut" )
+	return file.variantDefs[ variantId ].icon
+}
+
+string function GameModeVariant_GetPlaylistFlag( int variantId )
+{
+	Assert( variantId in file.variantDefs, "No variant gametype specified in _settings.nut" )
+	return file.variantDefs[ variantId ].playlist_flag
+}
+
+bool function GameModeVariant_IsDefined( int variantId )
+{
+	return ( variantId in file.variantDefs )
+}
+
+bool function GameModeVariant_IsActiveForPlaylist( string playlist, int variantId )
+{
+	if( variantId == eGameModeVariants.invalid )
+	{
+		
+		
+		int activeVariant = file.activeVariantCache == eGameModeVariants._count ? GameModeVariant_GetActiveMode() : file.activeVariantCache
+		return activeVariant == eGameModeVariants.invalid
+	}
+
+	
+	if ( file.variantDefs[ variantId ].devName.len() != 0 && GetPlaylistVarString( playlist, "variant", "" ) == file.variantDefs[ variantId ].devName )
+	{
+		return true
+	}
+
+	return GetPlaylistVarBool( playlist, file.variantDefs[ variantId ].playlist_flag, false )
+}
+
+bool function GameModeVariant_IsActive( int variantId )
+{
+	if ( !(variantId in file.cachedVariantValue) )
+		file.cachedVariantValue[variantId] <- GameModeVariant_IsActiveForPlaylist( GetCurrentPlaylistName(), variantId )
+	return file.cachedVariantValue[variantId]
+}
+
+int function GameModeVariant_GetActiveMode()
+{
+	foreach( variantId, modeSettings in file.variantDefs )
+	{
+		if ( GameModeVariant_IsActive( variantId ) )
+		{
+			return variantId
+		}
+	}
+
+	return eGameModeVariants.invalid
+}
+
+
+
+
+
+void function GameMode_RunServerInits()
+{
+	Assert( GAMETYPE_ID in file.gameModeDefs, "No MP Gametype specified in _settings.nut" )
+	foreach ( initFunc in file.gameModeDefs[ GAMETYPE_ID ].serverInits )
+	{
+		initFunc()
+	}
+
+	int variantId = GameModeVariant_GetActiveMode()
+	if ( variantId != eGameModeVariants.invalid )
+	{
+		foreach( initFunc in file.variantDefs[ variantId ].serverInits )
+		{
+			initFunc()
+		}
+	}
+}
+
+void function GameMode_RunClientInits()
+{
+	Assert( GAMETYPE_ID in file.gameModeDefs, "No MP Gametype specified in _settings.nut" )
+	foreach ( initFunc in file.gameModeDefs[ GAMETYPE_ID ].clientInits )
+	{
+		initFunc()
+	}
+
+	int variantId = GameModeVariant_GetActiveMode()
+	if ( variantId != eGameModeVariants.invalid )
+	{
+		foreach( initFunc in file.variantDefs[ variantId ].clientInits )
+		{
+			initFunc()
+		}
+	}
+}
+
+void function GameMode_RunSharedInits()
+{
+	Assert( GAMETYPE_ID in file.gameModeDefs, "No MP Gametype specified in _settings.nut" )
+	foreach ( initFunc in file.gameModeDefs[ GAMETYPE_ID ].sharedInits )
+	{
+		initFunc()
+	}
+
+	int variantId = GameModeVariant_GetActiveMode()
+	if ( variantId != eGameModeVariants.invalid )
+	{
+		foreach( initFunc in file.variantDefs[ variantId ].sharedInits )
+		{
+			initFunc()
+		}
+	}
+}
+
+void function GameMode_VerifyModes()
+{
+	foreach ( gameModeId, gameModeData in file.gameModeDefs )
+	{
+		Assert( gameModeId > eGameModes.invalid && gameModeId < eGameModes._count, "GAMEMODE not defined properly in eGameModes!" )
+	}
+
+	foreach ( variantId, variantDef in file.variantDefs )
+	{
+		Assert( variantId > eGameModeVariants.invalid && variantId < eGameModeVariants._count, "Variant not defined properly in eGameModeVariants" )
+	}
+}
+
+void function GameMode_VerifyActiveMode()
+{
+	Assert( GAMETYPE_ID in file.gameModeDefs, "Active gamemode is invalid" )
+
+	bool hasDef = false
+	foreach( variantId, variantDef in file.variantDefs )
+	{
+		if ( GameModeVariant_IsActive( variantId ) )
+		{
+			Assert( !hasDef, "Multiple variants are set active!" )
+			Assert( variantDef.baseMode == GAMETYPE_ID, "Active game mode variant " + GetEnumString("eGameModeVariants", variantId ) + " is based on a different gamemode " + GetEnumString("eGameModes", variantDef.baseMode) + " from the active mode '" + GetEnumString("eGameModes", GAMETYPE_ID) + "'" )
+			hasDef = true
+		}
+	}
+}
+
+
+bool function GameMode_DoesModeDisplayIconsForAllFriendlyTeams( string mode )
+{
+	return AllianceProximity_IsUsingAlliances()
+}
+
+
+
+bool function GameMode_DoesModeDisplayIconsForAllTeams( string mode )
+{
+	return GetCurrentPlaylistVarBool( "show_all_teams_on_map", false )
+}
+
+
+
+bool function GameMode_DoesModeDisplayIconsForAllNPCs( string mode )
+{
+	return GetCurrentPlaylistVarBool( "npc_show_all_on_map", false )
+}
+
+
+bool function RespawnBeacons_PLV_Enabled()
+{
+	bool result = GetCurrentPlaylistVarBool( "respawn_beacons_enabled", true )
+
+	if ( result)
+	{
+		result = !Freespawns_RespawnBeacons_Disabled()
+	}
+
+	return result
+}

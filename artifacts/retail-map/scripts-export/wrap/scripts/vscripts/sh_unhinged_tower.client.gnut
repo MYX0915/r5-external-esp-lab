@@ -1,0 +1,230 @@
+
+
+global function UnhingedTower_Init
+
+
+
+
+
+
+
+#if DEV
+
+global function DEV_UhingedTower_ToggleEffectOnAll
+
+#endif
+
+
+
+const asset UNHINGED_TOWER_VFX_FIRE = $"P_fire_uh_01"
+const asset UNHINGED_TOWER_VFX_SPARKS = $"P_sparks_uh_01"
+const asset UNHINGED_TOWER_VFX_SMOKE = $"P_smoke_uh_01"
+const asset UNHINGED_TOWER_VFX_FIREWORKS = $"P_fireworks_uh_01"
+const asset UNHINGED_TOWER_VFX_PERF_TEST = $"P_podium_fireball"
+
+
+const string UNHINGED_TOWER_SCRIPT_NAME = "prop_unhinged_tower"
+
+const string UNHINGED_TOWER_ATTACHMENT_PERF_TEST = "post_vfx_emitter_uh_01"
+
+
+global enum eUnhingedTower_EffectType
+{
+	FIRE,
+	SMOKE,
+	HOLO,
+	SPARKS,
+	FIREWORKS,
+
+	_count,
+}
+
+struct vfxInfo
+{
+	vector																							vfxLocation
+	vector																							vfxAngles
+
+
+
+
+}
+
+struct
+{
+
+
+
+
+
+	table< entity, array< vfxInfo >	>																towerToVFXInfoPoints
+
+	table< int, asset >																				effectTypeToVFXAsset
+} file
+
+
+void function UnhingedTower_Init()
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	PrecacheParticleSystem( UNHINGED_TOWER_VFX_FIRE )
+	PrecacheParticleSystem( UNHINGED_TOWER_VFX_SPARKS )
+	PrecacheParticleSystem( UNHINGED_TOWER_VFX_SMOKE )
+	PrecacheParticleSystem( UNHINGED_TOWER_VFX_FIREWORKS )
+
+	file.effectTypeToVFXAsset[eUnhingedTower_EffectType.FIRE] <- UNHINGED_TOWER_VFX_FIRE
+	file.effectTypeToVFXAsset[eUnhingedTower_EffectType.SPARKS] <- UNHINGED_TOWER_VFX_SPARKS
+	file.effectTypeToVFXAsset[eUnhingedTower_EffectType.SMOKE] <- UNHINGED_TOWER_VFX_SMOKE
+	file.effectTypeToVFXAsset[eUnhingedTower_EffectType.FIREWORKS] <- UNHINGED_TOWER_VFX_FIREWORKS
+
+	if ( GetCurrentPlaylistVarBool( "unhinged_auto_trigger_map_choreography", false ) )
+	{
+
+
+
+	}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if DEV
+void function DEV_UhingedTower_ToggleEffectOnAll( int effectType )
+{
+	Remote_ServerCallFunction( "UnhingedTower_ClientToServer_ToggleEffectOnAll", effectType )
+}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+      

@@ -1,0 +1,234 @@
+global function MysteryLegends_IsEnabled 								
+
+
+global function MysteryLegends_Init
+global function MysteryLegends_IsPlayerSpawnAsRandomCharacterEnabled 	
+global function MysteryLegends_IsPlayerRespawnAsRandomCharacterEnabled	
+global function MysteryLegends_IsPlayerGivenAllUpgradesAlwaysEnabled	
+global function MysteryLegends_IsPlayerGivenUpgradesEnabled				
+global function MysteryLegends_IsPlayerAutomaticUpgradesEnabled			
+
+
+
+const float MYSTERY_LEGENDS_FREEFALL_ANNOUNCEMENT_DURATION = 7.0
+const int MYSTERY_LEGENDS_FREEFALL_ANNOUNCEMENT_PRIORTIY = 900
+
+
+const string MYSTERY_LEGENDS_SFX_HUD_ANNOUCE_LEGEND_RESPAWN = "UI_MysteryLegends_Widget_Stinger_Respawn"
+
+
+bool function MysteryLegends_IsEnabled()
+{
+	return GetCurrentPlaylistVarBool( "is_mystery_legends", false )
+}
+
+
+
+bool function MysteryLegends_IsPlayerSpawnAsRandomCharacterEnabled()
+{
+	return GetCurrentPlaylistVarBool( "random_character_on_spawn_enabled", false )
+}
+
+
+
+
+bool function MysteryLegends_IsPlayerRespawnAsRandomCharacterEnabled()
+{
+	return GetCurrentPlaylistVarBool( "random_character_on_respawn_enabled", false )
+}
+
+
+
+
+bool function MysteryLegends_IsPlayerGivenAllUpgradesAlwaysEnabled()
+{
+	return GetCurrentPlaylistVarBool( "give_player_all_upgrades_always_enabled", false )
+}
+
+
+
+
+bool function MysteryLegends_IsPlayerGivenUpgradesEnabled()
+{
+	return GetCurrentPlaylistVarBool( "give_player_upgrades_enabled", false )
+}
+
+
+
+
+bool function MysteryLegends_IsPlayerAutomaticUpgradesEnabled()
+{
+	return MysteryLegends_IsPlayerGivenUpgradesEnabled() || MysteryLegends_IsPlayerGivenAllUpgradesAlwaysEnabled()
+}
+
+
+
+void function MysteryLegends_Init()
+{
+	if ( !MysteryLegends_IsEnabled() )
+		return
+
+
+
+
+
+
+
+
+
+		AddCallback_GameStateEnter( eGameState.Prematch, MysteryLegends_GameStateEnter_Prematch )
+
+}
+
+
+
+void function MysteryLegends_GameStateEnter_Prematch()
+{
+	AddCallback_ItemFlavorLoadoutSlotDidChange_SpecificPlayer( LocalClientEHI(), Loadout_Character(), MysteryLegends_OnCharacterChangedAnnouncement )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function MysteryLegends_OnCharacterChangedAnnouncement( EHI playerEHI, ItemFlavor flavor )
+{
+	entity player = GetLocalClientPlayer()
+	EHI localPlayerEHI = ToEHI( player )
+	if ( localPlayerEHI == playerEHI )
+	{
+		MysteryLegends_RespawningAsCharacterAnnouncement( player )
+	}
+}
+
+
+
+void function MysteryLegends_RespawningAsCharacterAnnouncement( entity player )
+{
+	if ( !IsValid( player ) || player != GetLocalClientPlayer() )
+		return
+
+	ItemFlavor character = LoadoutSlot_WaitForItemFlavor( ToEHI( player ), Loadout_Character() )
+	asset legendIcon      = CharacterClass_GetGalleryPortrait( character )
+	string characterName = Localize( ItemFlavor_GetLongName( character ) )
+
+	bool hasUnspentUpgrades = EvoLevels_GetUnspentUpgradePoints( player ) > 0
+
+	float duration                = MYSTERY_LEGENDS_FREEFALL_ANNOUNCEMENT_DURATION
+	string messageText            = Localize("#GAMEMODE_MYSTERY_LEGENDS_RESPAWNING_AS_CHARACTER", characterName )
+
+	string subText                = hasUnspentUpgrades ? "#GAMEMODE_MYSTERY_LEGENDS_RESPAWNING_UPGRADE_CHARACTER" : ""
+	int subTextCount              = 1
+	vector titleColor             = <0, 0, 0>
+	int verticalOffset            = 50
+	asset icon                    = legendIcon
+	string soundAlias             = MYSTERY_LEGENDS_SFX_HUD_ANNOUCE_LEGEND_RESPAWN
+	int style                     = ANNOUNCEMENT_STYLE_SWEEP
+	int priority 				  = MYSTERY_LEGENDS_FREEFALL_ANNOUNCEMENT_PRIORTIY
+
+	if ( subTextCount > 1 )
+	{
+		int textSelection = RandomIntRange( 0, subTextCount )
+		subText = subText + "_" + textSelection
+	}
+
+	AnnouncementData announcement = Announcement_Create( messageText )
+	announcement.drawOverScreenFade = true
+	Announcement_SetSubText( announcement, subText )
+	Announcement_SetHideOnDeath( announcement, true )
+	Announcement_SetDuration( announcement, duration )
+	Announcement_SetPurge( announcement, true )
+	Announcement_SetStyle( announcement, style )
+	Announcement_SetSoundAlias( announcement, soundAlias )
+	Announcement_SetTitleColor( announcement, titleColor )
+	Announcement_SetVerticalOffset( announcement, verticalOffset )
+	Announcement_SetIcon( announcement, icon )
+	Announcement_SetPriority( announcement, priority )
+	AnnouncementFromClass( player, announcement )
+}
+

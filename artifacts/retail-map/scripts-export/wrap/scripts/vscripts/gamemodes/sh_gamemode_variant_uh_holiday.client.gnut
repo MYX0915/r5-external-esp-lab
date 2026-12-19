@@ -1,0 +1,84 @@
+
+global function GamemodeVariant_UH_Holiday_Init
+
+
+const asset DEATHFIELD_EFFECT 															= $"P_screen_survival_winter_FP"
+const string COLOR_CORRECTION_BLIZZARD 													= "materials/correction/outside_ring_blizzard.raw_hdr"
+const asset OBSERVER_DEATHFIELD_EFFECT 													= $"P_screen_survival_winter_FP"
+const float VFX_RING_TRANSITION_TIME													= 30.0
+
+const asset VFX_RING_INNER_1K_X_1K_OPACITY												= $"P_sort_ring_radCP1_opaCP2_1k_x_1k_winter"
+const asset VFX_RING_INNER_1K_X_5K_OPACITY												= $"P_sort_ring_radCP1_opaCP2_1k_x_5k_winter"
+const asset VFX_RING_INNER_1K_X_100K_OPACITY											= $"P_sort_ring_radCP1_opaCP2_1k_x_100k_winter"
+const asset VFX_RING_OUTER_1K_X_1K_OPACITY												= $"outside_ring_radCP1_opaCP2_1k_x_1k_winter"
+const asset VFX_RING_OUTER_1K_X_5K_OPACITY												= $"outside_ring_radCP1_opaCP2_1k_x_5k_winter"
+const asset VFX_RING_OUTER_1K_X_100K_OPACITY											= $"outside_ring_radCP1_opaCP2_1k_x_100k_winter"
+
+const asset VFX_RING_INNER_1K_X_1K_PRECISE												= $"P_sort_survival_radius_CP_1k_x_1k_blizzard"
+const asset VFX_RING_INNER_1K_X_5K_PRECISE												= $"P_sort_survival_radius_CP_1k_x_5k_blizzard"
+const asset VFX_RING_INNER_1K_X_100K_PRECISE											= $"P_sort_survival_radius_CP_1k_x_100k_blizzard"
+const asset VFX_RING_OUTER_1K_X_1K_PRECISE												= $"outside_survival_radius_CP_1k_x_1k_winter"
+const asset VFX_RING_OUTER_1K_X_5K_PRECISE												= $"outside_survival_radius_CP_1k_x_5k_winter"
+const asset VFX_RING_OUTER_1K_X_100K_PRECISE											= $"outside_survival_radius_CP_1k_x_100k_winter"
+
+const asset VFX_RING_INNER_1_X_1														= $"P_sort_survival_radius_CP_1x1_winter"
+const asset VFX_RING_INNER_1_X_5														= $"P_sort_survival_radius_CP_1x5_winter"
+const asset VFX_RING_INNER_1_X_100														= $"P_sort_survival_radius_CP_1x100_winter"
+const asset VFX_RING_OUTER_1_X_1														= $"outside_survival_radius_CP_1x1_winter"
+const asset VFX_RING_OUTER_1_X_5														= $"outside_survival_radius_CP_1x5_winter"
+const asset VFX_RING_OUTER_1_X_100														= $"outside_survival_radius_CP_1x100_winter"
+
+
+void function GamemodeVariant_UH_Holiday_Init()
+{
+	if ( !GamemodeVariant_UH_Holiday_IsHolidayEnabled() )
+		return
+
+	
+	PrecacheParticleSystem( DEATHFIELD_EFFECT )
+	PrecacheParticleSystem( OBSERVER_DEATHFIELD_EFFECT )
+
+	PrecacheParticleSystem( VFX_RING_INNER_1K_X_1K_OPACITY )
+	PrecacheParticleSystem( VFX_RING_INNER_1K_X_5K_OPACITY )
+	PrecacheParticleSystem( VFX_RING_INNER_1K_X_100K_OPACITY )
+	PrecacheParticleSystem( VFX_RING_OUTER_1K_X_1K_OPACITY )
+	PrecacheParticleSystem( VFX_RING_OUTER_1K_X_5K_OPACITY )
+	PrecacheParticleSystem( VFX_RING_OUTER_1K_X_100K_OPACITY )
+
+	PrecacheParticleSystem( VFX_RING_INNER_1K_X_1K_PRECISE )
+	PrecacheParticleSystem( VFX_RING_INNER_1K_X_5K_PRECISE )
+	PrecacheParticleSystem( VFX_RING_INNER_1K_X_100K_PRECISE )
+	PrecacheParticleSystem( VFX_RING_OUTER_1K_X_1K_PRECISE )
+	PrecacheParticleSystem( VFX_RING_OUTER_1K_X_5K_PRECISE )
+	PrecacheParticleSystem( VFX_RING_OUTER_1K_X_100K_PRECISE )
+
+	PrecacheParticleSystem( VFX_RING_INNER_1_X_1 )
+	PrecacheParticleSystem( VFX_RING_INNER_1_X_5 )
+	PrecacheParticleSystem( VFX_RING_INNER_1_X_100 )
+	PrecacheParticleSystem( VFX_RING_OUTER_1_X_1 )
+	PrecacheParticleSystem( VFX_RING_OUTER_1_X_5 )
+	PrecacheParticleSystem( VFX_RING_OUTER_1_X_100 )
+
+	
+	SurvivalDeathfieldFXSettings customDeathfieldSettings
+	customDeathfieldSettings.colorCorrection = COLOR_CORRECTION_BLIZZARD
+	customDeathfieldSettings.deathfieldEffect = DEATHFIELD_EFFECT
+	customDeathfieldSettings.observerDeathfieldEffect = OBSERVER_DEATHFIELD_EFFECT
+	customDeathfieldSettings.deathfieldInnerOpacityFxIdx = [ GetParticleSystemIndex( VFX_RING_INNER_1K_X_1K_OPACITY ), GetParticleSystemIndex( VFX_RING_INNER_1K_X_5K_OPACITY ), GetParticleSystemIndex( VFX_RING_INNER_1K_X_100K_OPACITY ) ]
+	customDeathfieldSettings.deathfieldOuterOpacityFxIdx = [ GetParticleSystemIndex( VFX_RING_OUTER_1K_X_1K_OPACITY ), GetParticleSystemIndex( VFX_RING_OUTER_1K_X_5K_OPACITY ), GetParticleSystemIndex( VFX_RING_OUTER_1K_X_100K_OPACITY ) ]
+	customDeathfieldSettings.deathfieldInnerPreciseFxIdx = [ GetParticleSystemIndex( VFX_RING_INNER_1K_X_1K_PRECISE ), GetParticleSystemIndex( VFX_RING_INNER_1K_X_5K_PRECISE ), GetParticleSystemIndex( VFX_RING_INNER_1K_X_100K_PRECISE ) ]
+	customDeathfieldSettings.deathfieldOuterPreciseFxIdx = [ GetParticleSystemIndex( VFX_RING_OUTER_1K_X_1K_PRECISE ), GetParticleSystemIndex( VFX_RING_OUTER_1K_X_5K_PRECISE ), GetParticleSystemIndex( VFX_RING_OUTER_1K_X_100K_PRECISE ) ]
+	customDeathfieldSettings.deathfieldInnerFxIdx = [ GetParticleSystemIndex( VFX_RING_INNER_1_X_1 ), GetParticleSystemIndex( VFX_RING_INNER_1_X_5 ), GetParticleSystemIndex( VFX_RING_INNER_1_X_100 ) ]
+	customDeathfieldSettings.deathfieldOuterFxIdx = [ GetParticleSystemIndex( VFX_RING_OUTER_1_X_1 ), GetParticleSystemIndex( VFX_RING_OUTER_1_X_5 ), GetParticleSystemIndex( VFX_RING_OUTER_1_X_100 ) ]
+	customDeathfieldSettings.fxTransitionTime = VFX_RING_TRANSITION_TIME
+
+	SurvivalDeathfield_SetDeathfieldFXSettings( customDeathfieldSettings )
+}
+
+
+
+bool function GamemodeVariant_UH_Holiday_IsHolidayEnabled()
+{
+	return GetCurrentPlaylistVarBool( "gamemodevariant_uh_holiday_enabled", false )
+}
+

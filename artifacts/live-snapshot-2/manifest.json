@@ -1,0 +1,777 @@
+{
+ "captured_at": "2026-12-08T22:56:51",
+ "module_base": "0x7FF794C60000",
+ "level": "mp_rr_canyonlands_staging_mu1",
+ "local_entity": "0x1A9F007C0",
+ "camera_and_angles": [
+  -7251.1220703125,
+  -258.9418640136719,
+  42.03125,
+  26.04486083984375,
+  134.22618103027344,
+  -0.0439453125
+ ],
+ "entity_list_rva": "0x6B53758",
+ "obj_size": 5648,
+ "field_offsets": {
+  "m_ModelName": "0x30",
+  "m_iSignifierName": "0x478",
+  "m_scriptName": "0x590",
+  "m_iHealth": "0x330",
+  "m_iTeamNum": "0x340",
+  "m_localAngles": "0x390",
+  "m_customScriptInt": "0x15D4"
+ },
+ "entities": [
+  {
+   "index": 0,
+   "addr": "0x29CF88C0",
+   "file": "entities\\e0000_29CF88C0.bin",
+   "size": 5648,
+   "signifier": "worldspawn",
+   "scriptName": "",
+   "model": "maps/mp_rr_canyonlands_staging_mu1.bsp",
+   "sha256": "8f8a93aae7e347fd"
+  },
+  {
+   "index": 20,
+   "addr": "0x1A9F007C0",
+   "file": "entities\\e0020_1A9F007C0.bin",
+   "size": 5648,
+   "signifier": "player",
+   "scriptName": "",
+   "model": "mdl/humans/class/medium/bloodhound_lgnd_v26_rework_w.rmdl",
+   "sha256": "e139a939869ef037"
+  },
+  {
+   "index": 284,
+   "addr": "0x2AB102D0",
+   "file": "entities\\e0284_2AB102D0.bin",
+   "size": 5648,
+   "signifier": "sky_camera",
+   "scriptName": "",
+   "model": "",
+   "sha256": "4597344e8d55619d"
+  },
+  {
+   "index": 285,
+   "addr": "0x13EE34640",
+   "file": "entities\\e0285_13EE34640.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "26090665b57c72ff"
+  },
+  {
+   "index": 287,
+   "addr": "0x13EE35CC0",
+   "file": "entities\\e0287_13EE35CC0.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "2329f0232a54b837"
+  },
+  {
+   "index": 288,
+   "addr": "0x16F7EAB10",
+   "file": "entities\\e0288_16F7EAB10.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "a7f0678c514732b0"
+  },
+  {
+   "index": 289,
+   "addr": "0x16F7EC190",
+   "file": "entities\\e0289_16F7EC190.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "50178e56ade0889e"
+  },
+  {
+   "index": 290,
+   "addr": "0x16F7ED810",
+   "file": "entities\\e0290_16F7ED810.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "fd2898970aba8227"
+  },
+  {
+   "index": 291,
+   "addr": "0x16F7EEE90",
+   "file": "entities\\e0291_16F7EEE90.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "d55f1fda228f19a9"
+  },
+  {
+   "index": 432,
+   "addr": "0x1A9C4DCC0",
+   "file": "entities\\e0432_1A9C4DCC0.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "9df17f0c1a900ee8"
+  },
+  {
+   "index": 484,
+   "addr": "0x19A73EC60",
+   "file": "entities\\e0484_19A73EC60.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "41530a395a87562b"
+  },
+  {
+   "index": 492,
+   "addr": "0x1A9C4F340",
+   "file": "entities\\e0492_1A9C4F340.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "42540a5b82ff24cd"
+  },
+  {
+   "index": 493,
+   "addr": "0x1A9C509C0",
+   "file": "entities\\e0493_1A9C509C0.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "f5c3646175dfcb73"
+  },
+  {
+   "index": 494,
+   "addr": "0x1A9C52040",
+   "file": "entities\\e0494_1A9C52040.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "c1a71f7c9e64966f"
+  },
+  {
+   "index": 495,
+   "addr": "0x1A18490B0",
+   "file": "entities\\e0495_1A18490B0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "367982f355cf2535"
+  },
+  {
+   "index": 496,
+   "addr": "0x1A9C536C0",
+   "file": "entities\\e0496_1A9C536C0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "60d6bd0a17f1ec58"
+  },
+  {
+   "index": 497,
+   "addr": "0x1A9C54030",
+   "file": "entities\\e0497_1A9C54030.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "870dddc39dd2470a"
+  },
+  {
+   "index": 498,
+   "addr": "0x1A9C54FB0",
+   "file": "entities\\e0498_1A9C54FB0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "86344ff6a6bbdb4a"
+  },
+  {
+   "index": 499,
+   "addr": "0x1A9C55920",
+   "file": "entities\\e0499_1A9C55920.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "ef332c115fc5487e"
+  },
+  {
+   "index": 500,
+   "addr": "0x1A9C568A0",
+   "file": "entities\\e0500_1A9C568A0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "skydive_tower",
+   "model": "",
+   "sha256": "62301a635ff372d7"
+  },
+  {
+   "index": 501,
+   "addr": "0x1A9C57820",
+   "file": "entities\\e0501_1A9C57820.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "skydive_tower",
+   "model": "",
+   "sha256": "5df78cdbd4ebc5c9"
+  },
+  {
+   "index": 512,
+   "addr": "0x1A9C58190",
+   "file": "entities\\e0512_1A9C58190.bin",
+   "size": 5648,
+   "signifier": "prop_dynamic",
+   "scriptName": "jump_tower",
+   "model": "mdl/props/zipline_balloon/zipline_balloon_base.rmdl",
+   "sha256": "955172e0ef02ef3b"
+  },
+  {
+   "index": 513,
+   "addr": "0x1A9C59800",
+   "file": "entities\\e0513_1A9C59800.bin",
+   "size": 5648,
+   "signifier": "prop_dynamic",
+   "scriptName": "jump_tower",
+   "model": "mdl/props/zipline_balloon/zipline_balloon.rmdl",
+   "sha256": "ac51a64a29c377b9"
+  },
+  {
+   "index": 528,
+   "addr": "0x1A9C5AE70",
+   "file": "entities\\e0528_1A9C5AE70.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "920c0d8a56d789bd"
+  },
+  {
+   "index": 529,
+   "addr": "0x1A9C5C4F0",
+   "file": "entities\\e0529_1A9C5C4F0.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "3ab04934d48c57c5"
+  },
+  {
+   "index": 530,
+   "addr": "0x1A9C5DB70",
+   "file": "entities\\e0530_1A9C5DB70.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "7748c77b4a56d5e3"
+  },
+  {
+   "index": 668,
+   "addr": "0x1A9C5F1F0",
+   "file": "entities\\e0668_1A9C5F1F0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "c4d017bf584f510c"
+  },
+  {
+   "index": 669,
+   "addr": "0x1A9C60170",
+   "file": "entities\\e0669_1A9C60170.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "a7a13abf43bdad25"
+  },
+  {
+   "index": 670,
+   "addr": "0x1A9C60AE0",
+   "file": "entities\\e0670_1A9C60AE0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "d69b45f0e449d0bf"
+  },
+  {
+   "index": 671,
+   "addr": "0x1A9C61450",
+   "file": "entities\\e0671_1A9C61450.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "9e5a51fc8b137bdd"
+  },
+  {
+   "index": 672,
+   "addr": "0x1A9C623D0",
+   "file": "entities\\e0672_1A9C623D0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "9703d8967cedb1f4"
+  },
+  {
+   "index": 673,
+   "addr": "0x1A1B6A700",
+   "file": "entities\\e0673_1A1B6A700.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "d2f22cc030c4dfbd"
+  },
+  {
+   "index": 674,
+   "addr": "0x1A1B6B680",
+   "file": "entities\\e0674_1A1B6B680.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "d9b24ee101e4e034"
+  },
+  {
+   "index": 675,
+   "addr": "0x1A9C62D40",
+   "file": "entities\\e0675_1A9C62D40.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "f568187518dce080"
+  },
+  {
+   "index": 676,
+   "addr": "0x1A1B6C600",
+   "file": "entities\\e0676_1A1B6C600.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "fa44cb076766ecb1"
+  },
+  {
+   "index": 677,
+   "addr": "0x1A1B6CF70",
+   "file": "entities\\e0677_1A1B6CF70.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "6d664b6a72378fef"
+  },
+  {
+   "index": 678,
+   "addr": "0x1A1B6D8E0",
+   "file": "entities\\e0678_1A1B6D8E0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "9b9f781fd9218c50"
+  },
+  {
+   "index": 679,
+   "addr": "0x1A1B6E860",
+   "file": "entities\\e0679_1A1B6E860.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "0ec3c8390fb6f81f"
+  },
+  {
+   "index": 680,
+   "addr": "0x1A1B6F1D0",
+   "file": "entities\\e0680_1A1B6F1D0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "3e47ffc2d38f8179"
+  },
+  {
+   "index": 681,
+   "addr": "0x1A1B70150",
+   "file": "entities\\e0681_1A1B70150.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "d66e043a0210a90e"
+  },
+  {
+   "index": 682,
+   "addr": "0x1A1B710D0",
+   "file": "entities\\e0682_1A1B710D0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "9eaa3030d3bea120"
+  },
+  {
+   "index": 683,
+   "addr": "0x1A1B72050",
+   "file": "entities\\e0683_1A1B72050.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "17be1e0161dc4fb2"
+  },
+  {
+   "index": 684,
+   "addr": "0x1A1B729C0",
+   "file": "entities\\e0684_1A1B729C0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "0f1ab72d7bf41e54"
+  },
+  {
+   "index": 685,
+   "addr": "0x1A1B73940",
+   "file": "entities\\e0685_1A1B73940.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "f8b4d8fa49aa1243"
+  },
+  {
+   "index": 686,
+   "addr": "0x1A1B742B0",
+   "file": "entities\\e0686_1A1B742B0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "6a57f721274f4d93"
+  },
+  {
+   "index": 687,
+   "addr": "0x1A1B75230",
+   "file": "entities\\e0687_1A1B75230.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "816e1d73f030d84b"
+  },
+  {
+   "index": 688,
+   "addr": "0x1A1B75BA0",
+   "file": "entities\\e0688_1A1B75BA0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "8a5ec22b72f0f2a1"
+  },
+  {
+   "index": 689,
+   "addr": "0x1A1B76B20",
+   "file": "entities\\e0689_1A1B76B20.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "6556f88156d31db2"
+  },
+  {
+   "index": 690,
+   "addr": "0x1A1B77490",
+   "file": "entities\\e0690_1A1B77490.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "d6dcf02c317229ab"
+  },
+  {
+   "index": 691,
+   "addr": "0x1A1B78410",
+   "file": "entities\\e0691_1A1B78410.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "0eb8c84946086786"
+  },
+  {
+   "index": 692,
+   "addr": "0x1A1B78D80",
+   "file": "entities\\e0692_1A1B78D80.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "47e3cf7ef37c5740"
+  },
+  {
+   "index": 693,
+   "addr": "0x1A1B79D00",
+   "file": "entities\\e0693_1A1B79D00.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "05c7ae666448365b"
+  },
+  {
+   "index": 694,
+   "addr": "0x1A1B7A670",
+   "file": "entities\\e0694_1A1B7A670.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "a8c97445bb8a705a"
+  },
+  {
+   "index": 695,
+   "addr": "0x1A1B7AFE0",
+   "file": "entities\\e0695_1A1B7AFE0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "06c87e3cd94ccb83"
+  },
+  {
+   "index": 696,
+   "addr": "0x1A1B7B950",
+   "file": "entities\\e0696_1A1B7B950.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "fbd30af707f84061"
+  },
+  {
+   "index": 697,
+   "addr": "0x1A1B7C8D0",
+   "file": "entities\\e0697_1A1B7C8D0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "e798224e5f6e5224"
+  },
+  {
+   "index": 698,
+   "addr": "0x1A1B7D850",
+   "file": "entities\\e0698_1A1B7D850.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "8acae371e50201e7"
+  },
+  {
+   "index": 699,
+   "addr": "0x1A1B7E1C0",
+   "file": "entities\\e0699_1A1B7E1C0.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "f30d39542bf56fbe"
+  },
+  {
+   "index": 700,
+   "addr": "0x1A1B7F140",
+   "file": "entities\\e0700_1A1B7F140.bin",
+   "size": 5648,
+   "signifier": "zipline",
+   "scriptName": "",
+   "model": "",
+   "sha256": "06b36f3f69a7c6a7"
+  },
+  {
+   "index": 701,
+   "addr": "0x1A1B800C0",
+   "file": "entities\\e0701_1A1B800C0.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "d535e49b75a079cc"
+  },
+  {
+   "index": 704,
+   "addr": "0x19A740390",
+   "file": "entities\\e0704_19A740390.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "08702b8cba3090d0"
+  },
+  {
+   "index": 712,
+   "addr": "0x1A1B80A30",
+   "file": "entities\\e0712_1A1B80A30.bin",
+   "size": 5648,
+   "signifier": "ziprail",
+   "scriptName": "",
+   "model": "",
+   "sha256": "fe1fabc83f847017"
+  },
+  {
+   "index": 714,
+   "addr": "0x1A1B81D00",
+   "file": "entities\\e0714_1A1B81D00.bin",
+   "size": 5648,
+   "signifier": "zipline_end",
+   "scriptName": "",
+   "model": "",
+   "sha256": "b86c5dbf80ee80e8"
+  },
+  {
+   "index": 880,
+   "addr": "0x1A1B82670",
+   "file": "entities\\e0880_1A1B82670.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "6e8dbb1fd43a6437"
+  },
+  {
+   "index": 885,
+   "addr": "0x1A1B83CF0",
+   "file": "entities\\e0885_1A1B83CF0.bin",
+   "size": 5648,
+   "signifier": "info_target",
+   "scriptName": "target_victory_gcards_ref",
+   "model": "",
+   "sha256": "7b8fdf5839e088c8"
+  },
+  {
+   "index": 889,
+   "addr": "0x1A1B84640",
+   "file": "entities\\e0889_1A1B84640.bin",
+   "size": 5648,
+   "signifier": "prop_dynamic",
+   "scriptName": "",
+   "model": "mdl/imc_base/imc_portable_ext_single_door_frame_dark_01.rmdl",
+   "sha256": "f676b070a729fe0d"
+  },
+  {
+   "index": 912,
+   "addr": "0x19A741AC0",
+   "file": "entities\\e0912_19A741AC0.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "76e167c69dc07e53"
+  },
+  {
+   "index": 913,
+   "addr": "0x19A7431F0",
+   "file": "entities\\e0913_19A7431F0.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "7e4d03474c6d5dbd"
+  },
+  {
+   "index": 915,
+   "addr": "0x1A1B88990",
+   "file": "entities\\e0915_1A1B88990.bin",
+   "size": 5648,
+   "signifier": "prop_loot_grabber",
+   "scriptName": "vending_machine",
+   "model": "mdl/props/death_box/death_box_01.rmdl",
+   "sha256": "954278077c3bc96e"
+  },
+  {
+   "index": 917,
+   "addr": "0x1A1B8A010",
+   "file": "entities\\e0917_1A1B8A010.bin",
+   "size": 5648,
+   "signifier": "player_waypoint",
+   "scriptName": "",
+   "model": "",
+   "sha256": "7ab200be99f84f23"
+  },
+  {
+   "index": 941,
+   "addr": "0x19A744920",
+   "file": "entities\\e0941_19A744920.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "3a45e24b13ed02a5"
+  },
+  {
+   "index": 974,
+   "addr": "0x19A746050",
+   "file": "entities\\e0974_19A746050.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "e1001d5ad364fa19"
+  },
+  {
+   "index": 975,
+   "addr": "0x19A747780",
+   "file": "entities\\e0975_19A747780.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "16dd9c714eae6776"
+  },
+  {
+   "index": 1012,
+   "addr": "0x19A748EB0",
+   "file": "entities\\e1012_19A748EB0.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "f19fc2ee8753c441"
+  },
+  {
+   "index": 1013,
+   "addr": "0x19A74A5E0",
+   "file": "entities\\e1013_19A74A5E0.bin",
+   "size": 5648,
+   "signifier": "prop_door",
+   "scriptName": "",
+   "model": "mdl/door/canyonlands_door_single_02.rmdl",
+   "sha256": "e0d2573f8508b9bc"
+  }
+ ]
+}

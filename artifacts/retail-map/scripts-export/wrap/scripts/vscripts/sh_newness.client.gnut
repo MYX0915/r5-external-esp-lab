@@ -1,0 +1,825 @@
+global function ShNewness_LevelInit
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global function Newness_MarkItemAsNewAndInformServer
+
+
+
+
+
+
+
+
+
+const bool DEBUG_NEWNESS = false
+const int NUM_NEW_ITEM_FLAVORS_TO_PERSIST = 80
+
+
+
+
+enum eNewnessCount
+{
+	INVALID = -1,
+	NO_NEW_ITEMS = 0,
+	HAS_NEW_ITEMS = 1,
+}
+
+const array<int> COSMETIC_ITEM_TYPES_THAT_DO_NOT_SUPPORT_NEWNESS = [
+
+
+
+	eItemType.melee_addon
+	eItemType.artifact_component_START,
+	eItemType.artifact_component_deathbox,
+	eItemType.artifact_component_blade,
+	eItemType.artifact_component_activation_emote,
+	eItemType.artifact_component_power_source,
+	eItemType.artifact_component_theme,
+	eItemType.artifact_component_END,
+]
+
+typedef NewnessQueryCallback void functionref( int newCount, var panelOrButton )
+
+
+
+
+
+global struct Newness_Query
+{
+	ItemFlavor ornull	 itemFlavor = null
+	array< int >         itemTypeList 
+	int ornull           uiCategory = null 
+	NewnessQueryCallback  cb
+	var                   panelOrButton
+	int                   count = eNewnessCount.INVALID
+}
+
+
+
+
+
+
+struct FileStruct_LifetimeLevel
+{
+
+
+
+
+}
+FileStruct_LifetimeLevel& fileLevel
+
+
+
+
+
+
+void function ShNewness_LevelInit()
+{
+	FileStruct_LifetimeLevel newFileLevel
+	fileLevel = newFileLevel
+
+
+
+
+
+
+
+
+
+
+		Remote_RegisterServerFunction( "ClientCallback_Newness_Clear", "itemflavor", eItemType.__cosmetic_start, eItemType.__cosmetic_end )
+		Remote_RegisterServerFunction( "ClientCallback_Newness_MarkAsNew", "itemflavor", eItemType.__cosmetic_start, eItemType.__cosmetic_end )
+		Remote_RegisterUIFunction( "ServerToUI_OnItemFlavorNewnessChanged", "itemflavor", eItemType.__cosmetic_start, eItemType.__cosmetic_end, "bool" )
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function Newness_MarkItemAsNewAndInformServer( ItemFlavor flavor )
+{
+	Assert( IsItemFlavorStructValid( flavor.guid, eValidation.ASSERT ) )
+	if ( !ItemForGUIDSupportsNewness( ItemFlavor_GetGUID( flavor ) ) )
+	{
+		return
+	}
+
+#if DEBUG_NEWNESS
+		string assetName = ItemFlavor_GetAssetName( flavor )
+
+			printt( "DEBUG_NEW: Client Newness_MarkItemAsNewAndInformServer with itemFlav = " + assetName )
+
+
+
+#endif
+
+	SettingsAssetGUID guid = ItemFlavor_GetGUID( flavor )
+	Remote_ServerCallFunction( "ClientCallback_Newness_MarkAsNew", guid )
+
+
+		RunUIScript( "Wishlist_UpdateCachedOwnershipAsOwned", guid )
+
+
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function AreQueryStructsIdentical( Newness_Query qa, Newness_Query qb )
+{
+	if ( qa == qb )
+		return true 
+
+	if ( qa.cb != qb.cb )
+		return false
+
+	if ( qa.uiCategory != qb.uiCategory )
+		return false
+
+	if ( qa.panelOrButton != qb.panelOrButton )
+		return false
+
+	if ( qa.itemFlavor != qb.itemFlavor )
+		return false
+
+	if ( qa.itemTypeList.len() != qb.itemTypeList.len() )
+		return false
+
+	foreach ( int type in qa.itemTypeList )
+	{
+		if ( !qb.itemTypeList.contains( type ) )
+			return false
+	}
+
+	return true
+}
+
+
+bool function ItemForGUIDSupportsNewness( int guid )
+{
+	bool isValidForNewness = IsValidItemFlavorGUID( guid )
+	if ( isValidForNewness )
+	{
+		int storedItemType = ItemFlavor_GetType( GetItemFlavorByGUID( guid ) )
+		isValidForNewness = ItemFlavor_IsEquippableCosmeticType( storedItemType ) && !(COSMETIC_ITEM_TYPES_THAT_DO_NOT_SUPPORT_NEWNESS.contains( storedItemType ))
+	}
+	return isValidForNewness
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if ( DEV && DEBUG_NEWNESS )
+void function DEV_DebugQuery( Newness_Query query )
+{
+	printt( "### DEBUG_NEW: " + FUNC_NAME() + " ###" )
+	if ( query.itemFlavor != null )
+	{
+		ItemFlavor ornull flav = query.itemFlavor
+		printt( "query.itemFlavor: ", ItemFlavor_GetHumanReadableRefForPIN_Slow( expect ItemFlavor( flav ) ) )
+	}
+	if ( query.itemTypeList.len() > 0 )
+	{
+		string debugString = ""
+		foreach ( int type in query.itemTypeList )
+			debugString += DEV_GetEnumStringSafe( "eItemType", type ) + ", "
+		printt( "query.itemTypes: ", debugString )
+	}
+	if ( query.uiCategory != null )
+		printt( "query.uiCategory: ", DEV_GetEnumStringSafe( "eItemTypeUICategory", expect int( query.uiCategory ) ) )
+	printt( "##################################" )
+}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

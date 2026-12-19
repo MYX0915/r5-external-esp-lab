@@ -1,0 +1,371 @@
+global function ShPassiveOverdrive_Init
+
+
+global const string OVERDRIVE_SLIDE_CONTROL_PASSIVE	= "overdrive_slide_control_passive"
+const string OVERDRIVE_SLIDE_AMMO_SUPPLY_PASSIVE	= "ammo_direct_from_supply"
+
+
+const string NEW_SLIDE_START	= "passive_overdrive_new_slide_start"
+const string SLIDE_STOPPED		= "passive_overdrive_detect_stop"
+
+
+global function ServerToClient_DisplaySlideReloadRui
+
+
+
+
+
+
+
+
+
+
+struct
+{
+
+
+
+} file
+
+struct
+{
+
+
+
+
+
+
+
+} tuning
+
+
+void function ShPassiveOverdrive_Init()
+{
+	RegisterTuningStruct( "tuning", "axle_pas_" )
+
+	RegisterSignal( NEW_SLIDE_START )
+	RegisterSignal( SLIDE_STOPPED )
+
+	Remote_RegisterClientFunction( "ServerToClient_DisplaySlideReloadRui", "entity" )
+
+	AddCallback_OnPassiveChanged( ePassives.PAS_OVERDRIVE, PassiveOverdrive_OnPassiveChanged )
+	AddCallback_OnPassiveChanged( ePassives.PAS_PAS_UPGRADE_ONE, PassiveOverdrive_OnPassiveUpgradeOneChanged )
+
+
+		AddCallback_OnPrimaryWeaponStatusUpdate( OnPrimaryWeaponStatusUpdate )
+
+
+
+
+
+
+
+}
+
+void function PassiveOverdrive_OnPassiveChanged( entity player, int passive, bool didHave, bool nowHas )
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		if ( !IsValid( GetLocalClientPlayer() ) || player != GetLocalClientPlayer() )
+			return
+
+}
+
+void function PassiveOverdrive_OnPassiveUpgradeOneChanged( entity player, int passive, bool didHave, bool nowHas )
+{
+	if ( !DoesPlayerHaveOverdrivePassive( player ) )
+		return
+
+	if ( nowHas )
+	{
+
+
+
+
+
+
+			if( player == GetLocalClientPlayer()  )
+			{
+				OnPrimaryWeaponStatusUpdate( player.GetActiveWeapon( eActiveInventorySlot.mainHand ), ClWeaponStatus_GetWeaponHudRui( player ) )
+			}
+
+	}
+	if ( didHave )
+	{
+
+
+
+
+
+
+
+
+
+
+	}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerToClient_DisplaySlideReloadRui( entity weapon )
+{
+	entity player = GetLocalViewPlayer()
+
+	if ( IsValid( weapon ) && player == GetLocalClientPlayer() )
+		OnPrimaryWeaponStatusUpdate( player.GetActiveWeapon( eActiveInventorySlot.mainHand ), ClWeaponStatus_GetWeaponHudRui( player ) )
+}
+
+
+void function OnPrimaryWeaponStatusUpdate( entity selectedWeapon, var weaponRui )
+{
+	if ( !IsValid( selectedWeapon ) )
+		return
+
+	entity player = GetLocalViewPlayer()
+
+	if ( !DoesPlayerHaveOverdrivePassive( player ) )
+		return
+
+	if ( !PlayerHasPassive( player, ePassives.PAS_PAS_UPGRADE_ONE ) )
+		return
+
+	entity weaponInSlot0	= player.GetNormalWeapon( WEAPON_INVENTORY_SLOT_PRIMARY_0 )
+	entity weaponInSlot1 	= player.GetNormalWeapon( WEAPON_INVENTORY_SLOT_PRIMARY_1 )
+	bool noWeapon        	= !IsValid( weaponInSlot0 ) && !IsValid( weaponInSlot1 )
+
+	if ( !noWeapon )
+	{
+		RuiSetBool( weaponRui, "showPassiveBonusIconWeapon", true )
+		RuiSetImage( weaponRui, "passiveBonusIconWeapon", $"rui/hud/character_abilities/overdrive_passive_dongle" )
+	}
+	else
+	{
+
+
+
+		{
+			RuiSetBool( weaponRui, "showPassiveBonusIconWeapon", false )
+			RuiSetImage( weaponRui, "passiveBonusIconWeapon", $"" )
+		}
+	}
+}
+

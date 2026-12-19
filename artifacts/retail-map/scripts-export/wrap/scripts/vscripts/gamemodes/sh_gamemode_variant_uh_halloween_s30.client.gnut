@@ -1,0 +1,1451 @@
+
+global function GamemodeVariant_UH_HalloweenS30_Init
+
+
+global function GamemodeVariant_UH_HalloweenS30_IsEnabled
+global function HalloweenS30_GetAllObjectiveTypes
+global function HalloweenS30_GetAllAlliances
+global function HalloweenS30_GetOrderedRewardGroups
+
+
+global function HalloweenS30_GetCurrentObjectiveIcon
+global function HalloweenS30_GetChosenRewardDisplayName
+global function ServerCallback_HalloweenS30_DropshipBanner
+global function ServerCallback_HalloweenS30_ChallengeIncoming
+global function ServerCallback_HalloweenS30_ChallengeBegin
+global function ServerCallback_HalloweenS30_ChallengeComplete
+global function ServerCallback_HalloweenS30_ChallengeFailedAnnouncement
+global function ServerCallback_HalloweenS30_EndorsementAwarded
+global function HalloweenS30_FactionSelection_PopulateRUI
+global function GetHalloweenS30Colors
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const array< int > HALLOWEEN_S30_OBJECTIVES = [
+		eObjectiveSystem_ObjectiveType.RACE_DAMAGE,
+		eObjectiveSystem_ObjectiveType.RACE_DAMAGE_AIRBORNE,
+		eObjectiveSystem_ObjectiveType.RACE_DAMAGE_EXPLOSIVE,
+		eObjectiveSystem_ObjectiveType.RACE_DAMAGE_HAUNT,
+		eObjectiveSystem_ObjectiveType.RACE_BINS,
+		eObjectiveSystem_ObjectiveType.RACE_EVO,
+		eObjectiveSystem_ObjectiveType.RACE_KNOCKS,
+		eObjectiveSystem_ObjectiveType.RACE_KNOCKS_MOD,
+		eObjectiveSystem_ObjectiveType.RACE_GUNRUN,
+]
+const array< string > HALLOWEEN_S30_ALLIANCES = [
+	"BEASTS",
+	"DEMONS",
+]
+const string HALLOWEEN_S30_ENDORSEMENT_GROUP_ALL = "HALLOWEEN_S30_POOL_ALL"
+const string HALLOWEEN_S30_ENDORSEMENT_GROUP_BEASTS = "HALLOWEEN_S30_POOL_BEASTS"
+const string HALLOWEEN_S30_ENDORSEMENT_GROUP_DEMONS = "HALLOWEEN_S30_POOL_DEMONS"
+const asset  VFX_HALLOWEEN_S30_AIRDROP_OPEN = $"P_bats_flying_out_jump_scare_airdrop"
+const float  TIME_HALLOWEEN_S30_BATS_WAIT = 0.75
+const float  TIME_HALLOWEEN_S30_BATS_PLAY = 3.0
+const string SFX_HALLOWEEN_S30_CHALLENGE_COMPLETE_BEASTS = "Unhinged_Wildcard_UI_Halloween_ChallengeCompleted_Beast_1P"
+const string SFX_HALLOWEEN_S30_CHALLENGE_COMPLETE_DEMONS = "Unhinged_Wildcard_UI_Halloween_ChallengeCompleted_Demon_1P"
+const string SFX_HALLOWEEN_S30_CHALLENGE_FAILED = "Unhinged_Wildcard_UI_Halloween_ChallengeFailed_1P"
+
+const string NETVAR_HALLOWEEN_S30_REWARD_INDEX = "halloween_s30_chosen_reward_index"
+
+const string SIG_HALLOWEEN_S30_THINK_UPDATE = "HalloweenS30ThinkUpdate"
+
+struct
+{
+	bool onLegendSelectEnd_autoAssign = false
+	bool haunt_runForMatch = true
+
+	float challenge_thinkLifetime = 600.0
+
+	bool rewards_allowRepeating = false
+
+	int rounds_max = 3
+	float rounds_timeToStart = 60.0
+	float rounds_timeToStartHaunt = 45.0
+	float rounds_timeBetweenMin = 60.0
+	float rounds_timeBetweenMax = 90.0
+} tuning
+
+struct
+{
+	string savedPlaylistName = ""
+	array< string > orderedGroups = []
+
+		table< string, string > allianceGroupToEndorsementGroup = {
+			BEASTS = HALLOWEEN_S30_ENDORSEMENT_GROUP_BEASTS,
+			DEMONS = HALLOWEEN_S30_ENDORSEMENT_GROUP_DEMONS,
+		}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+} file
+
+global const vector BEAST_COLOR_SEC = <0.188, 0.831, 0.329>
+global const vector DEMON_COLOR_SEC = <1.0, 0.2, 0.141>
+global const vector SELECTION_FRAME_COLOR = <0.424, 0.424, 0.424>
+global const vector SELECTION_BG_COLOR = <0.106, 0.106, 0.106>
+global const vector SELECTION_BEAST_BG_COLOR = <0.102, 0.322, 0.235>
+global const vector SELECTION_DEMON_BG_COLOR = <0.318, 0.114, 0.02>
+global const vector SELECTION_BEAST_BG_GRADIENT_COLOR = <0.188, 0.832, 0.329>
+global const vector SELECTION_DEMON_BG_GRADIENT_COLOR = <1.0, 0.2, 0.141>
+global const vector SELECTION_BEAST_BG_GRADIENT_SELECTION_COLOR = <0.137, 0.635, 0.247>
+global const vector SELECTION_DEMON_BG_GRADIENT_SELECTION_COLOR = <0.729, 0.180, 0.137>
+global const vector ICON_SELECTION_COLOR_BEASTS = <0.760, 1.0, 0.905>
+global const vector ICON_SELECTION_COLOR_DEMONS = <1.0, 0.737, 0.657>
+global const vector SHEEN_SELECTION_COLOR_BEASTS = <0.26, 0.978, 0.692>
+global const vector SHEEN_SELECTION_COLOR_DEMONS = <1.0, 0.298, 0.141>
+global const vector OBJECTIVE_RACE_FAIL_COLOR = <0.667, 0.667, 0.667>
+global const vector OBJECTIVE_RACE_FAIL_ICON_COLOR = <0.411, 0.411, 0.411>
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________INIT__________________(){}
+#endif
+
+
+void function GamemodeVariant_UH_HalloweenS30_Init()
+{
+	if ( !GamemodeVariant_UH_HalloweenS30_IsEnabled() )
+		return
+
+	RegisterTuningStruct( "tuning", "halloween_s30_" )
+
+	RegisterNetworkedVariable( NETVAR_HALLOWEEN_S30_REWARD_INDEX, SNDC_GLOBAL, SNVT_INT, -1 )
+	Remote_RegisterClientFunction( "ServerCallback_HalloweenS30_DropshipBanner" )
+	Remote_RegisterClientFunction( "ServerCallback_HalloweenS30_ChallengeIncoming" )
+	Remote_RegisterClientFunction( "ServerCallback_HalloweenS30_ChallengeBegin" )
+	Remote_RegisterClientFunction( "ServerCallback_HalloweenS30_ChallengeComplete" )
+	Remote_RegisterClientFunction( "ServerCallback_HalloweenS30_ChallengeFailedAnnouncement" )
+	Remote_RegisterClientFunction( "ServerCallback_HalloweenS30_EndorsementAwarded", "int", ENDORSEMENT_INVALID, INT_MAX )
+
+	ObjectiveManager_AddCallback_OnRegisterObjectiveType( HalloweenS30_OnRegisterObjectiveType )
+	AddCallback_GameStateEnter( eGameState.PickLoadout, HalloweenS30_OnGameStatePickLoadout )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	
+	ObjectiveRaceDamage_Init()
+	ObjectiveRaceBins_Init()
+	ObjectiveRaceEVO_Init()
+	ObjectiveRaceKnocks_Init()
+	ObjectiveRaceGunRun_Init()
+	if ( tuning.haunt_runForMatch )
+	{
+		MatchModifier_Register_Haunt()
+}
+}
+
+
+bool function GamemodeVariant_UH_HalloweenS30_IsEnabled()
+{
+	return GetCurrentPlaylistVarBool( "gamemodevariant_uh_halloween_s30_enabled", false )
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________CALLBACK_GAMEPLAY__________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function HalloweenS30_OnGameStatePickLoadout()
+{
+
+
+
+
+
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________CALLBACK_SYSTEMS__________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function HalloweenS30_OnRegisterObjectiveType( int objectiveType )
+{
+	if ( !HalloweenS30_IsHalloweenObjectiveType( objectiveType ) )
+		return
+
+
+
+
+}
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________ROUND_HANDLING__________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerCallback_HalloweenS30_ChallengeFailedAnnouncement()
+{
+	CenterAnnouncementItem mainBanner = CenterAnnouncements_CreateNotchedStyle()
+	CenterAnnouncements_ImageContainer_SetNotchedStyle( mainBanner )
+
+	mainBanner.imageContainerFrameColor = OBJECTIVE_RACE_FAIL_COLOR
+	mainBanner.frameColor = OBJECTIVE_RACE_FAIL_COLOR
+	mainBanner.imageContainerImageBacker = $"rui/hud/endorsements/endorsement_box_large"
+	mainBanner.imageContainerVerticalPadding = 12.0
+
+	mainBanner.imageContainerHeight = 65
+
+	mainBanner.leftEndPadding = 135
+	mainBanner.rightEndPadding = 135
+
+	mainBanner.contentVerticalPaddingTop = 8.0
+	mainBanner.contentVerticalPaddingBottom = 8.0
+
+	mainBanner.leftTexture = $"rui/hud/splash/splash_halloween_texture"
+	mainBanner.rightTexture = $"rui/hud/splash/splash_halloween_texture"
+	mainBanner.textureColor = OBJECTIVE_RACE_FAIL_COLOR
+
+	array<int> ownedEndorsements = Endorsements_GetPlayerEndorsementArray( GetLocalClientPlayer() )
+	int unlockedSlotCount = ownedEndorsements.len()
+
+	mainBanner.mainIcon1 = $"rui/menu/buttons/unlocked"
+	mainBanner.mainIcon1Alpha = 0.0
+
+	mainBanner.mainIcon2 = $"rui/menu/buttons/unlocked"
+	mainBanner.mainIcon2Alpha = 0.0
+
+	mainBanner.mainIcon3 = $"rui/menu/buttons/unlocked"
+	mainBanner.mainIcon3Alpha = 0.0
+
+	if ( unlockedSlotCount >= 1 )
+	{
+		EndorsementDefinition endorsementDefinition1 = Endorsements_GetEndorsementDefinitionFromID( ownedEndorsements[0] )
+		mainBanner.mainIcon2 = endorsementDefinition1.endorsementIcon
+		mainBanner.mainIcon2Alpha = 1.0
+		mainBanner.imageContainerImageBackerColor2 = UNHINGED_COLOR_UI
+		if ( endorsementDefinition1.isFailedObjective )
+		{
+			mainBanner.mainIcon2 = $"rui/hud/endorsements/endorsement_icon_failed"
+			mainBanner.mainIcon2Color = OBJECTIVE_RACE_FAIL_ICON_COLOR
+			mainBanner.imageContainerImageBackerColor2 = OBJECTIVE_RACE_FAIL_ICON_COLOR
+		}
+	}
+
+	if ( unlockedSlotCount >= 2 )
+	{
+		EndorsementDefinition endorsementDefinition2 = Endorsements_GetEndorsementDefinitionFromID( ownedEndorsements[1] )
+		mainBanner.mainIcon1 = endorsementDefinition2.endorsementIcon
+		mainBanner.mainIcon1Alpha = 1.0
+		mainBanner.imageContainerImageBackerColor1 = UNHINGED_COLOR_UI
+		if ( endorsementDefinition2.isFailedObjective )
+		{
+			mainBanner.mainIcon1 = $"rui/hud/endorsements/endorsement_icon_failed"
+			mainBanner.mainIcon1Color = OBJECTIVE_RACE_FAIL_ICON_COLOR
+			mainBanner.imageContainerImageBackerColor1 = OBJECTIVE_RACE_FAIL_ICON_COLOR
+		}
+	}
+
+	if ( unlockedSlotCount >= 3 )
+	{
+		EndorsementDefinition endorsementDefinition3 = Endorsements_GetEndorsementDefinitionFromID( ownedEndorsements[2] )
+		mainBanner.mainIcon3 = endorsementDefinition3.endorsementIcon
+		mainBanner.mainIcon3Alpha = 1.0
+		mainBanner.imageContainerImageBackerColor3 = UNHINGED_COLOR_UI
+		if ( endorsementDefinition3.isFailedObjective )
+		{
+			mainBanner.mainIcon3 = $"rui/hud/endorsements/endorsement_icon_failed"
+			mainBanner.mainIcon3Color = OBJECTIVE_RACE_FAIL_ICON_COLOR
+			mainBanner.imageContainerImageBackerColor3 = OBJECTIVE_RACE_FAIL_ICON_COLOR
+		}
+	}
+
+	mainBanner.mainText = Localize( "#OBJECTIVE_RACE_CHALLENGE_FAILED" )
+
+	AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ mainBanner ] )
+	builder.soundAliases = [ ENDORSEMENT_ANNOUNCEMENT_SOUND_ALIAS ]
+	builder.priority = eHudNotificationQueuePriority.MAX
+
+	CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.PLAYER )
+
+	EmitUISound( SFX_HALLOWEEN_S30_CHALLENGE_FAILED )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+string function HalloweenS30_GetNextReward_Player( string rewardGroupRef, entity player )
+{
+	string alliance = AllianceLite_GetPlayerAlliance( player )
+	if ( !HalloweenS30_IsValidScoringAlliance( alliance ) )
+	{
+		return ""
+	}
+	if ( !(alliance in file.allianceGroupToEndorsementGroup ) )
+	{
+		Assert( false, format( "Halloween S30: %s called with an invalid alliance group for player %s.", FUNC_NAME(), player.GetPlayerName() ) )
+		return ""
+	}
+
+	string allianceGroupRef = file.allianceGroupToEndorsementGroup[alliance]
+
+	
+	EndorsementGroupDefinition rewardGroupDef = Endorsements_GetEndorsementGroupDefinitionFromRef( rewardGroupRef )
+	array< string > playerEndorsementPool
+	foreach ( EndorsementGroupEntry entry in rewardGroupDef.endorsementGroupEntries )
+	{
+		if ( entry.endorsementRef != "" )
+			playerEndorsementPool.append( entry.endorsementRef )
+	}
+
+	
+	EndorsementGroupDefinition allianceGroupDef = Endorsements_GetEndorsementGroupDefinitionFromRef( allianceGroupRef )
+	array< string > allianceEndorsementPool
+	foreach ( EndorsementGroupEntry entry in allianceGroupDef.endorsementGroupEntries )
+	{
+		if ( entry.endorsementRef != "" )
+			allianceEndorsementPool.append( entry.endorsementRef )
+	}
+
+	
+	foreach ( string endorsementRef in playerEndorsementPool )
+	{
+		if ( !allianceEndorsementPool.contains( endorsementRef ) )
+			continue
+
+		return endorsementRef
+	}
+
+	Warning( format( "Halloween S30: %s called with no valid endorsement for player %s.", FUNC_NAME(), player.GetPlayerName() ) )
+	return ""
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________SCORING__________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function HalloweenS30_IsValidScoringAlliance( string allianceRef )
+{
+	allianceRef = AllianceLite_NormalizeAllianceRef( allianceRef )
+	return HALLOWEEN_S30_ALLIANCES.contains( allianceRef )
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________CLIENT_ANNOUNCEMENTS__________________(){}
+#endif
+
+
+void function ServerCallback_HalloweenS30_DropshipBanner()
+{
+	entity player = GetLocalClientPlayer()
+
+	CenterAnnouncementItem mainBanner = CenterAnnouncements_CreateTerracedStyle()
+	CenterAnnouncements_ImageContainer_SetSingleFrameStyle( mainBanner )
+	mainBanner.imageContainerFrameColor = COLOR_GRAY / 255.0
+	mainBanner.frameColor = COLOR_GRAY / 255.0
+	mainBanner.leftIntensityTextureCount = 1
+	mainBanner.rightIntensityTextureCount = 1
+	mainBanner.imageContainerVerticalPadding = 32.0
+	mainBanner.mainIcon1 = $"rui/events/s26halloween/s26halloween_event_icon"
+	mainBanner.leftEndPadding = 125
+	mainBanner.rightEndPadding = 125
+	mainBanner.spaceBetweenContainerAndBody = -40
+	mainBanner.mainText = Localize( "#UNHINGED_HALLOWEEN_S30_SKYDIVE_ANNOUNCE_TITLE" )
+
+	CenterAnnouncementItem subBanner = CenterAnnouncements_CreateGradientStyle()
+	subBanner.mainText = Localize( "#UNHINGED_HALLOWEEN_S30_SKYDIVE_ANNOUNCE_DESC" )
+	subBanner.mainTextIsUpper = false
+	subBanner.scalar = 0.5
+	subBanner.paddingTop = 10
+	subBanner.leftEndPadding = 200
+	subBanner.rightEndPadding = 200
+
+	AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ mainBanner, subBanner ] )
+	builder.soundAliases = [ ENDORSEMENT_ANNOUNCEMENT_SOUND_ALIAS ]
+	builder.priority = eHudNotificationQueuePriority.MAX
+	builder.duration = 10.0
+	CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.PLAYER )
+}
+
+
+
+void function ServerCallback_HalloweenS30_ChallengeIncoming()
+{
+	CenterAnnouncementItem mainBanner = CenterAnnouncements_CreateNotchedStyle()
+	CenterAnnouncements_ImageContainer_SetNotchedStyle( mainBanner )
+	mainBanner.imageContainerFrameColor = UNHINGED_COLOR_UI
+	mainBanner.frameColor = UNHINGED_COLOR_UI
+	mainBanner.mainText = Localize( "#HALLOWEEN_S30_CHALLENGE_INCOMING" )
+
+	mainBanner.leftEndPadding = 120
+	mainBanner.rightEndPadding = 120
+
+	mainBanner.leftTexture = $"rui/hud/splash/splash_halloween_texture"
+	mainBanner.rightTexture = $"rui/hud/splash/splash_halloween_texture"
+	mainBanner.textureColor = UNHINGED_COLOR_UI
+
+	mainBanner.contentVerticalPaddingTop = 8.0
+	mainBanner.contentVerticalPaddingBottom = 8.0
+
+	AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ mainBanner ] )
+	builder.duration = 7.0
+	CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.PLAYER )
+}
+
+
+
+void function ServerCallback_HalloweenS30_ChallengeBegin()
+{
+	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
+
+	CenterAnnouncementItem mainBanner = CenterAnnouncements_CreateNotchedStyle()
+	CenterAnnouncements_ImageContainer_SetNotchedStyle( mainBanner )
+	mainBanner.imageContainerFrameColor = UNHINGED_COLOR_UI
+	mainBanner.frameColor = UNHINGED_COLOR_UI
+	mainBanner.mainText = Localize(ObjectiveRace_GetObjectiveDisplayName( GetLocalViewPlayer() ))
+
+	mainBanner.mainIcon1 = HalloweenS30_GetCurrentObjectiveIcon()
+	mainBanner.imageContainerHeight = 60
+	mainBanner.imageContainerLeftPadding = 30
+	mainBanner.imageContainerRightPadding = 30
+	mainBanner.imageContainerVerticalPadding = 8
+
+	mainBanner.leftEndPadding = 135
+	mainBanner.rightEndPadding = 135
+
+	mainBanner.leftTexture = $"rui/hud/splash/splash_halloween_texture"
+	mainBanner.rightTexture = $"rui/hud/splash/splash_halloween_texture"
+	mainBanner.textureColor = UNHINGED_COLOR_UI
+
+	mainBanner.contentVerticalPaddingTop = 8.0
+	mainBanner.contentVerticalPaddingBottom = 8.0
+
+	string rewardDisplayName = HalloweenS30_GetChosenRewardDisplayName( player )
+	if ( rewardDisplayName != "" )
+	{
+		CenterAnnouncementItem subBanner = CenterAnnouncements_CreateGradientStyle()
+		subBanner.mainText = Localize( "#HALLOWEEN_S30_CHALLENGE_BEGIN_REWARD", rewardDisplayName )
+		subBanner.mainTextIsUpper = false
+		subBanner.scalar = 0.5
+		subBanner.paddingTop = 10
+		subBanner.leftEndPadding = 200
+		subBanner.rightEndPadding = 200
+
+		AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ mainBanner, subBanner ] )
+		CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.PLAYER )
+		return
+	}
+
+	AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ mainBanner ] )
+	builder.duration = 10.0
+	CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.PLAYER )
+}
+
+
+
+void function ServerCallback_HalloweenS30_ChallengeComplete()
+{
+
+	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
+
+	string alliance = AllianceLite_NormalizeAllianceRef( AllianceLite_GetPlayerAlliance( player ) )
+	if ( !HalloweenS30_IsValidScoringAlliance( alliance ) )
+		return
+
+	switch ( alliance )
+	{
+		case "BEASTS":
+			EmitUISound( SFX_HALLOWEEN_S30_CHALLENGE_COMPLETE_BEASTS )
+			break
+		case "DEMONS":
+			EmitUISound( SFX_HALLOWEEN_S30_CHALLENGE_COMPLETE_DEMONS )
+			break
+		default:
+			break
+}
+}
+
+
+
+void function ServerCallback_HalloweenS30_EndorsementAwarded( int endorsementID )
+{
+	if ( endorsementID <= ENDORSEMENT_INVALID || endorsementID > Endorsements_GetMaxEndorsementID() )
+	{
+		Warning( format( "Halloween S30: %s called with invalid endorsementID.", FUNC_NAME() ) )
+		return
+	}
+
+	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
+
+	vector factionColor = AllianceLite_GetAllianceColor( AllianceLite_GetPlayerAlliance( player ) ) / 255.0
+
+	CenterAnnouncementItem mainBanner = CenterAnnouncements_CreateNotchedStyle()
+	CenterAnnouncements_ImageContainer_SetNotchedStyle( mainBanner )
+
+	mainBanner.imageContainerFrameColor = factionColor
+	mainBanner.frameColor = factionColor
+	mainBanner.imageContainerImageBacker = $"rui/hud/endorsements/endorsement_box_large"
+	mainBanner.imageContainerVerticalPadding = 12.0
+
+	mainBanner.imageContainerHeight = 65
+
+	mainBanner.leftEndPadding = 135
+	mainBanner.rightEndPadding = 135
+
+	mainBanner.contentVerticalPaddingTop = 8.0
+	mainBanner.contentVerticalPaddingBottom = 8.0
+
+	if ( AllianceLite_GetPlayerAlliance( player ) == "BEASTS" )
+	{
+		mainBanner.leftTexture = $"rui/hud/splash/splash_halloween_texture_beasts"
+		mainBanner.rightTexture = $"rui/hud/splash/splash_halloween_texture_beasts"
+		mainBanner.textureColor = factionColor
+	}
+	else if ( AllianceLite_GetPlayerAlliance( player ) == "DEMONS" )
+	{
+		mainBanner.leftTexture = $"rui/hud/splash/splash_halloween_texture_demons"
+		mainBanner.rightTexture = $"rui/hud/splash/splash_halloween_texture_demons"
+		mainBanner.textureColor = factionColor
+	}
+	else
+	{
+		Warning( format( "Player faction is not correctly returning in endorsement award banner call: %s", FUNC_NAME() ) )
+		return
+	}
+
+	array<int> ownedEndorsements = Endorsements_GetPlayerEndorsementArray( GetLocalClientPlayer() )
+	int unlockedSlotCount = ownedEndorsements.len()
+
+	mainBanner.mainIcon1 = $"rui/menu/buttons/unlocked"
+	mainBanner.mainIcon1Alpha = 0.0
+
+	mainBanner.mainIcon2 = $"rui/menu/buttons/unlocked"
+	mainBanner.mainIcon2Alpha = 0.0
+
+	mainBanner.mainIcon3 = $"rui/menu/buttons/unlocked"
+	mainBanner.mainIcon3Alpha = 0.0
+
+	if ( unlockedSlotCount >= 1 )
+	{
+		EndorsementDefinition endorsementDefinition1 = Endorsements_GetEndorsementDefinitionFromID( ownedEndorsements[0] )
+		mainBanner.mainIcon2 = endorsementDefinition1.endorsementIcon
+		mainBanner.mainIcon2Alpha = 1.0
+	mainBanner.imageContainerImageBackerColor2 = UNHINGED_COLOR_UI
+		if ( endorsementDefinition1.isFailedObjective )
+		{
+			mainBanner.mainIcon2 = $"rui/hud/endorsements/endorsement_icon_failed"
+			mainBanner.mainIcon2Color = OBJECTIVE_RACE_FAIL_ICON_COLOR
+			mainBanner.imageContainerImageBackerColor2 = OBJECTIVE_RACE_FAIL_ICON_COLOR
+		}
+	}
+
+	if ( unlockedSlotCount >= 2 )
+	{
+		EndorsementDefinition endorsementDefinition2 = Endorsements_GetEndorsementDefinitionFromID( ownedEndorsements[1] )
+		mainBanner.mainIcon1 = endorsementDefinition2.endorsementIcon
+		mainBanner.mainIcon1Alpha = 1.0
+		mainBanner.imageContainerImageBackerColor1 = UNHINGED_COLOR_UI
+		if ( endorsementDefinition2.isFailedObjective )
+		{
+			mainBanner.mainIcon1 = $"rui/hud/endorsements/endorsement_icon_failed"
+			mainBanner.mainIcon1Color = OBJECTIVE_RACE_FAIL_ICON_COLOR
+			mainBanner.imageContainerImageBackerColor1 = OBJECTIVE_RACE_FAIL_ICON_COLOR
+		}
+	}
+
+	if ( unlockedSlotCount >= 3 )
+	{
+		EndorsementDefinition endorsementDefinition3 = Endorsements_GetEndorsementDefinitionFromID( ownedEndorsements[2] )
+		mainBanner.mainIcon3 = endorsementDefinition3.endorsementIcon
+		mainBanner.mainIcon3Alpha = 1.0
+		mainBanner.imageContainerImageBackerColor3 = UNHINGED_COLOR_UI
+		if ( endorsementDefinition3.isFailedObjective )
+		{
+			mainBanner.mainIcon3 = $"rui/hud/endorsements/endorsement_icon_failed"
+			mainBanner.mainIcon3Color = OBJECTIVE_RACE_FAIL_ICON_COLOR
+			mainBanner.imageContainerImageBackerColor3 = OBJECTIVE_RACE_FAIL_ICON_COLOR
+		}
+	}
+
+	mainBanner.mainText = Localize( "#OBJECTIVE_RACE_WILDCARD_EARNED" )
+
+	AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ mainBanner ] )
+	builder.soundAliases = [ ENDORSEMENT_ANNOUNCEMENT_SOUND_ALIAS ]
+	builder.priority = eHudNotificationQueuePriority.MAX
+
+		EndorsementAnnouncement_QueueItem( GetLocalClientPlayer(), endorsementID, true )
+	CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.PLAYER )
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________HELPER_FUNCTIONS__________________(){}
+#endif
+
+
+int function HalloweenS30_ObjectiveRefToEnum( string objectiveRef )
+{
+	objectiveRef = objectiveRef.toupper()
+	if ( !( objectiveRef in eObjectiveSystem_ObjectiveType ) )
+		return -1
+
+	int objectiveEnum = eObjectiveSystem_ObjectiveType[objectiveRef]
+	if ( !HalloweenS30_IsHalloweenObjectiveType( objectiveEnum ) )
+	{
+
+
+
+		return -1
+	}
+
+	return objectiveEnum
+}
+
+
+
+bool function HalloweenS30_IsHalloweenObjectiveType( int objectiveType )
+{
+	return HALLOWEEN_S30_OBJECTIVES.contains( objectiveType )
+}
+
+
+array< string > function HalloweenS30_GetOrderedRewardGroups()
+{
+	string playlistName = GetCurrentPlaylistName()
+	if ( file.savedPlaylistName != playlistName )
+	{
+		string rewardGroupsVar = GetCurrentPlaylistVarString( "halloween_s30_reward_groups", "halloween_s30_reward_1 halloween_s30_reward_2 halloween_s30_reward_3" )
+		file.orderedGroups = GetTrimmedSplitString( rewardGroupsVar, " " )
+
+			Assert( tuning.rounds_max == file.orderedGroups.len(), format( "Halloween S30: Expected %d reward groups, but found %d.", tuning.rounds_max, file.orderedGroups.len() ) )
+
+
+		file.savedPlaylistName = playlistName
+	}
+
+	return file.orderedGroups
+}
+
+
+bool function HalloweenS30_IsHalloweenReward( string rewardRef )
+{
+	if ( rewardRef == "" )
+		return false
+
+	return HalloweenS30_GetOrderedRewardGroups().contains( rewardRef.tolower() )
+}
+
+
+
+asset function HalloweenS30_GetCurrentObjectiveIcon()
+{
+	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return $""
+
+	int objectiveRef = ObjectiveRace_GetObjectiveType( player )
+
+	if ( objectiveRef < 0 )
+		return $""
+
+	switch ( objectiveRef )
+	{
+		case eObjectiveSystem_ObjectiveType.RACE_DAMAGE:
+			return $"rui/hud/wildcard_huds/halloween_30/challenge_icons/halloween_challenge_icon_damage"
+
+		case eObjectiveSystem_ObjectiveType.RACE_KNOCKS:
+			return $"rui/hud/wildcard_huds/halloween_30/challenge_icons/halloween_challenge_icon_knocks"
+
+		default:
+			return $""
+
+	}
+
+	return $""
+}
+
+
+
+string function HalloweenS30_GetChosenRewardDisplayName( entity player )
+{
+	int rewardIndex = GetGlobalNetInt( NETVAR_HALLOWEEN_S30_REWARD_INDEX )
+	array< string > orderedGroups = HalloweenS30_GetOrderedRewardGroups()
+	if ( rewardIndex < 0 || rewardIndex >= orderedGroups.len() )
+	{
+		return ""
+	}
+
+	string rewardGroupRef = orderedGroups[ rewardIndex ]
+	string rewardRef = HalloweenS30_GetNextReward_Player( rewardGroupRef, player )
+	if ( rewardRef == "" )
+		return ""
+
+	string rewardDisplayName = Endorsements_GetEndorsementDefinitionFromRef( rewardRef ).displayName
+	return Localize( rewardDisplayName )
+}
+
+void function HalloweenS30_FactionSelection_PopulateRUI( var rui )
+{
+	RuiSetStringIfExists( rui, "titleText", "#FACTION_MENU_TITLE_S30" )
+	array<string> alliances = AllianceLite_GetSelectableAlliances()
+
+	asset smallIcon0 = AllianceLite_GetAllianceIcon( alliances[1] )
+	asset largeIcon0 = AllianceLite_GetAllianceLargeIcon( alliances[1] )
+	string factionDesc0 = AllianceLite_GetAllianceDescription( alliances[1] )
+
+	RuiSetStringIfExists( rui, "factionName0", "#FACTIONS_S30_BEASTS" )
+	RuiSetStringIfExists( rui, "factionDesc0", factionDesc0 )
+	RuiSetAssetIfExists( rui, "largeIcon0", largeIcon0 )
+	RuiSetAssetIfExists( rui, "smallIcon0", smallIcon0 )
+
+	asset smallIcon1 = AllianceLite_GetAllianceIcon( alliances[0] )
+	asset largeIcon1 = AllianceLite_GetAllianceLargeIcon( alliances[0] )
+	string factionDesc1 = AllianceLite_GetAllianceDescription( alliances[0] )
+
+	RuiSetStringIfExists( rui, "factionName1", "#FACTIONS_S30_DEMONS" )
+	RuiSetStringIfExists( rui, "factionDesc1", factionDesc1 )
+	RuiSetAssetIfExists( rui, "largeIcon1", largeIcon1 )
+	RuiSetAssetIfExists( rui, "smallIcon1", smallIcon1 )
+
+	RuiSetAssetIfExists( rui, "largeBlurredIcon0", $"rui/hud/wildcard_huds/halloween_30/faction_demon_icon_large_blur" )
+	RuiSetAssetIfExists( rui, "largeBlurredIcon1", $"rui/hud/wildcard_huds/halloween_30/faction_beast_icon_large_blur" )
+
+	RuiSetFloat3IfExists( rui, "primaryFaction0Color", AllianceLite_GetAllianceColor( alliances[1] ) / 255.0 )
+	RuiSetFloat3IfExists( rui, "primaryFaction1Color", AllianceLite_GetAllianceColor( alliances[0] ) / 255.0 )
+	RuiSetFloat3IfExists( rui, "secondaryFaction0Color", BEAST_COLOR_SEC)
+	RuiSetFloat3IfExists( rui, "secondaryFaction1Color", DEMON_COLOR_SEC)
+	RuiSetFloat3IfExists( rui, "selectionFrameOuterColor", SELECTION_FRAME_COLOR )
+	RuiSetFloat3IfExists( rui, "selectionFrameBgColor", SELECTION_BG_COLOR )
+	RuiSetFloat3IfExists( rui, "selectionFrameBgColorFaction0", SELECTION_BEAST_BG_COLOR )
+	RuiSetFloat3IfExists( rui, "selectionFrameBgColorFaction1", SELECTION_DEMON_BG_COLOR )
+	RuiSetFloat3IfExists( rui, "selectionFrameBgGradientColorFaction0", SELECTION_BEAST_BG_GRADIENT_COLOR )
+	RuiSetFloat3IfExists( rui, "selectionFrameBgGradientColorFaction1", SELECTION_DEMON_BG_GRADIENT_COLOR )
+	RuiSetFloat3IfExists( rui, "selectionFrameBgGradientSelectionColorFaction0", SELECTION_BEAST_BG_GRADIENT_SELECTION_COLOR )
+	RuiSetFloat3IfExists( rui, "selectionFrameBgGradientSelectionColorFaction1", SELECTION_DEMON_BG_GRADIENT_SELECTION_COLOR )
+	RuiSetFloat3IfExists( rui, "iconSelectionColorFaction0", ICON_SELECTION_COLOR_BEASTS )
+	RuiSetFloat3IfExists( rui, "iconSelectionColorFaction1", ICON_SELECTION_COLOR_DEMONS )
+
+	RuiSetFloat3IfExists( rui, "sheenSelectionColorFaction0", SHEEN_SELECTION_COLOR_BEASTS )
+	RuiSetFloat3IfExists( rui, "sheenSelectionColorFaction1", SHEEN_SELECTION_COLOR_DEMONS )
+}
+
+
+
+array < vector > function GetHalloweenS30Colors( string alliance )
+{
+	array< vector > BEAST_COLORS = [ AllianceLite_GetAllianceColor( "BEASTS" ) / 255.0, BEAST_COLOR_SEC, SELECTION_BEAST_BG_COLOR, SELECTION_BEAST_BG_GRADIENT_COLOR, SELECTION_BEAST_BG_GRADIENT_SELECTION_COLOR, ICON_SELECTION_COLOR_BEASTS ]
+	array< vector > DEMON_COLORS = [ AllianceLite_GetAllianceColor( "DEMONS" ) / 255.0, DEMON_COLOR_SEC, SELECTION_DEMON_BG_COLOR, SELECTION_DEMON_BG_GRADIENT_COLOR, SELECTION_DEMON_BG_GRADIENT_SELECTION_COLOR, ICON_SELECTION_COLOR_DEMONS ]
+
+	string normalizedAlliance = AllianceLite_NormalizeAllianceRef( alliance )
+	if ( normalizedAlliance == AllianceLite_NormalizeAllianceRef( "BEASTS" ) )
+	{
+		return BEAST_COLORS
+	}
+	else if ( normalizedAlliance == AllianceLite_NormalizeAllianceRef( "DEMONS" ) )
+	{
+		return DEMON_COLORS
+	}
+
+	return []
+}
+
+
+array< int > function HalloweenS30_GetAllObjectiveTypes()
+{
+	return HALLOWEEN_S30_OBJECTIVES
+}
+
+array < string > function HalloweenS30_GetAllAlliances()
+{
+	return HALLOWEEN_S30_ALLIANCES
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________DEV_COMMANDS__________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________DEV_HELPERS__________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

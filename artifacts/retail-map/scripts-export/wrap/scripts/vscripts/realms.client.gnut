@@ -1,0 +1,480 @@
+global function CopyRealmsFromTo
+global function RemoveEntsNotSharingRealm_Fast
+global function RemoveEntsNotSharingRealm_Slow
+
+global function AreRealmsActive
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global const int REALM_COUNT = 64
+global enum eRealms
+{
+	
+	DEFAULT = 0,
+
+	
+	
+	
+
+	STAGING_REALM_PLAYERS_START = 1,
+	STAGING_REALM_PLAYERS_END = (REALM_COUNT - 1),
+
+	_count = REALM_COUNT
+}
+
+struct
+{
+
+
+
+
+
+
+
+
+
+
+} file
+
+bool function AreRealmsActive()
+{
+	return GetCurrentPlaylistVarBool( "realming_enabled", false )
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________Setup___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________Utility___________________________(){}
+#endif
+
+void function RemoveEntsNotSharingRealm_Fast( array<entity> ents, entity realmEnt )
+{
+	if ( !IsValid( realmEnt ) )
+	{
+		Assert( false, "Provided null realm ent!" )
+		return
+	}
+
+	for( int i = ents.len() - 1; i >= 0; i++ )
+	{
+		if ( !IsValid( ents[i] ) )
+		{
+			ents.fastremove( i )
+			continue
+		}
+
+		if ( !realmEnt.DoesShareRealms( ents[i] ) )
+		{
+			ents.fastremove( i )
+			continue
+		}
+	}
+}
+
+
+array<entity> function RemoveEntsNotSharingRealm_Slow( array<entity> ents, entity realmEnt )
+{
+	if ( !IsValid( realmEnt ) )
+	{
+		Assert( false, "Provided null realm ent!" )
+		return ents
+	}
+
+	array<entity> entsToReturn
+
+	foreach( ent in ents)
+	{
+		if ( !IsValid( ent ) )
+			continue
+
+		if ( !realmEnt.DoesShareRealms( ent ) )
+			continue
+
+		entsToReturn.append( ent )
+	}
+
+	return entsToReturn
+}
+
+void function CopyRealmsFromTo( entity source, entity target )
+{
+	if ( !IsValid( source ) || !IsValid( target ))
+	{
+		Assert( IsValid( source ) || IsInvalidButMemberVarsStillValid( source ), format( "Trying to copy %s into invalid entity (%s) realm!", string(target), string(source) ) )
+		Assert( IsValid( target ) || IsInvalidButMemberVarsStillValid( target ), format( "Trying to copy realms to an invalid entity (%s)", string(target) ) )
+		return
+	}
+	target.RemoveFromAllRealms()
+	target.AddToOtherEntitysRealms( source )
+}
+
+
+
+
+
+
+
+
+
+
+

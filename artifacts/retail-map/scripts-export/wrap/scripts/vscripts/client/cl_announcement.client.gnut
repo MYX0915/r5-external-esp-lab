@@ -1,0 +1,1347 @@
+globalize_all_functions
+
+global const int ANNOUNCEMENT_STYLE_BIG = 0
+global const int ANNOUNCEMENT_STYLE_QUICK = 1
+global const int ANNOUNCEMENT_STYLE_PLAYER_LEVEL = 2
+global const int ANNOUNCEMENT_STYLE_WEAPON_LEVEL = 3
+global const int ANNOUNCEMENT_STYLE_SWEEP = 5
+global const int ANNOUNCEMENT_STYLE_RESULTS = 6
+global const int ANNOUNCEMENT_STYLE_OBJECTIVE = 7
+global const int ANNOUNCEMENT_STYLE_CIRCLE_WARNING = 8
+global const int ANNOUNCEMENT_STYLE_ELITE = 9
+global const int ANNOUNCEMENT_STYLE_KILL_LEADER = 10
+global const int ANNOUNCEMENT_STYLE_GOT_TREASURE_PACK = 11
+global const int ANNOUNCEMENT_STYLE_GENERIC_WARNING = 12
+global const int ANNOUNCEMENT_STYLE_ROUND_WON = 13
+global const int ANNOUNCEMENT_STYLE_RATING_LEADER = 14
+global const int ANNOUNCEMENT_STYLE_TDM_ROUND_WON = 15
+
+
+
+global const int ANNOUNCEMENT_STYLE_MILESTONE_SMALL = 17
+global const int ANNOUNCEMENT_STYLE_FINAL_RING_NO_RESPAWNS = 18
+
+global const int ANNOUNCEMENT_STYLE_LEVEL_UP = 19
+global const int ANNOUNCEMENT_STYLE_EVO_STATIONS_SPAWNED = 20
+
+
+	global const int ANNOUNCEMENT_STYLE_HUNT = 21
+
+
+
+	global const int ANNOUNCEMENT_STYLE_REMAINING_RESPAWNS = 22
+
+
+
+
+
+
+
+
+
+
+	global const int ANNOUNCEMENT_STYLE_GOLD_ARMOR_BOOSTKIT = 25
+
+
+
+global const int ANNOUNCEMENT_STYLE_LOOT_REFRESHED = 26
+global const int ANNOUNCEMENT_STYLE_WEAPON_UPGRADED = 27
+
+
+global const int ANNOUNCEMENT_STYLE_MYTHIC_S24_INCOMING = 28
+
+global const int ANNOUNCEMENT_STYLE_GENERIC_ROUND_WON = 29
+
+global const int ANNOUNCEMENT_STYLE_PREGAME_PREVIEW = 30
+
+global const int ANNOUNCEMENT_POSITION_ZONE_NONE = 0
+global const int ANNOUNCEMENT_POSITION_ZONE_TOP_CENTER = 1
+global const int ANNOUNCEMENT_POSITION_ZONE_CENTER = 2
+global const int ANNOUNCEMENT_POSITION_ZONE_TAKEOVER = 3
+
+global const float ANNOUNCEMENT_DURATION =  16.0
+const ASSET_ANNOUNCEMENT_ICON = $"rui/hud/gametype_icons/ltm/ltm_logo"
+const int ANNOUNCEMENT_STYLE_DEFAULT = ANNOUNCEMENT_STYLE_BIG
+
+const vector DEFAULT_ANNOUNCEMENT_ICON_ASPECT = <2, 1, 0>
+
+global const string SFX_HUD_ANNOUNCE_STANDARD = "HUD_center_announcement_standard_1P"
+global const string SFX_HUD_ANNOUNCE_QUICK = "HUD_center_announcement_no_animation_1P"
+global const string SFX_HUD_ANNOUNCE_LTM = "GlobalLTM_UI_SkydiveBanner_1P"
+
+global struct LevelUpData
+{
+	int gen
+	int level
+	int itemIndex
+}
+
+global struct AnnouncementData
+{
+	string        messageText = "#EMPTY_STRING"
+	string        subText = "#EMPTY_STRING"
+	string        headerText = ""
+	string        additionalText = "" 
+	array<string> leftText = ["", "", "", "", "", ""]
+	array<string> rightText = ["", "", "", "", "", ""]
+	vector        titleColor = <0.5, 0.5, 0.5>
+	vector		  frameColor = <0.5, 0.5, 0.5>
+	vector		  additionalTextColor = <1.0, 0.05, 0.0> 
+	bool          hideOnDeath = true
+	float         duration = 4.0
+	bool          purge = false
+	array<string> optionalTextArgs = ["", "", "", "", ""]
+	array<string> optionalSubTextArgs = ["", "", "", "", ""]
+	array<asset>  optionalImageAssetArgs = [ $"", $"", $"", $"" ]
+	array<vector>  optionalImageAspectRatioArgs = [ <1, 1, 0>, <1, 1, 0>, <1, 1, 0>, <1, 1, 0> ]
+	array<int> 	  optionalImageTierArgs = [ 0, 0, 0, 0 ]
+	int           priority = 0
+	asset         icon = $""
+	vector        iconAspect = DEFAULT_ANNOUNCEMENT_ICON_ASPECT
+	asset         leftIcon = $""
+	asset         rightIcon = $""
+	float         displayEndTime = RUI_BADGAMETIME
+	string        soundAlias = SFX_HUD_ANNOUNCE_STANDARD
+	int           announcementStyle = ANNOUNCEMENT_STYLE_DEFAULT
+	int           sortKey = MINIMAP_Z_BASE + 200
+	bool          drawOverScreenFade = false
+	int           verticalOffset = 0
+	bool          useColorOnAnnouncementText = false
+	bool          useColorOnSubtext = false
+	vector        altStyle3OverrideColor = <-1, -1, -1>
+	float		  scaleFactor = 1.0 
+	
+	
+	
+	LevelUpData & levelUpData
+
+
+		
+		int hopupMessageIdx = 0
+
+}
+
+struct
+{
+	string title = ""
+	string desc = "#GAMEMODE_ANNOUNCE_SUBTEXT_NONE"
+	int count = 1
+	string frame_color = "0.753 0.753 0.753"
+	string texture_color = ""
+	string background_color = "0 0 0"
+	string left_texture = ""
+	bool left_texture_flip = false
+	string right_texture = ""
+	bool right_texture_flip = true
+} ltmAnnounceTuning
+
+struct
+{
+	var lastAnnouncementRui = null
+
+	bool announcementsEnabled = true
+
+	
+	bool currentlyDisplayingAnnouncement = false
+	bool isPauseRequested = false
+
+
+		var functionref( AnnouncementData ) onSetupAnnouncement_RemainingRespawns = null
+
+
+	array<void functionref( float )> ltmAnnounceSplashOnIntroCallbacks
+} file
+
+
+void function AddCallback_LTM_AnnouncementSplash_OnIntro( void functionref( float ) cb )
+{
+	file.ltmAnnounceSplashOnIntroCallbacks.append( cb )
+}
+
+
+
+
+
+
+
+void function CLAnnouncement_Init()
+{
+	RegisterTuningStruct( "ltmAnnounceTuning", "announce_" )
+
+	RegisterSignal( "AnnoucementPurge" )
+	RegisterSignal( "UIToClient_Notification" )
+
+	
+	ClearAnnouncements()
+
+	
+	
+	
+	
+	
+}
+
+
+AnnouncementData function Announcement_Create( string messageText )
+{
+	AnnouncementData announcement
+	announcement.messageText = messageText
+	return announcement
+}
+
+
+void function Announcement_SetPurge( AnnouncementData announcement, bool state )
+{
+	announcement.purge = state
+}
+
+
+bool function Announcement_GetPurge( AnnouncementData announcement )
+{
+	return announcement.purge
+}
+
+
+void function Announcement_SetPriority( AnnouncementData announcement, int priority )
+{
+	announcement.priority = priority
+}
+
+
+int function Announcement_GetPriority( AnnouncementData announcement )
+{
+	return announcement.priority
+}
+
+
+void function Announcement_SetSubText( AnnouncementData announcement, string subText )
+{
+	announcement.subText = subText
+}
+
+
+void function Announcement_SetHeaderText( AnnouncementData announcement, string headerText )
+{
+	announcement.headerText = headerText
+}
+
+void function Announcement_SetAdditionalText( AnnouncementData announcement, string additionalText )
+{
+	announcement.additionalText = additionalText
+}
+
+void function Announcement_SetStyle( AnnouncementData announcement, int style )
+{
+	announcement.announcementStyle = style
+}
+
+
+vector function NormalizeColorVector( vector colorVector )
+{
+	if ( colorVector.x > 2.0 || colorVector.y > 2.0 || colorVector.z > 2.0 )
+		return colorVector / 255.0
+
+	return colorVector
+}
+
+
+void function Announcement_SetTitleColor( AnnouncementData announcement, vector titleColor )
+{
+	announcement.titleColor = NormalizeColorVector( titleColor )
+}
+
+void function Announcement_SetFrameColor( AnnouncementData announcement, vector frameColor )
+{
+	announcement.frameColor = NormalizeColorVector( frameColor )
+}
+
+
+void function Announcement_SetHideOnDeath( AnnouncementData announcement, bool state )
+{
+	announcement.hideOnDeath = state
+}
+
+
+void function Announcement_SetDuration( AnnouncementData announcement, float duration )
+{
+	announcement.duration = max( duration, 3.0 )
+}
+
+
+void function Announcement_SetSoundAlias( AnnouncementData announcement, string alias )
+{
+	announcement.soundAlias = alias
+}
+
+
+void function Announcement_SetOptionalTextArgsArray( AnnouncementData announcement, array<string> args )
+{
+	
+	for ( int i = 0; i < announcement.optionalTextArgs.len(); i++ )
+		announcement.optionalTextArgs[ i ] = ""
+
+	for ( int i = 0; i < args.len(); i++ )
+		announcement.optionalTextArgs[ i ] = args[ i ]
+}
+
+
+void function Announcement_SetOptionalSubTextArgsArray( AnnouncementData announcement, array<string> args )
+{
+	
+	for ( int i = 0; i < announcement.optionalSubTextArgs.len(); i++ )
+		announcement.optionalSubTextArgs[ i ] = ""
+
+	for ( int i = 0; i < args.len(); i++ )
+		announcement.optionalSubTextArgs[ i ] = args[ i ]
+}
+
+void function Announcment_SetOptionalImageAssetArgsArray( AnnouncementData announcement, array<asset> args )
+{
+	
+	for ( int i = 0; i < announcement.optionalImageAssetArgs.len(); i++ )
+	{
+		announcement.optionalImageAssetArgs[i] = $""
+	}
+
+	for ( int i = 0; i < args.len() && i < announcement.optionalImageAssetArgs.len(); i++ )
+	{
+		announcement.optionalImageAssetArgs[i] = args[i]
+	}
+}
+
+void function Announcment_SetOptionalImageAspectRatioArgsArray( AnnouncementData announcement, array<vector> args )
+{
+	
+	for ( int i = 0; i < announcement.optionalImageAspectRatioArgs.len(); i++ )
+	{
+		announcement.optionalImageAspectRatioArgs[i] = <1, 1, 0>
+	}
+
+	for ( int i = 0; i < args.len() && i < announcement.optionalImageAspectRatioArgs.len(); i++ )
+	{
+		announcement.optionalImageAspectRatioArgs[i] = args[i]
+	}
+}
+
+void function Announcment_SetOptionalImageTierArgsArray( AnnouncementData announcement, array<int> args )
+{
+	
+	for ( int i = 0; i < announcement.optionalImageTierArgs.len(); i++ )
+	{
+		announcement.optionalImageTierArgs[i] = 0
+	}
+
+	for ( int i = 0; i < args.len() && i < announcement.optionalImageTierArgs.len(); i++ )
+	{
+		announcement.optionalImageTierArgs[i] = args[i]
+	}
+}
+
+
+void function Announcement_SetCustomHopupBorderInt( AnnouncementData announcement, int hopupInt )
+{
+	
+	announcement.hopupMessageIdx = hopupInt
+}
+
+
+void function Announcement_SetLeftText( AnnouncementData announcement, ... )
+{
+	announcement.leftText = ["", "", "", "", "", ""]
+	for ( int i = 0; i < vargc; i++ )
+	{
+		announcement.leftText[i] = string( vargv[i] )
+	}
+}
+
+
+void function Announcement_SetRightText( AnnouncementData announcement, ... )
+{
+	announcement.rightText = ["", "", "", "", "", ""]
+	for ( int i = 0; i < vargc; i++ )
+	{
+		announcement.rightText[i] = string( vargv[i] )
+	}
+}
+
+
+void function Announcement_SetLeftIcon( AnnouncementData announcement, asset image )
+{
+	announcement.leftIcon = image
+}
+
+
+void function Announcement_SetRightIcon( AnnouncementData announcement, asset image )
+{
+	announcement.rightIcon = image
+}
+
+
+void function Announcement_SetIcon( AnnouncementData announcement, asset image )
+{
+	announcement.icon = image
+}
+
+
+void function Announcement_SetIconAspect( AnnouncementData announcement, vector aspect )
+{
+	announcement.iconAspect = aspect
+}
+
+
+void function Announcement_SetDisplayEndTime( AnnouncementData announcement, float endTime )
+{
+	announcement.displayEndTime = endTime
+}
+
+
+void function Announcement_SetVerticalOffset( AnnouncementData announcement, int offset )
+{
+	announcement.verticalOffset = offset
+}
+
+
+void function Announcement_SetUseColorOnAnnouncementText( AnnouncementData announcement, bool shouldUse )
+{
+	announcement.useColorOnAnnouncementText = shouldUse
+}
+
+
+void function Announcement_SetUseColorOnSubtext( AnnouncementData announcement, bool shouldUse )
+{
+	announcement.useColorOnSubtext = shouldUse
+}
+
+
+void function AnnouncementMessage( entity player, string messageText, string subText = "", vector titleColor = <1, 1, 1>, int annoucementStyle = -1 )
+{
+	if ( player != GetLocalClientPlayer() )
+		return
+
+	AnnouncementData announcement = CreateAnnouncementMessage( player, messageText, subText, titleColor )
+
+	if(annoucementStyle != -1)
+		Announcement_SetStyle( announcement, annoucementStyle )
+
+	if ( InitializeAnnouncement_ShouldDisplayNow( announcement, messageText, subText, titleColor ) )
+	{
+		thread AnnouncementMessage_Display( player, announcement )
+	}
+}
+
+
+AnnouncementData function CreateAnnouncementMessage( entity player, string messageText, string subText = "", vector titleColor = <1, 1, 1> )
+{
+	Assert( player == GetLocalClientPlayer() )
+
+	AnnouncementData announcement = Announcement_Create( messageText )
+	announcement.soundAlias = SFX_HUD_ANNOUNCE_STANDARD
+
+	return announcement
+}
+
+
+void function AnnouncementMessageQuick( entity player, string messageText, string subText = "", vector titleColor = <1, 1, 1>, asset icon = $"", float customDuration = 0.0 )
+{
+	if ( player != GetLocalClientPlayer() )
+		return
+
+	AnnouncementData announcement = CreateAnnouncementMessageQuick( player, messageText, subText, titleColor, icon )
+	if ( customDuration > 0.0 )
+		announcement.duration = customDuration
+
+	bool displayNow = InitializeAnnouncement_ShouldDisplayNow( announcement, messageText, subText, titleColor )
+	if ( displayNow )
+		thread AnnouncementMessage_Display( player, announcement )
+}
+
+
+void function AnnouncementMessageRight( entity player, string messageText, string subText = "", vector titleColor = <1, 1, 1>, asset icon = $"", float customDuration = 0.0, string soundAlias = "", vector altStyle3OverrideColor = <-1, -1, -1>, float scaleFactor = 1.0 )
+{
+	if ( player != GetLocalClientPlayer() )
+		return
+
+	AnnouncementData announcement = CreateAnnouncementMessageQuick( player, messageText, subText, titleColor, icon )
+	if ( customDuration > 0.0 )
+		announcement.duration = customDuration
+	else
+		announcement.duration = 3.0
+
+	announcement.soundAlias = soundAlias
+	announcement.altStyle3OverrideColor = altStyle3OverrideColor
+	announcement.scaleFactor = scaleFactor
+
+	bool displayNow = InitializeAnnouncement_ShouldDisplayNow( announcement, messageText, subText, titleColor )
+	if ( displayNow )
+		thread AnnouncementMessage_Display( player, announcement )
+}
+
+
+AnnouncementData function CreateAnnouncementMessageQuick( entity player, string messageText, string subText = "", vector titleColor = <1, 1, 1>, asset icon = $"" )
+{
+	Assert( player == GetLocalClientPlayer() )
+
+	AnnouncementData announcement = Announcement_Create( messageText )
+	announcement.subText = subText
+	announcement.titleColor = titleColor
+	announcement.icon = icon
+	announcement.announcementStyle = ANNOUNCEMENT_STYLE_QUICK
+	announcement.soundAlias = SFX_HUD_ANNOUNCE_QUICK
+
+	return announcement
+}
+
+
+void function AnnouncementMessageSweep( entity player, string messageText, string subText = "", vector titleColor = <1, 1, 1>, asset icon = $"", string soundAlias = SFX_HUD_ANNOUNCE_QUICK, float duration = 2.0 )
+{
+	if ( player != GetLocalClientPlayer() )
+		return
+
+	AnnouncementData announcement = Announcement_Create( messageText )
+	bool displayNow               = InitializeAnnouncement_ShouldDisplayNow( announcement, messageText, subText, titleColor )
+	announcement.announcementStyle = ANNOUNCEMENT_STYLE_SWEEP
+	announcement.icon = icon
+	announcement.soundAlias = SFX_HUD_ANNOUNCE_QUICK
+	announcement.duration = duration
+	announcement.soundAlias = soundAlias
+	announcement.drawOverScreenFade = true
+
+	if ( displayNow )
+		thread AnnouncementMessage_Display( player, announcement )
+}
+
+void function AnnouncementMessagePVEObjective( entity player, string messageText, string subText = "", vector titleColor = <1, 1, 1>, asset icon = $"", string soundAlias = "" )
+{
+	if ( player != GetLocalClientPlayer() )
+		return
+
+	AnnouncementData announcement = Announcement_Create( messageText )
+	bool displayNow               = InitializeAnnouncement_ShouldDisplayNow( announcement, messageText, subText, titleColor )
+	announcement.announcementStyle = ANNOUNCEMENT_STYLE_OBJECTIVE
+	announcement.icon = icon
+	announcement.duration = 8.0
+	announcement.soundAlias = soundAlias
+
+	if ( displayNow )
+		thread AnnouncementMessage_Display( player, announcement )
+}
+
+bool function InitializeAnnouncement_ShouldDisplayNow( AnnouncementData announcement, string messageText, string subText = "", vector titleColor = <1, 1, 1> )
+{
+	Announcement_SetSubText( announcement, subText )
+	Announcement_SetTitleColor( announcement, titleColor )
+
+	foreach ( AnnouncementData queueAnnouncement in clGlobal.announcementQueue )
+	{
+		
+		if ( announcement.messageText == queueAnnouncement.messageText )
+			return false
+	}
+
+	
+	clGlobal.announcementQueue.append( announcement )
+
+	return !clGlobal.isAnnouncementActive
+}
+
+
+void function LevelUpMessage( int announcementStyle, LevelUpData levelUpData, float duration = 3.0 )
+{
+	AnnouncementData announcement = Announcement_Create( "" )
+	announcement.announcementStyle = announcementStyle
+	announcement.levelUpData = levelUpData
+	announcement.duration = duration
+	announcement.hideOnDeath = false
+
+	AnnouncementFromClass( GetLocalClientPlayer(), announcement )
+}
+
+
+void function AnnouncementFromClass( entity player, AnnouncementData announcement )
+{
+	entity clientPlayer = GetLocalClientPlayer()
+	entity viewPlayer   = GetLocalViewPlayer()
+
+	if( !IsValid( player ) || !IsValid( clGlobal.levelEnt ) )
+		return
+
+	
+	if ( player != clientPlayer && !(IsSpectator( clientPlayer ) && viewPlayer ==  player) )
+		return
+
+	foreach ( AnnouncementData queueAnnouncement in clGlobal.announcementQueue )
+	{
+		
+		if ( announcement.messageText == queueAnnouncement.messageText )
+			return
+	}
+
+	if ( Announcement_GetPurge( announcement ) )
+	{
+		bool activeAnnouncement = clGlobal.isAnnouncementActive
+
+		if ( !clGlobal.isAnnouncementActive || Announcement_GetPriority( clGlobal.activeAnnouncement ) <= Announcement_GetPriority( announcement ) )
+		{
+			clGlobal.levelEnt.Signal( "AnnoucementPurge" )
+
+			if ( clGlobal.isAnnouncementActive )
+				clGlobal.announcementQueue.resize( 1 )
+			else
+				clGlobal.announcementQueue = []
+		}
+	}
+
+	clGlobal.announcementQueue.append( announcement )
+
+	if ( clGlobal.isAnnouncementActive )
+		return
+
+	thread AnnouncementMessage_Display( player, announcement )
+}
+
+
+void function AnnouncementProcessQueue( entity player )
+{
+	if ( !IsValid( player ) )
+		return
+
+	if ( clGlobal.isAnnouncementActive )
+		return
+
+	if ( clGlobal.announcementQueue.len() == 0 )
+		return
+
+	
+	if ( file.isPauseRequested )
+		return
+
+	AnnouncementData announcement = clGlobal.announcementQueue[0]
+	thread AnnouncementMessage_Display( player, announcement )
+}
+
+
+void function AnnouncementMessage_Display( entity player, AnnouncementData announcement )
+{
+	OnThreadEnd(
+		function() : ()
+		{
+			clGlobal.isAnnouncementActive = false
+			file.currentlyDisplayingAnnouncement = false
+			ClearAnnouncementIsActive()
+			thread AnnouncementProcessQueue( GetLocalClientPlayer() )
+		}
+	)
+
+	
+	if ( file.isPauseRequested )
+		return
+
+	clGlobal.isAnnouncementActive = true
+	SetAnnouncementIsActive()
+	clGlobal.activeAnnouncement = announcement
+	file.currentlyDisplayingAnnouncement = true
+
+	waitthread AnnouncementMessage_DisplayOnHud( announcement )
+
+	if ( clGlobal.announcementQueue.len() > 0 )
+	{
+		clGlobal.announcementQueue.remove( 0 )
+	}
+}
+
+
+void function AnnouncementMessage_DisplayOnHud( AnnouncementData announcement )
+{
+	if ( !file.announcementsEnabled )
+		return
+
+	entity player = GetLocalClientPlayer()
+	clGlobal.levelEnt.EndSignal( "AnnoucementPurge" )
+
+	
+	if ( file.lastAnnouncementRui != null )
+		RuiDestroyIfAlive( file.lastAnnouncementRui )
+
+	var rui = AnnouncementMessage_CreateStyleRUI( player, announcement )
+
+	if ( UpgradeSelectionMenu_IsActive() )
+		RuiSetVisible(rui, false)
+
+	file.lastAnnouncementRui = rui
+
+	wait announcement.duration
+}
+
+var function AnnouncementMessage_CreateStyleRUI( entity player, AnnouncementData announcement )
+{
+	array<string> optionalTextArgs    = announcement.optionalTextArgs
+	array<string> optionalSubTextArgs = announcement.optionalSubTextArgs
+
+	var rui
+	bool customAnnouncement = false
+	switch ( announcement.announcementStyle )
+	{
+
+		case ANNOUNCEMENT_STYLE_HUNT:
+			rui = RuiCreate( $"ui/announcement_hunt.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, RUI_SORT_SCREENFADE + 1 )
+
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+
+
+
+
+
+
+
+
+
+
+
+		case ANNOUNCEMENT_STYLE_EVO_STATIONS_SPAWNED:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/hud_evo_station_activated.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, FULLMAP_Z_BASE - 1 )
+			RuiSetFloat( rui, "startTime", Time() )
+			RuiSetFloat( rui, "duration", announcement.duration )
+			RuiSetString( rui, "activatedText", announcement.messageText )
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_LEVEL_UP:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/level_up_announcement.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, FULLMAP_Z_BASE - 1 )
+			RuiSetFloat( rui, "startTime", Time() )
+			RuiSetFloat( rui, "duration", announcement.duration )
+			RuiSetString( rui, "levelUpTxt", optionalTextArgs[0] )
+
+			int currentLevel = EvoLevels_GetPlayerLevel( GetLocalViewPlayer() )
+			vector tierColor = GetKeyColor( COLORID_HUD_LOOT_TIER0, currentLevel ) * 1.4
+			vector nextTierColor = GetKeyColor( COLORID_HUD_LOOT_TIER0, currentLevel == 3 ? currentLevel + 2 : currentLevel + 1 ) * 1.4
+
+
+				if ( LinearUpgradeCore_IsEnabled() ) 
+				{
+					tierColor = GetKeyColor( COLORID_HUD_LOOT_TIER1 )
+					nextTierColor = GetKeyColor( COLORID_HUD_LOOT_TIER1 )
+				}
+
+
+			RuiSetFloat3( rui, "tierColor", SrgbToLinear( tierColor / 255.0 ) )
+			RuiSetFloat3( rui, "nextTierColor", SrgbToLinear( nextTierColor / 255.0 ) )
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+
+		case ANNOUNCEMENT_STYLE_LOOT_REFRESHED:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/hud_weapon_loot_reset.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, FULLMAP_Z_BASE - 1 )
+			RuiSetFloat( rui, "startTime", Time() )
+			RuiSetFloat( rui, "duration", announcement.duration )
+			RuiSetString( rui, "activatedText", announcement.messageText )
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		case ANNOUNCEMENT_STYLE_MYTHIC_S24_INCOMING:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/hud_airdrop_mythic_s24.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, FULLMAP_Z_BASE - 1 )
+			RuiSetString( rui, "activatedText", "#AIRDROP_MYTHIC_S24_ANNOUNCEMENT_SHORT" )
+			RuiSetFloat( rui, "startTime", Time() )
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+
+		case ANNOUNCEMENT_STYLE_GOLD_ARMOR_BOOSTKIT:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/level_up_announcement.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, FULLMAP_Z_BASE - 1 )
+			RuiSetFloat( rui, "startTime", Time() )
+			RuiSetFloat( rui, "duration", announcement.duration )
+			RuiSetString( rui, "levelUpTxt", optionalTextArgs[0] )
+			RuiSetBool( rui, "hideArrows", true )
+
+			vector tierColor = GetKeyColor( COLORID_HUD_LOOT_TIER4, 0 ) * 1.4
+			RuiSetFloat3( rui, "nextTierColor", SrgbToLinear( tierColor / 255.0 ) )
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+
+		case ANNOUNCEMENT_STYLE_SWEEP:
+			if ( announcement.drawOverScreenFade )
+				rui = RuiCreate( $"ui/announcement_center_sweep.rpak", clGlobal.topoFullScreen, RUI_DRAW_HUD, RUI_SORT_SCREENFADE + 1 )
+			else
+				rui = CreatePermanentCockpitRui( $"ui/announcement_center_sweep.rpak", announcement.sortKey )
+
+			RuiSetResolutionToScreenSize( rui )
+
+			if ( announcement.soundAlias != "" )
+				EmitSoundOnEntity( player, announcement.soundAlias )
+			RuiSetFloat2( rui, "iconAspect", announcement.iconAspect )
+
+			
+			RuiSetImage( rui, "leftIconImage", announcement.leftIcon )
+			RuiSetImage( rui, "rightIconImage", announcement.rightIcon )
+
+			
+			RuiSetInt( rui, "verticalOffset", announcement.verticalOffset )
+
+			
+			RuiSetBool( rui, "useColorOnAnnouncementText", announcement.useColorOnAnnouncementText )
+			RuiSetBool( rui, "useColorOnSubtext", announcement.useColorOnSubtext )
+
+			break
+
+		case ANNOUNCEMENT_STYLE_BIG:
+			if ( announcement.drawOverScreenFade )
+				rui = RuiCreate( $"ui/announcement_center.rpak", clGlobal.topoFullScreen, RUI_DRAW_HUD, RUI_SORT_SCREENFADE + 1 )
+			else
+				rui = CreatePermanentCockpitRui( $"ui/announcement_center.rpak", announcement.sortKey )
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_PREGAME_PREVIEW:
+			if ( announcement.drawOverScreenFade )
+				rui = RuiCreate( $"ui/announcement_center.rpak", clGlobal.topoFullScreen, FULLMAP_RUI_DRAW_LAYER, FULLMAP_Z_BASE + 50 ) 
+			else
+				rui = CreatePermanentCockpitRui( $"ui/announcement_center.rpak", announcement.sortKey )
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_QUICK:
+			if ( announcement.drawOverScreenFade )
+				rui = RuiCreate( $"ui/announcement_quick_right.rpak", clGlobal.topoFullScreen, RUI_DRAW_HUD, RUI_SORT_SCREENFADE + 1 )
+			else
+				rui = CreatePermanentCockpitRui( $"ui/announcement_quick_right.rpak", announcement.sortKey )
+
+			if ( announcement.altStyle3OverrideColor != <-1, -1, -1> )
+				RuiSetFloat3( rui, "altStyle3OverrideColor", announcement.altStyle3OverrideColor )
+
+			if ( announcement.soundAlias != "" )
+				EmitSoundOnEntity( player, announcement.soundAlias )
+
+			if ( announcement.icon != $"" )
+				RuiSetImage( rui, "iconImage", announcement.icon )
+
+			RuiSetFloat( rui, "scaleFactor", announcement.scaleFactor )
+			break
+
+		case ANNOUNCEMENT_STYLE_WEAPON_UPGRADED:
+			if ( announcement.drawOverScreenFade )
+			{
+				rui = RuiCreate( $"ui/announcement_weapon_upgraded_right.rpak", clGlobal.topoFullScreen, RUI_DRAW_HUD, RUI_SORT_SCREENFADE + 1 )
+			}
+			else
+			{
+				rui = CreatePermanentCockpitRui( $"ui/announcement_weapon_upgraded_right.rpak", announcement.sortKey )
+			}
+
+			if ( announcement.altStyle3OverrideColor != <-1, -1, -1> )
+				RuiSetFloat3( rui, "altStyle3OverrideColor", announcement.altStyle3OverrideColor )
+
+			if ( announcement.soundAlias != "" )
+				EmitSoundOnEntity( player, announcement.soundAlias )
+
+			if ( announcement.iconAspect != DEFAULT_ANNOUNCEMENT_ICON_ASPECT )
+			{
+				RuiSetFloat2( rui, "iconAspect", announcement.iconAspect )
+			}
+
+			RuiSetImage( rui, "messageImage1", announcement.optionalImageAssetArgs[0] )
+			RuiSetImage( rui, "messageImage2", announcement.optionalImageAssetArgs[1] )
+			RuiSetImage( rui, "messageImage3", announcement.optionalImageAssetArgs[2] )
+			RuiSetImage( rui, "messageImage4", announcement.optionalImageAssetArgs[3] )
+
+			RuiSetFloat2( rui, "imageAspect1", announcement.optionalImageAspectRatioArgs[0] )
+			RuiSetFloat2( rui, "imageAspect2", announcement.optionalImageAspectRatioArgs[1] )
+			RuiSetFloat2( rui, "imageAspect3", announcement.optionalImageAspectRatioArgs[2] )
+			RuiSetFloat2( rui, "imageAspect4", announcement.optionalImageAspectRatioArgs[3] )
+
+			RuiSetInt( rui, "messageTier1", announcement.optionalImageTierArgs[0] )
+			RuiSetInt( rui, "messageTier2", announcement.optionalImageTierArgs[1] )
+			RuiSetInt( rui, "messageTier3", announcement.optionalImageTierArgs[2] )
+			RuiSetInt( rui, "messageTier4", announcement.optionalImageTierArgs[3] )
+
+
+			RuiSetInt( rui, "hopupMessageIdx", announcement.hopupMessageIdx )
+
+
+			break
+
+		case ANNOUNCEMENT_STYLE_MILESTONE_SMALL:
+			rui = RuiCreate( $"ui/announcement_milestone_small.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, RUI_SORT_SCREENFADE + 1 )
+			if ( announcement.soundAlias != "" )
+				EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_OBJECTIVE:
+			if ( announcement.drawOverScreenFade )
+				rui = RuiCreate( $"ui/announcement_objective.rpak", clGlobal.topoFullScreen, RUI_DRAW_HUD, RUI_SORT_SCREENFADE + 1 )
+			else
+				rui = CreatePermanentCockpitRui( $"ui/announcement_objective.rpak", announcement.sortKey )
+			if ( announcement.soundAlias != "" )
+				EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_RESULTS:
+			rui = CreatePermanentCockpitRui( $"ui/announcement_results.rpak", announcement.sortKey )
+			if ( announcement.soundAlias != "" )
+				EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_FINAL_RING_NO_RESPAWNS:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/announcement_norespawns.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, 0 )
+
+			RuiSetGameTime( rui, "startTime", Time() )
+
+			RuiSetFloat( rui, "duration", announcement.duration )
+			RuiSetFloat( rui, "announceScale", 2.0 )
+
+			RuiSetString( rui, "messageText", Localize( announcement.messageText, Localize( optionalTextArgs[0] ), Localize( optionalTextArgs[1] ), Localize( optionalTextArgs[2] ), Localize( optionalTextArgs[3] ), Localize( optionalTextArgs[4] ) ) )
+			RuiSetString( rui, "messageSubText", Localize( announcement.subText, Localize( optionalSubTextArgs[0] ), Localize( optionalSubTextArgs[1] ), Localize( optionalSubTextArgs[2] ), Localize( optionalSubTextArgs[3] ), Localize( optionalSubTextArgs[4] ) ) )
+			RuiSetString( rui, "messageHeaderText", Localize( announcement.headerText ) )
+
+			RuiSetGameTime( rui, "displayEndTime", announcement.displayEndTime )
+
+			RuiSetInt( rui, "verticalOffset", announcement.verticalOffset )
+			RuiSetFloat3( rui, "titleColor", announcement.titleColor )
+			RuiSetFloat3( rui, "frameColor", announcement.frameColor )
+
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_CIRCLE_WARNING:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/sur_circle_warning_v2.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, 0 )
+
+			RuiSetGameTime( rui, "startTime", Time() )
+
+			RuiSetFloat( rui, "duration", announcement.duration )
+			RuiSetFloat( rui, "announceScale", 2.0 )
+
+			RuiSetString( rui, "messageText", Localize( announcement.messageText, Localize( optionalTextArgs[0] ), Localize( optionalTextArgs[1] ), Localize( optionalTextArgs[2] ), Localize( optionalTextArgs[3] ), Localize( optionalTextArgs[4] ) ) )
+			RuiSetString( rui, "messageSubText", Localize( announcement.subText, Localize( optionalSubTextArgs[0] ), Localize( optionalSubTextArgs[1] ), Localize( optionalSubTextArgs[2] ), Localize( optionalSubTextArgs[3] ), Localize( optionalSubTextArgs[4] ) ) )
+			RuiSetString( rui, "messageHeaderText", Localize( announcement.headerText ) )
+
+			RuiSetString( rui, "additionalMessage", Localize( announcement.additionalText ) )
+
+			RuiSetGameTime( rui, "displayEndTime", announcement.displayEndTime )
+
+			RuiSetInt( rui, "verticalOffset", announcement.verticalOffset )
+			RuiSetFloat3( rui, "titleColor", announcement.titleColor )
+			RuiSetFloat3( rui, "frameColor", announcement.frameColor )
+			RuiSetFloat3( rui, "additionalTextColor", announcement.additionalTextColor )
+
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_KILL_LEADER:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/kill_leader_noti.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, 0 )
+			if ( GameModeVariant_IsActive( eGameModeVariants.SURVIVAL_VALENTINES_S15 ) )
+				rui = RuiCreate( $"ui/kill_leader_datenight_noti.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, 0 )
+			RuiSetFloat( rui, "startTime", Time() )
+			RuiSetFloat( rui, "duration", announcement.duration )
+			RuiSetString( rui, "messageText", optionalTextArgs[0] )
+			RuiSetString( rui, "messageSubText", optionalTextArgs[1] )
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_RATING_LEADER:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/rating_leader_noti.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, FULLMAP_Z_BASE - 1 )
+			RuiSetFloat( rui, "startTime", Time() )
+			RuiSetFloat( rui, "duration", announcement.duration )
+			RuiSetString( rui, "messageText", optionalTextArgs[0] )
+			RuiSetString( rui, "messageSubText", optionalTextArgs[1] )
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_GOT_TREASURE_PACK:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/got_treasurebox_noti.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, 0 )
+			RuiSetString( rui, "messageText", optionalTextArgs[0] )
+			RuiSetString( rui, "messageSubText", optionalTextArgs[1] )
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_GENERIC_WARNING:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/generic_warning.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, 0 )
+
+			RuiSetGameTime( rui, "startTime", Time() )
+
+			RuiSetFloat( rui, "duration", announcement.duration )
+			RuiSetFloat( rui, "announceScale", 1.5 )
+
+			RuiSetString( rui, "messageText", Localize( announcement.messageText, Localize( optionalTextArgs[0] ), Localize( optionalTextArgs[1] ), Localize( optionalTextArgs[2] ), Localize( optionalTextArgs[3] ), Localize( optionalTextArgs[4] ) ) )
+			RuiSetString( rui, "messageSubText", Localize( announcement.subText, Localize( optionalSubTextArgs[0] ), Localize( optionalSubTextArgs[1] ), Localize( optionalSubTextArgs[2] ), Localize( optionalSubTextArgs[3] ), Localize( optionalSubTextArgs[4] ) ) )
+			RuiSetString( rui, "messageHeaderText", Localize( announcement.headerText ) )
+
+			RuiSetGameTime( rui, "displayEndTime", announcement.displayEndTime )
+
+			RuiSetInt( rui, "verticalOffset", announcement.verticalOffset )
+			RuiSetFloat3( rui, "titleColor", announcement.titleColor )
+
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_ROUND_WON:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/arenas_round_won.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, 0 )
+			RuiSetFloat( rui, "startTime", Time() )
+			RuiSetFloat( rui, "duration", announcement.duration )
+			RuiSetString( rui, "messageText", Localize( announcement.messageText ) )
+			RuiSetString( rui, "subText", Localize( announcement.subText ) )
+
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_GENERIC_ROUND_WON:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/generic_freedm_round_won.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, 0 )
+			RuiSetFloat( rui, "startTime", Time() )
+			RuiSetString( rui, "messageText", Localize( announcement.messageText ) )
+			RuiSetString( rui, "subText", Localize( announcement.subText ) )
+			bool useSubText = ( announcement.subText != "" ) && ( announcement.subText != "#EMPTY_STRING" )
+			RuiSetBool( rui, "useSubText", useSubText )
+			RuiSetImage( rui, "iconImage", announcement.icon )
+
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+		case ANNOUNCEMENT_STYLE_TDM_ROUND_WON:
+			customAnnouncement = true
+			rui = RuiCreate( $"ui/tdm_roundwon_noti.rpak", clGlobal.topoFullScreen, RUI_DRAW_POSTEFFECTS, 0 )
+
+			RuiSetFloat( rui, "startTime", Time() )
+			RuiSetFloat( rui, "duration", announcement.duration )
+			RuiSetString( rui, "messageText", Localize( announcement.messageText ) )
+
+			EmitSoundOnEntity( player, announcement.soundAlias )
+			break
+
+
+		case ANNOUNCEMENT_STYLE_REMAINING_RESPAWNS:
+			if ( file.onSetupAnnouncement_RemainingRespawns != null )
+				rui = file.onSetupAnnouncement_RemainingRespawns( announcement )
+
+			break
+
+
+		default:
+			Assert( false, "Unknown announcement style: " + announcement.announcementStyle )
+			break
+	}
+
+	if ( !customAnnouncement )
+	{
+		RuiSetGameTime( rui, "startTime", Time() )
+		RuiSetString( rui, "messageText", Localize( announcement.messageText, Localize( optionalTextArgs[0] ), Localize( optionalTextArgs[1] ), Localize( optionalTextArgs[2] ), Localize( optionalTextArgs[3] ), Localize( optionalTextArgs[4] ) ) )
+		RuiSetString( rui, "messageSubText", Localize( announcement.subText, Localize( optionalSubTextArgs[0] ), Localize( optionalSubTextArgs[1] ), Localize( optionalSubTextArgs[2] ), Localize( optionalSubTextArgs[3] ), Localize( optionalSubTextArgs[4] ) ) )
+		RuiSetFloat( rui, "duration", announcement.duration )
+		RuiSetFloat3( rui, "eventColor", SrgbToLinear( announcement.titleColor ) )
+		RuiSetImage( rui, "iconImage", announcement.icon )
+	}
+
+	return rui
+}
+
+
+void function ClearAnnouncements()
+{
+	if ( file.lastAnnouncementRui != null )
+		RuiDestroyIfAlive( file.lastAnnouncementRui )
+	file.lastAnnouncementRui = null
+	clGlobal.isAnnouncementActive = false
+	file.currentlyDisplayingAnnouncement = false
+	ClearAnnouncementIsActive()
+	if ( IsValid( clGlobal.levelEnt ) )
+		clGlobal.levelEnt.Signal( "AnnoucementPurge" )
+}
+
+int function Announcement_GetActivePositionZone()
+{
+	if( !clGlobal.isAnnouncementActive )
+		return ANNOUNCEMENT_POSITION_ZONE_NONE
+
+	switch ( clGlobal.activeAnnouncement.announcementStyle )
+	{
+		case ANNOUNCEMENT_STYLE_QUICK:
+		case ANNOUNCEMENT_STYLE_TDM_ROUND_WON:
+		case ANNOUNCEMENT_STYLE_GENERIC_ROUND_WON:
+
+		case ANNOUNCEMENT_STYLE_WEAPON_UPGRADED:
+
+			return ANNOUNCEMENT_POSITION_ZONE_CENTER
+			break
+
+		case ANNOUNCEMENT_STYLE_BIG:
+		case ANNOUNCEMENT_STYLE_SWEEP:
+		case ANNOUNCEMENT_STYLE_RESULTS:
+		case ANNOUNCEMENT_STYLE_OBJECTIVE:
+		case ANNOUNCEMENT_STYLE_CIRCLE_WARNING:
+		case ANNOUNCEMENT_STYLE_KILL_LEADER:
+		case ANNOUNCEMENT_STYLE_GOT_TREASURE_PACK:
+		case ANNOUNCEMENT_STYLE_GENERIC_WARNING:
+		case ANNOUNCEMENT_STYLE_RATING_LEADER:
+
+
+
+		case ANNOUNCEMENT_STYLE_MILESTONE_SMALL:
+		case ANNOUNCEMENT_STYLE_FINAL_RING_NO_RESPAWNS:
+		case ANNOUNCEMENT_STYLE_LEVEL_UP:
+		case ANNOUNCEMENT_STYLE_EVO_STATIONS_SPAWNED:
+		case ANNOUNCEMENT_STYLE_HUNT:
+
+		case ANNOUNCEMENT_STYLE_REMAINING_RESPAWNS:
+
+
+
+
+
+
+
+
+		case ANNOUNCEMENT_STYLE_GOLD_ARMOR_BOOSTKIT:
+
+		case ANNOUNCEMENT_STYLE_LOOT_REFRESHED:
+		case ANNOUNCEMENT_STYLE_MYTHIC_S24_INCOMING:
+		case ANNOUNCEMENT_STYLE_PREGAME_PREVIEW:
+			return ANNOUNCEMENT_POSITION_ZONE_TOP_CENTER
+			break
+
+		case ANNOUNCEMENT_STYLE_ROUND_WON:
+		case ANNOUNCEMENT_STYLE_TDM_ROUND_WON:
+			return ANNOUNCEMENT_POSITION_ZONE_TAKEOVER
+			break
+
+		default:
+			return ANNOUNCEMENT_POSITION_ZONE_NONE
+			break
+	}
+
+	unreachable
+}
+
+void function Announcements_SetEnabled( bool state )
+{
+	file.announcementsEnabled = state
+}
+
+void function Announcements_SetVisible( bool state )
+{
+	if ( file.lastAnnouncementRui == null || clGlobal.isAnnouncementActive == false || !RuiIsAlive( file.lastAnnouncementRui ) )
+		return
+
+	RuiSetVisible( file.lastAnnouncementRui, state )
+}
+
+void function UIToClient_Notification( string titleText, string messageText )
+{
+	Signal( clGlobal.signalDummy, "UIToClient_Notification" )
+	var notificationBox = HudElement( "NotificationBox" )
+	var rui             = Hud_GetRui( notificationBox )
+
+	RuiSetString( rui, "titleText", titleText )
+	RuiSetString( rui, "messageText", messageText )
+	Hud_Show( notificationBox )
+
+	float notificationWaitTime = GetConVarFloat( "notification_displayTime" )
+	thread HideNotificationInABit( notificationBox, notificationWaitTime )
+}
+
+
+void function HideNotificationInABit( var notificationBox, float delay )
+{
+	wait delay
+
+	EndSignal( clGlobal.signalDummy, "UIToClient_Notification" )
+	Hud_Hide( notificationBox )
+}
+
+void function ServertoClient_LTM_AnnouncementSplash()
+{
+	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
+
+	float duration                = ANNOUNCEMENT_DURATION
+	string messageText            = ltmAnnounceTuning.title == "" ? GetCurrentPlaylistVarString( "name", "#GAMEMODE_ANNOUNCE_NONE" ) : ltmAnnounceTuning.title
+	string subText                = ltmAnnounceTuning.desc
+	asset leftIcon                = GetCurrentPlaylistVarAsset( "announce_emblem_left", $"" )
+	asset rightIcon               = GetCurrentPlaylistVarAsset( "announce_emblem_right", $"" )
+	asset centerIcon              = GetCurrentPlaylistVarAsset( "announce_emblem_center", $"" )
+
+	vector announceFrameColor     = GamemodeUtility_ParseVectorString( ltmAnnounceTuning.frame_color )
+	vector announceBackgroundColor = GamemodeUtility_ParseVectorString( ltmAnnounceTuning.background_color )
+
+	string soundAlias             = SFX_HUD_ANNOUNCE_LTM
+
+	
+	CenterAnnouncementItem mainBanner = CenterAnnouncements_CreateTerracedStyle()
+	mainBanner.announcementHeight = 70.0
+	mainBanner.mainText = Localize( messageText )
+	mainBanner.mainIcon1 = centerIcon
+	mainBanner.leftIcon = leftIcon
+	mainBanner.rightIcon = rightIcon
+
+	CenterAnnouncements_ImageContainer_SetSingleFrameStyle( mainBanner )
+
+	mainBanner.frameColor = announceFrameColor
+	mainBanner.textureColor = ltmAnnounceTuning.texture_color != "" ? GamemodeUtility_ParseVectorString( ltmAnnounceTuning.texture_color ) : announceFrameColor
+	mainBanner.leftIntensityTextureCount = 1
+	mainBanner.rightIntensityTextureCount = 1
+	mainBanner.backgroundColor = announceBackgroundColor
+	mainBanner.backgroundAlpha = 0.6
+	mainBanner.imageContainerFrameColor = announceFrameColor
+
+	if ( ltmAnnounceTuning.left_texture != "" )
+	{
+		mainBanner.leftTexture = CastStringToAsset( ltmAnnounceTuning.left_texture )
+		mainBanner.leftTextureFlip = ltmAnnounceTuning.left_texture_flip
+		mainBanner.leftIntensityTextureCount = 0
+	}
+	if ( ltmAnnounceTuning.right_texture != "" )
+	{
+		mainBanner.rightTexture = CastStringToAsset( ltmAnnounceTuning.right_texture )
+		mainBanner.rightTextureFlip = ltmAnnounceTuning.right_texture_flip
+		mainBanner.rightIntensityTextureCount = 0
+	}
+
+	mainBanner.priority = eHudNotificationQueuePriority.HIGH
+
+	
+	CenterAnnouncementItem subBanner = CenterAnnouncements_CreateGradientStyle()
+	subBanner.mainText = Localize( subText )
+	subBanner.scalar = 0.6
+	subBanner.paddingTop = 8
+	subBanner.leftEndPadding = 100
+	subBanner.rightEndPadding = 100
+	subBanner.backgroundAlpha = 0.4
+	subBanner.mainTextIsUpper = false
+
+	AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ mainBanner, subBanner ] )
+	builder.duration = duration
+	builder.priority = eHudNotificationQueuePriority.HIGH
+	builder.drawOverScreenFade = false
+	builder.soundAliases = [ soundAlias ]
+
+	if ( file.ltmAnnounceSplashOnIntroCallbacks.len() > 0 )
+	{
+		float announceDuration = duration
+		builder.onIntro = void function( HudNotificationQueueItem item ) : ( announceDuration )
+		{
+			foreach ( cb in file.ltmAnnounceSplashOnIntroCallbacks )
+			{
+				cb( announceDuration )
+			}
+		}
+	}
+
+	CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.PLAYER )
+}
+
+
+void function ServertoClient_Ranked_AnnounceFairScoringMatchType()
+{
+		entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
+
+	int matchType 				  = Ranked_GetFairScoringMatchType_ForPlayer( player )
+	float duration                = ANNOUNCEMENT_DURATION
+	string messageText            = Ranked_GetFairScoringMatchTypeName( matchType )
+	string subText                = Ranked_GetFairScoringMatchTypeAnnouncementSubtext( matchType ) 
+	asset centerIcon              = Ranked_GetFairScoringMatchTypeIcon( matchType )
+	string soundAlias             = SFX_HUD_ANNOUNCE_LTM
+
+	
+	CenterAnnouncementItem mainBanner = CenterAnnouncements_CreateTerracedStyle()
+	mainBanner.announcementHeight = 70.0
+	mainBanner.mainText = Localize( messageText )
+	mainBanner.mainIcon1 = centerIcon
+
+	CenterAnnouncements_ImageContainer_SetSingleFrameStyle( mainBanner )
+
+	mainBanner.leftIntensityTextureCount = 1
+	mainBanner.rightIntensityTextureCount = 1
+	mainBanner.backgroundAlpha = 0.6
+
+	mainBanner.priority = eHudNotificationQueuePriority.HIGH
+
+	
+	CenterAnnouncementItem subBanner = CenterAnnouncements_CreateGradientStyle()
+	subBanner.mainText = Localize( subText )
+	subBanner.scalar = 0.6
+	subBanner.paddingTop = 8
+	subBanner.leftEndPadding = 100
+	subBanner.rightEndPadding = 100
+	subBanner.backgroundAlpha = 0.4
+	subBanner.mainTextIsUpper = false
+
+	AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ mainBanner, subBanner ] )
+	builder.duration = duration
+	builder.priority = eHudNotificationQueuePriority.HIGH
+	builder.drawOverScreenFade = false
+	builder.soundAliases = [ soundAlias ]
+
+	if ( file.ltmAnnounceSplashOnIntroCallbacks.len() > 0 )
+	{
+		float announceDuration = duration
+		builder.onIntro = void function( HudNotificationQueueItem item ) : ( announceDuration )
+		{
+			foreach ( cb in file.ltmAnnounceSplashOnIntroCallbacks )
+			{
+				cb( announceDuration )
+			}
+		}
+	}
+
+	CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.PLAYER )
+}
+
+
+
+void function Announcements_SetOnSetupAnnouncement_RemainingRespawns( var functionref( AnnouncementData announcement ) setupAnnouncementCallback )
+{
+	file.onSetupAnnouncement_RemainingRespawns = setupAnnouncementCallback
+}
+
+
+void function Announcements_RequestPause()
+{
+	file.isPauseRequested = true
+}
+
+void function Announcements_Unpause()
+{
+	file.isPauseRequested = false
+	thread AnnouncementProcessQueue( GetLocalClientPlayer() )
+}
+
+bool function Announcements_CurrentlyDisplaying()
+{
+	return file.currentlyDisplayingAnnouncement
+}

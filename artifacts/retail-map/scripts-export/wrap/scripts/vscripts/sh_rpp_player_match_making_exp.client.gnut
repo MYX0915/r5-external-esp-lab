@@ -1,0 +1,326 @@
+
+global function RPPMatchMaking_IsEnabled
+
+global function RPPMatchMaking_IsInMatchMakingFlow
+global function RPPMatchMaking_IsPreInitializationPlayer
+global function RPPMatchMaking_GetMatchMakingStage
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const string RPP_MATCH_MAKING_FLOW_CONVAR_KILLSWITCH = "rpp_match_making_enabled"
+
+
+
+
+
+global enum eRPPMatchMakingStage
+{
+	PRE_RPP_PLAYER = 0,
+	BOT_MATCH = 1,
+	WE_ARE_SO_BACK = 2,
+	COUNT = 3,
+}
+
+global enum eRPPMatchMakingExperiment
+{
+	NONE = 0,
+	SINGLE_BOT_MATCH = 1,
+}
+
+global enum eRPPMatchMakingExperimentInitializationStage
+{
+	NONE = 0,
+	PRE_INITIALIZATION = 1,
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int function RPPMatchMaking_GetMatchMakingStage( entity player )
+{
+#if UI_AUTOMATION
+		
+		if ( UIAutomation_IsAutomateQueueForPlaylists() )
+		{
+			return eRPPMatchMakingStage.WE_ARE_SO_BACK
+		}
+#endif
+
+	if ( !RPPMatchMaking_IsEnabled( player ) )
+	{
+		return eRPPMatchMakingStage.PRE_RPP_PLAYER
+	}
+
+	if ( RPPMatchMaking_IsPreInitializationPlayer( player ) )
+	{
+		return eRPPMatchMakingStage.BOT_MATCH
+	}
+
+	return player.GetPersistentVarAsInt( "activeRPXMatchMakingStage" )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function RPPMatchMaking_IsInMatchMakingFlow( entity player )
+{
+	if ( !RPPMatchMaking_IsEnabled( player ) )
+	{
+		return false
+	}
+
+	if ( RPPMatchMaking_IsPreInitializationPlayer( player ) )
+	{
+		return true
+	}
+
+	int flowStage = RPPMatchMaking_GetMatchMakingStage( player )
+	return flowStage > eRPPMatchMakingStage.PRE_RPP_PLAYER && flowStage < eRPPMatchMakingStage.WE_ARE_SO_BACK
+}
+
+
+
+bool function RPPMatchMaking_IsEnabled( entity player )
+{
+	if ( RPPMatchMaking_IsConVarDisabled() )
+	{
+		return false
+	}
+
+
+		if ( !IsFullyConnected() )
+			return true
+
+
+	return true
+}
+
+
+
+bool function RPPMatchMaking_IsConVarDisabled()
+{
+	if ( !GetConVarBool( RPP_MATCH_MAKING_FLOW_CONVAR_KILLSWITCH ) || FTUEFlow_IsGenericSkipConVarActive() )
+	{
+		return true
+	}
+
+	return false
+}
+
+
+
+bool function RPPMatchMaking_IsPreInitializationPlayer( entity player )
+{
+	return player.GetPersistentVar( "preRPXMatchMakingInitPlayer" ) == eRPPMatchMakingExperimentInitializationStage.PRE_INITIALIZATION
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

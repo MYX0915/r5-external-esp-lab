@@ -1,0 +1,4317 @@
+
+global function GamemodeVariant_UH_Hopscotch_Init
+
+
+global function GamemodeVariant_UH_HopScotch_IsHopscotchEnabled
+global function Hopscotch_GetIdleDuration
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global function ServerToClient_Hopscotch_SetAttackPath
+global function ServerToClient_Hopscotch_EarlyHeatrayAnnouncement
+global function ServerToClient_Hopscotch_SyncStateStartTime
+global function Hopscotch_GetHeatrayPhaseBaseColor
+global function Hopscotch_GetHeatrayPhaseHighlightColor
+global function Hopscotch_SetHeatrayPhase
+global function Hopscotch_GetHeatrayPhase
+#if DEV
+global function DEV_Hopscotch_TestHeatrayAnnouncement
+#endif
+
+
+global const string HOPSCOTCH_SCRIPT_NAME_MONSTER = "hopscotch_monster"
+const string HOPSCOTCH_SCRIPT_NAME_MONSTER_WPOBJECTIVE = "hopscotch_monster_wpobjective"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const string HOPSCOTCH_BEAM_TRIGGER_CLASS = "trigger_cylinder_networked"
+const string HOPSCOTCH_SCRIPT_NAME_BEAM = "hopscotch_beam_trigger"
+const string HOPSCOTCH_SCRIPT_NAME_TARGET_ZONE = "hopscotch_target_zone_trigger"
+
+
+global const string HOPSCOTCH_BEAM_STATE_NETVAR = "hopscotch_bs"
+const string HOPSCOTCH_STATE_NETVAR = "hopscotch_state"
+const string HOPSCOTCH_IDLE_START_TIME_NETVAR = "hopscotch_ist"
+
+
+const asset HOPSCOTCH_BEAM_FIRE_FX = $"P_HS_GZ_beam"
+const asset HOPSCOTCH_BEAM_WARNING_FX = $"P_HS_GZ_beam"
+const asset HOPSCOTCH_BEAM_AOE_FX = $"P_HS_GZ_AoE"
+const asset HOPSCOTCH_BEAM_INSIDE_FLARE_1P_EFFECT = $"P_wpn_buster_chrg_insidebeam_flare_FP"
+const asset HOPSCOTCH_BEAM_INSIDE_CHARGE_1P_EFFECT = $"P_HS_GZ_warning_FP"
+const asset HOPSCOTCH_BEAM_INSIDE_DAMAGE_1P_EFFECT = $"P_HS_GZ_damage_FP"
+const asset HOPSCOTCH_WATER_CONTINUOUS_FX = $"P_HS_GZ_water_continuous"
+const string HOPSCOTCH_WATER_ATTACH_POINT = "WATER_FX"
+
+
+const vector HOPSCOTCH_PODIUM_LOCATION = <-17513.560547, -14234.801758, 9052.789062>
+const vector HOPSCOTCH_PODIUM_ANGLES = <10.562841, -326.074005, 0.000000>
+const vector HOPSCOTCH_PODIUM_TARGET = <-17513.560547, -14234.801758, 4552.789062>
+const vector HOPSCOTCH_PODIUM_MONSTER_LOCATION = <-47591.953125, -39973.003906, -674.927124>
+const vector HOPSCOTCH_PODIUM_MONSTER_ANGLES = <4.344193, 30.518677, 0.000000>
+const asset HOPSCOTCH_PODIUM_MODEL = $"mdl/rocks/victory_platform.rmdl"
+
+
+const asset HOPSCOTCH_MONSTER_MINIMAP_ICON = $"rui/hud/wildcard_huds/hopscotch/hopscotch_monster_map_icon"
+const asset COMPASS_ICON_CLAMPED_HOPSCOTCH = $"rui/hud/minimap/compass_icon_clamped_hopscotch"
+
+global const vector HOPSCOTCH_HEATRAY_PULSE_BLUE_BASE = <116, 198, 255>
+global const vector HOPSCOTCH_HEATRAY_PULSE_BLUE_HIGHLIGHT = <73, 252, 255>
+global const vector HOPSCOTCH_HEATRAY_PULSE_RED_BASE      = <209, 60, 48>
+global const vector HOPSCOTCH_HEATRAY_PULSE_RED_HIGHLIGHT  = <249, 101, 116>
+global const vector HOPSCOTCH_HEATRAY_PULSE_ORANGE_BASE    = <240, 169, 69>
+global const vector HOPSCOTCH_HEATRAY_PULSE_ORANGE_HIGHLIGHT = <255, 227, 117>
+
+
+const string HOPSCOTCH_BEAM_INSIDE_WARN_COLOR_CORRECTION = "materials/correction/buster_warning.raw_hdr"
+const string HOPSCOTCH_BEAM_INSIDE_DAMAGE_COLOR_CORRECTION = "materials/correction/buster_dmg.raw_hdr"
+
+const asset HOPSCOTCH_ATTACK_PATH_ICON = $"rui/hud/minimap/hopscotch_map_chevron"
+
+
+
+const string HOPSCOTCH_INTRO_SFX = "hopscotch_monster_roar_P1_3p"
+const string HOPSCOTCH_AIR_RAID_SIREN_SFX = "hopscotch_siren"
+const string HOPSCOTCH_ZONE_RADIATION_SFX = "hopscotch_geiger"
+
+const string HOPSCOTCH_FIRE_3P_SFX = "hopscotch_monster_beam_fire_3p"
+const string HOPSCOTCH_BEAM_ZONE_3P_SFX = "hopscotch_monster_beam_damage_zone_3p"
+
+const string HOPSCOTCH_BEAM_CHARGE_3P_SFX = "hopscotch_monster_beam_charge_3p"
+const string HOPSCOTCH_BEAM_DAMAGE_SUSTAIN_3P_SFX = "hopscotch_monster_beam_fire_sustain_spline_3p"
+const string HOPSOTCH_BEAM_DAMAGE_1P_SFX = "hopscotch_monster_beam_damage_3p_vs_1p"
+const string HOPSOTCH_BEAM_DAMAGE_3P_SFX = "hopscotch_monster_beam_damage_3p_vs_3p"
+const string HOPSOTCH_BEAM_INSIDE_TARGET_1P_SFX = "hopscotch_monster_beam_inside_targeted_zone_1p"
+const string HOPSOTCH_BEAM_INSIDE_DAMAGE_1P_SFX = "hopscotch_monster_beam_inside_damage_zone_1p"
+
+
+const string HOPSCOTCH_BEAM_FIRE_START_SIGNAL = "hopscotch_beam_fire_start"
+const string HOPSCOTCH_BEAM_FIRE_END_SIGNAL = "hopscotch_beam_fire_end"
+const string HOPSCOTCH_INTROCAM_START_SIGNAL = "hopscotch_introcam_start"
+
+const string HOPSCOTCH_RADIATION_SFX_STOP_SIGNAL = "hopscotch_radiation_sfx_stop"
+const string HOPSCOTCH_WIND_RAMP_STOP_SIGNAL = "hopscotch_wind_ramp_stop"
+const string HOPSCOTCH_WIND_SPEED_MULTIPLIER_CONVAR = "wind_speed_multiplier"
+const string HOPSCOTCH_WIND_SPEED_MULTIPLIER_FX_CONVAR = "wind_speed_multiplier_fx"
+const string HOPSCOTCH_TRACKER_RUI_STOP_SIGNAL = "hopscotch_tracker_rui_stop"
+const float HOPSCOTCH_TRACKER_RUI_OUTRO_TIME = 1.5
+const string HOPSCOTCH_ATTACK_PATH_STOP_SIGNAL = "hopscotch_attack_path_stop"
+const float HOPSCOTCH_DROPSHIP_ICON_FADE_DURATION = 0.5
+const string HOPSCOTCH_SHARD_METER_RUI_STOP_SIGNAL = "hopscotch_shard_meter_rui_stop"
+const string HOPSCOTCH_BLASTZONE_RUI_STOP_SIGNAL = "hopscotch_blastzone_rui_stop"
+const float HOPSCOTCH_SHARD_METER_FILL_LERP_SPEED = 1.5
+const float HOPSCOTCH_SHARD_METER_FILL_LERP_EXPONENT = 1.0 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const float HOPSCOTCH_BEAM_TRIGGER_MIN_RADIUS = 500
+
+
+
+
+
+
+
+
+
+const bool DEBUG_PRINT = false
+
+
+
+
+
+
+
+
+
+
+
+
+enum eHopScotchState
+{
+	HIDDEN,
+	TARGET,
+	EMERGE,
+	IDLE,
+	AIM,
+	FIRE,
+	SUBMERGE,
+}
+
+global enum eHopScotchBeamState
+{
+	NONE = 0,
+	CHARGING,
+	FIRING
+}
+
+global enum eHopscotchHeatrayPhase
+{
+	IDLE,     
+	PREFIRE,  
+	FIRE,     
+}
+
+struct
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	int hopscotchEnabled = eCachedBool.NOT_CACHED
+
+
+		int                     insideBeamWarnColorCorrection
+		int                     insideBeamDamageColorCorrection
+		int						fieldEffectHandle
+		int						flareEffectHandle
+
+		bool               		isBeamActive
+		entity					beamTrigger
+		entity					targetTrigger
+
+		rui_object				hopscotchTrackerRui = null
+		rui_object				hopscotchShardMeterRui = null
+		float					shardMeterFillFrac = 0.0
+		rui_object				hopscotchBlastzoneRui = null
+		array<entity>			hopscotchTargetZones
+		bool					blastzoneThreadRunning = false
+		int						heatrayPhase = eHopscotchHeatrayPhase.IDLE
+		rui_object				hopscotchDropshipRui = null
+		bool					hasCompletedFirstCycle = false
+
+
+
+
+} file
+
+struct
+{
+	float triggerRadius = 2000
+	float triggerRadiusSqr = 0 
+	float beamDistance = 2000 * METERS_TO_INCHES
+	float triggerRadiusWarnMult = 1.3
+	bool damageTargetZone = true
+	float beamTriggerDefaultRadius = 1900
+	float targetZoneRadius = 2000
+	float targetZoneRadiusOffset = -1
+	float targetZoneRadiusSqr = 0 
+	float targetZoneHeight = 25 * METERS_TO_INCHES
+	float targetSoundEndDistance = 1000
+
+	bool infillSequenceEnabled = true
+	
+	float prematchDelay = 7
+	float hiddenDuration = 65
+	float emergeDuration = 0
+	float idleDuration = 40
+	float prematchIdleDuration = 20
+	float aimDuration = 0
+	float prefireDuration = 1
+	float fireDuration = 5
+	float submergeDuration = 0
+
+	
+	float finalRoundFireDelay = 47	
+
+	bool customPodium = false
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		bool hasRadiationSFX = false
+		float radiationSFXBaseInterval = 1.0
+		float radiationSFXIntervalReductionPerSecond = 0.05
+		float radiationSFXReductionStartTimeSeconds = 90
+		float radiationSFXMaxIntensityPreBuildup = 0.4
+
+		
+		bool globalWindRampEnabled = true
+		float globalWindRampScale = 1.5
+
+		
+		float attackPathChevronStartOffset = -2000.0
+		float attackPathChevronEndBuffer = -1000.0
+		float attackPathIconScaleMinimap = 3.0
+		float attackPathIconScaleFullmap = 11.0
+
+		
+		float maskedFillSweepPauseSlow = 2.0   
+		float maskedFillSweepPauseFast = 0.5   
+
+		
+		float blastzoneWidgetFadeSpeed = 3.0
+		float trackerBlastzoneFadeSpeed = 3.0
+		float widgetSwapDelay = 0.05
+		float blastzoneWidgetMessageOffset = 0.15
+		float blastzoneWidgetMessageOffsetEaseSpeed = 3.0
+		float trackerCameraViewXOffset = -0.15
+		float trackerCameraViewYOffset = -0.20
+		float blastzoneCameraViewYOffset = 0.15
+		float blastzoneBleedoutYOffset = 0.05
+
+} tuning
+
+bool function GamemodeVariant_UH_HopScotch_IsHopscotchEnabled()
+{
+	if ( file.hopscotchEnabled == eCachedBool.NOT_CACHED )
+	{
+		bool hopscotchEnabled = false
+		if ( GetCurrentPlaylistVarBool( "gamemodevariant_uh_hopscotch_enabled", false ) )
+		{
+			hopscotchEnabled = true
+		}
+
+		file.hopscotchEnabled = hopscotchEnabled ? eCachedBool.TRUE : eCachedBool.FALSE
+	}
+
+	return bool(file.hopscotchEnabled)
+}
+
+float function Hopscotch_GetIdleDuration()
+{
+	return tuning.idleDuration
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________INIT__________________(){}
+#endif
+
+
+void function GamemodeVariant_UH_Hopscotch_Init()
+{
+	if ( !GamemodeVariant_UH_HopScotch_IsHopscotchEnabled() )
+	{
+
+
+
+
+
+
+		return
+	}
+
+	
+	RegisterTuningStruct( "tuning", "hopscotch_" )
+	tuning.triggerRadiusSqr = tuning.triggerRadius * tuning.triggerRadius
+	tuning.targetZoneRadiusSqr = tuning.targetZoneRadius * tuning.targetZoneRadius
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	PrecacheScriptString( HOPSCOTCH_SCRIPT_NAME_MONSTER )
+	PrecacheScriptString( HOPSCOTCH_SCRIPT_NAME_MONSTER_WPOBJECTIVE )
+	PrecacheScriptString( HOPSCOTCH_SCRIPT_NAME_BEAM )
+	PrecacheScriptString( HOPSCOTCH_SCRIPT_NAME_TARGET_ZONE )
+
+
+
+
+	
+	RegisterSignal( HOPSCOTCH_BEAM_FIRE_START_SIGNAL )
+	RegisterSignal( HOPSCOTCH_BEAM_FIRE_END_SIGNAL )
+	RegisterSignal( HOPSCOTCH_INTROCAM_START_SIGNAL )
+
+		RegisterSignal( HOPSCOTCH_RADIATION_SFX_STOP_SIGNAL )
+		RegisterSignal( HOPSCOTCH_WIND_RAMP_STOP_SIGNAL )
+
+
+	
+	PrecacheParticleSystem( HOPSCOTCH_BEAM_FIRE_FX )
+	PrecacheParticleSystem( HOPSCOTCH_BEAM_WARNING_FX )
+	PrecacheParticleSystem( HOPSCOTCH_BEAM_AOE_FX )
+	PrecacheParticleSystem( HOPSCOTCH_BEAM_INSIDE_CHARGE_1P_EFFECT )
+	PrecacheParticleSystem( HOPSCOTCH_BEAM_INSIDE_DAMAGE_1P_EFFECT )
+	PrecacheParticleSystem( HOPSCOTCH_BEAM_INSIDE_FLARE_1P_EFFECT )
+	PrecacheParticleSystem( HOPSCOTCH_WATER_CONTINUOUS_FX )
+
+	
+	RegisterNetworkedVariable( HOPSCOTCH_BEAM_STATE_NETVAR, SNDC_GLOBAL, SNVT_INT, eHopScotchBeamState.NONE )
+	RegisterNetworkedVariable( HOPSCOTCH_STATE_NETVAR, SNDC_GLOBAL, SNVT_INT, eHopScotchState.HIDDEN )
+	RegisterNetworkedVariable( HOPSCOTCH_IDLE_START_TIME_NETVAR, SNDC_GLOBAL, SNVT_TIME, 0.0 )
+
+	
+	Remote_RegisterClientFunction( "ServerToClient_Hopscotch_SetAttackPath", "vector", -MAX_WORLD_COORD, MAX_WORLD_COORD, 32, "vector", -MAX_WORLD_COORD, MAX_WORLD_COORD, 32 )
+	Remote_RegisterClientFunction( "ServerToClient_Hopscotch_EarlyHeatrayAnnouncement" )
+	Remote_RegisterClientFunction( "ServerToClient_Hopscotch_SyncStateStartTime" )
+
+	Hopscotch_RegisterWPObjective()
+
+	
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		AddCreateCallback( HOPSCOTCH_BEAM_TRIGGER_CLASS, Hopscotch_BeamTrigger_OnCreated )
+		AddCreateCallback( "prop_script", Hopscotch_CL_OnWPObjectiveHandleCreated )
+
+		AddCreateCallback( "info_target", Hopscotch_CL_OnTargetZoneCreated ) 
+
+
+		if ( tuning.infillSequenceEnabled )
+		{
+			AddCallback_GameStateEnter( eGameState.Playing, Hopscotch_OnGameStatePlaying_Client )
+		}
+
+		file.insideBeamWarnColorCorrection = ColorCorrection_Register( HOPSCOTCH_BEAM_INSIDE_WARN_COLOR_CORRECTION )
+		file.insideBeamDamageColorCorrection = ColorCorrection_Register( HOPSCOTCH_BEAM_INSIDE_DAMAGE_COLOR_CORRECTION )
+
+		
+		AddCallback_GameStateEnter( eGameState.Playing, void function() : ()
+		{
+			thread Hopscotch_CL_WindRamp_Thread()
+		})
+		AddCallback_GameStateEnter( eGameState.WinnerDetermined, void function() : ()
+		{
+			clGlobal.levelEnt.Signal( HOPSCOTCH_WIND_RAMP_STOP_SIGNAL )
+		})
+		RegisterSignal( HOPSCOTCH_TRACKER_RUI_STOP_SIGNAL )
+		AddCallback_GameStateEnter( eGameState.Playing, void function() : ()
+		{
+			thread Hopscotch_CL_TrackerRui_Thread()
+		})
+		AddCallback_GameStateEnter( eGameState.WinnerDetermined, void function() : ()
+		{
+			clGlobal.levelEnt.Signal( HOPSCOTCH_TRACKER_RUI_STOP_SIGNAL )
+		})
+		RegisterSignal( HOPSCOTCH_SHARD_METER_RUI_STOP_SIGNAL )
+		AddCallback_GameStateEnter( eGameState.Playing, void function() : ()
+		{
+			thread Hopscotch_CL_ShardMeterRui_Thread()
+		})
+		AddCallback_GameStateEnter( eGameState.WinnerDetermined, void function() : ()
+		{
+			clGlobal.levelEnt.Signal( HOPSCOTCH_SHARD_METER_RUI_STOP_SIGNAL )
+		})
+		RegisterSignal( HOPSCOTCH_ATTACK_PATH_STOP_SIGNAL )
+		AddCallback_GameStateEnter( eGameState.WinnerDetermined, void function() : ()
+		{
+			clGlobal.levelEnt.Signal( HOPSCOTCH_ATTACK_PATH_STOP_SIGNAL )
+		})
+		RegisterSignal( HOPSCOTCH_BLASTZONE_RUI_STOP_SIGNAL )
+		AddCallback_GameStateEnter( eGameState.WinnerDetermined, void function() : ()
+		{
+			clGlobal.levelEnt.Signal( HOPSCOTCH_BLASTZONE_RUI_STOP_SIGNAL )
+		})
+		if ( tuning.customPodium ) 
+		{
+			AddCallback_GameStateEnter( eGameState.WinnerDetermined, Sh_Hopscotch_PodiumSequence )
+		}
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________UTILITY__________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________RADIATION_SFX__________________(){}
+#endif
+
+
+
+void function Hopscotch_RadiationSFX_Thread( entity player, entity zone )
+{
+	AssertIsNewThread()
+
+	if ( !IsValid( player ) || !IsValid( zone ) )
+		return
+
+	player.Signal( HOPSCOTCH_RADIATION_SFX_STOP_SIGNAL )
+	player.EndSignal( "OnDestroy", HOPSCOTCH_RADIATION_SFX_STOP_SIGNAL )
+	zone.EndSignal( "OnDestroy" )
+
+	float elapsedTime = 0.0
+
+	entity soundEnt = CreateClientsideScriptMover( $"mdl/dev/empty_model.rmdl", player.GetOrigin(), player.GetAngles() )
+	soundEnt.SetParent( player )
+
+
+	OnThreadEnd(
+		function() : ( soundEnt )
+		{
+			if ( IsValid( soundEnt ) )
+			{
+				StopSoundOnEntity( soundEnt, HOPSCOTCH_ZONE_RADIATION_SFX )
+				soundEnt.Destroy()
+			}
+		}
+	)
+
+	float fireStartTime = Hopscotch_GetStateLength( eHopScotchState.IDLE ) + Hopscotch_GetStateLength( eHopScotchState.AIM ) + tuning.prefireDuration
+
+	bool soundIsPlaying = false
+	while ( true )
+	{
+		if ( !IsAlive( player ) )
+		{
+			if ( soundIsPlaying )
+			{
+				StopSoundOnEntity( soundEnt, HOPSCOTCH_ZONE_RADIATION_SFX )
+				soundIsPlaying = false
+			}
+			WaitWithStagger( 1.0 )
+			continue
+		}
+
+		
+		int beamState = GetGlobalNetInt( HOPSCOTCH_BEAM_STATE_NETVAR )
+		if ( beamState != eHopScotchBeamState.NONE )
+			break
+
+		float distance2dSqr = Distance2DSqr( player.GetOrigin(), zone.GetOrigin() ) 
+		if ( soundIsPlaying && distance2dSqr > tuning.triggerRadiusSqr )
+		{
+			StopSoundOnEntity( soundEnt, HOPSCOTCH_ZONE_RADIATION_SFX )
+			soundIsPlaying = false
+		}
+		else if ( !soundIsPlaying && distance2dSqr <= tuning.triggerRadiusSqr )
+		{
+			EmitSoundOnEntity( soundEnt, HOPSCOTCH_ZONE_RADIATION_SFX )
+			soundEnt.SetSoundCodeControllerValue( 0 )
+			soundIsPlaying = true
+		}
+
+		
+		if ( soundIsPlaying )
+		{
+			if ( elapsedTime >= tuning.radiationSFXReductionStartTimeSeconds )
+			{
+				float progressFrac = GraphCapped( elapsedTime, tuning.radiationSFXReductionStartTimeSeconds, fireStartTime, tuning.radiationSFXMaxIntensityPreBuildup, 1.0 )
+				soundEnt.SetSoundCodeControllerValue( progressFrac * 100.0 )
+				printt( "Hopscotch Radiation SFX: " + progressFrac * 100.0 )
+			}
+			else
+			{
+				float progressFrac = (1.0 - distance2dSqr / tuning.triggerRadiusSqr) * tuning.radiationSFXMaxIntensityPreBuildup
+				soundEnt.SetSoundCodeControllerValue( progressFrac * 100.0 )
+				printt( "Hopscotch Radiation SFX PreBuildup: " + progressFrac * 100.0 )
+			}
+		}
+
+		float updateDelay = GetStaggeredWaitTime( tuning.radiationSFXBaseInterval )
+		elapsedTime += updateDelay
+		wait updateDelay
+	}
+}
+
+
+void function Hopscotch_CL_OnTargetZoneCreated( entity ent )
+{
+	if ( ent.GetScriptName() != SCRIPT_NAME_HOPSCOTCH_MONSTER_TARGET_ZONE_TRIGGER )
+		return
+
+	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return
+
+	
+	if ( tuning.hasRadiationSFX )
+	{
+		thread Hopscotch_RadiationSFX_Thread( player, ent )
+	}
+
+	
+	if ( !file.hopscotchTargetZones.contains( ent ) )
+	{
+		file.hopscotchTargetZones.append( ent )
+	}
+
+	
+	if ( !file.blastzoneThreadRunning )
+	{
+		file.blastzoneThreadRunning = true
+		thread Hopscotch_CL_BlastzoneRui_Thread()
+	}
+}
+
+
+
+
+void function Hopscotch_CL_DropshipIcon_OnAnnouncement( float duration )
+{
+	if ( IsValid( file.hopscotchDropshipRui ) )
+		return
+
+	file.hopscotchDropshipRui = CreatePermanentCockpitPostFXRuiObject( $"ui/hopscotch_dropship_icon.rpak", HUD_Z_BASE )
+	RuiSetGameTime( file.hopscotchDropshipRui, "startTime", Time() )
+
+	thread Hopscotch_CL_DropshipIcon_Lifecycle_Thread( duration )
+}
+
+void function Hopscotch_CL_DropshipIcon_Lifecycle_Thread( float duration )
+{
+	AssertIsNewThread()
+
+	if ( !IsValid( file.hopscotchDropshipRui ) )
+		return
+
+	rui_object rui = file.hopscotchDropshipRui
+	EndSignal( rui, "OnDestroy" )
+
+	OnThreadEnd(
+		function() : ( rui )
+		{
+			if ( file.hopscotchDropshipRui == rui )
+				file.hopscotchDropshipRui = null
+			RuiDestroyIfAlive( rui )
+		}
+	)
+
+	wait duration
+	RuiSetGameTime( rui, "outroTime", Time() )
+	wait HOPSCOTCH_DROPSHIP_ICON_FADE_DURATION
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________MAP_WIND__________________(){}
+#endif
+
+
+void function Hopscotch_CL_WindRamp_Thread()
+{
+	AssertIsNewThread()
+
+	if ( !tuning.globalWindRampEnabled )
+		return
+
+	EndSignal( clGlobal.levelEnt, HOPSCOTCH_WIND_RAMP_STOP_SIGNAL )
+
+	float rampDuration = Hopscotch_GetStateLength( eHopScotchState.IDLE ) + Hopscotch_GetStateLength( eHopScotchState.AIM ) + tuning.prefireDuration
+	float rampDownDuration = Hopscotch_GetStateLength( eHopScotchState.HIDDEN ) / 2
+	float rampStartTime = 0.0
+
+	PassByReferenceBool windRampActive
+	PassByReferenceBool windRampDownActive
+	PassByReferenceFloat windRampBaseMultiplier
+	windRampBaseMultiplier.value = 1.0
+	PassByReferenceFloat windRampBaseMultiplierFX
+	windRampBaseMultiplierFX.value = 1.0
+
+	OnThreadEnd(
+		function() : ( windRampActive, windRampDownActive, windRampBaseMultiplier, windRampBaseMultiplierFX )
+		{
+			if ( windRampActive.value || windRampDownActive.value )
+			{
+				SetConVarFloat( HOPSCOTCH_WIND_SPEED_MULTIPLIER_CONVAR, windRampBaseMultiplier.value )
+				SetConVarFloat( HOPSCOTCH_WIND_SPEED_MULTIPLIER_FX_CONVAR, windRampBaseMultiplierFX.value )
+			}
+		}
+	)
+
+	while ( true )
+	{
+		int state = GetGlobalNetInt( HOPSCOTCH_STATE_NETVAR )
+		bool inRampWindow = ( state == eHopScotchState.IDLE || state == eHopScotchState.AIM || state == eHopScotchState.FIRE )
+		bool inRampDownWindow = ( state == eHopScotchState.HIDDEN || state == eHopScotchState.SUBMERGE )
+
+		
+		if ( inRampWindow && !windRampActive.value )
+		{
+			
+			windRampBaseMultiplier.value = GetConVarFloat( HOPSCOTCH_WIND_SPEED_MULTIPLIER_CONVAR )
+			windRampBaseMultiplierFX.value = GetConVarFloat( HOPSCOTCH_WIND_SPEED_MULTIPLIER_FX_CONVAR )
+			rampStartTime = Time()
+			windRampActive.value = true
+		}
+		else if ( !inRampWindow )
+		{
+			if ( inRampDownWindow && windRampActive.value && !windRampDownActive.value && GetConVarFloat( HOPSCOTCH_WIND_SPEED_MULTIPLIER_CONVAR ) > windRampBaseMultiplier.value )
+			{
+				windRampDownActive.value = true
+				rampStartTime = Time()
+			}
+			else if ( !inRampDownWindow )
+			{
+				windRampDownActive.value = false
+				SetConVarFloat( HOPSCOTCH_WIND_SPEED_MULTIPLIER_CONVAR, windRampBaseMultiplier.value )
+				SetConVarFloat( HOPSCOTCH_WIND_SPEED_MULTIPLIER_FX_CONVAR, windRampBaseMultiplierFX.value )
+			}
+			windRampActive.value = false
+		} 
+
+
+		if ( windRampActive.value )
+		{
+			
+			float frac = GraphCapped( Time(), rampStartTime, rampStartTime + rampDuration, 0.0, 1.0 )
+			float scale = 1.0 + ( tuning.globalWindRampScale - 1.0 ) * frac
+			SetConVarFloat( HOPSCOTCH_WIND_SPEED_MULTIPLIER_CONVAR, windRampBaseMultiplier.value * scale )
+			SetConVarFloat( HOPSCOTCH_WIND_SPEED_MULTIPLIER_FX_CONVAR, windRampBaseMultiplierFX.value * scale )
+		}
+
+		if ( windRampDownActive.value )
+		{
+			
+			float frac = GraphCapped( Time(), rampStartTime, rampStartTime + rampDownDuration, 1.0, 0.0 )
+			float scale = 1.0 + ( tuning.globalWindRampScale - 1.0 ) * frac
+			SetConVarFloat( HOPSCOTCH_WIND_SPEED_MULTIPLIER_CONVAR, windRampBaseMultiplier.value * scale )
+			SetConVarFloat( HOPSCOTCH_WIND_SPEED_MULTIPLIER_FX_CONVAR, windRampBaseMultiplierFX.value * scale )
+		}
+
+		wait GetStaggeredWaitTime( 0.25 )
+	}
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________UI_STATE_TRACKER__________________(){}
+#endif
+
+
+
+
+
+
+vector function Hopscotch_GetHeatrayPhaseBaseColor( int phase )
+{
+	switch ( phase )
+	{
+		case eHopscotchHeatrayPhase.PREFIRE:
+			return HOPSCOTCH_HEATRAY_PULSE_ORANGE_BASE
+		case eHopscotchHeatrayPhase.FIRE:
+			return HOPSCOTCH_HEATRAY_PULSE_RED_BASE
+	}
+	return HOPSCOTCH_HEATRAY_PULSE_BLUE_BASE
+}
+
+vector function Hopscotch_GetHeatrayPhaseHighlightColor( int phase )
+{
+	switch ( phase )
+	{
+		case eHopscotchHeatrayPhase.PREFIRE:
+			return HOPSCOTCH_HEATRAY_PULSE_ORANGE_HIGHLIGHT
+		case eHopscotchHeatrayPhase.FIRE:
+			return HOPSCOTCH_HEATRAY_PULSE_RED_HIGHLIGHT
+	}
+	return HOPSCOTCH_HEATRAY_PULSE_BLUE_HIGHLIGHT
+}
+
+int function Hopscotch_GetHeatrayPhase()
+{
+	return file.heatrayPhase
+}
+
+void function Hopscotch_SetHeatrayPhase( int phase )
+{
+	file.heatrayPhase = phase
+	Hopscotch_Monster_Heatray_UpdatePhase( phase )
+}
+
+float function Hopscotch_CL_OnWidgetCycleStateChanged( rui_object rui, int newState, float stateStartTime )
+{
+	switch ( newState )
+	{
+		case eHopScotchState.EMERGE:
+			stateStartTime = Time() + tuning.emergeDuration
+			RuiSetGameTime( rui, "startTime", Time() )
+			RuiSetGameTime( rui, "outroTime", RUI_BADGAMETIME )
+			break
+		case eHopScotchState.IDLE:
+			stateStartTime = Time()
+			RuiSetGameTime( rui, "timerRevealTime", Time() )
+			break
+		case eHopScotchState.AIM:
+		case eHopScotchState.FIRE:
+			if ( stateStartTime > Time() )
+				stateStartTime = Time()
+			break
+	}
+	return stateStartTime
+}
+
+
+
+void function Hopscotch_CL_CreateTrackerRui()
+{
+	if ( IsValid( file.hopscotchTrackerRui ) )
+		return
+
+	file.hopscotchTrackerRui = CreatePermanentCockpitPostFXRuiObject( $"ui/objective_race_common.rpak", HUD_Z_BASE )
+	RuiSetGameTime( file.hopscotchTrackerRui, "startTime", Time() )
+	RuiSetBool( file.hopscotchTrackerRui, "instantProgress", true )
+	RuiSetImage( file.hopscotchTrackerRui, "icon", $"rui/hud/wildcard_huds/hopscotch/icon_hopscotch_heatray" )
+	RuiSetString( file.hopscotchTrackerRui, "rewardText", "" )
+	RuiSetBool( file.hopscotchTrackerRui, "showMaskedFill", true )
+	RuiSetImage( file.hopscotchTrackerRui, "maskedFillBaseImage", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_progress_bar_fx" )
+	RuiSetImage( file.hopscotchTrackerRui, "maskedFillBaseImage2", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_progress_bar_fx_1" )
+
+	RuiSetImage( file.hopscotchTrackerRui, "bgImage", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_frame_bg" )
+	RuiSetImage( file.hopscotchTrackerRui, "dotsImage", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_frame_dots" )
+	RuiSetImage( file.hopscotchTrackerRui, "frameMainImage", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_frame" )
+	RuiSetImage( file.hopscotchTrackerRui, "timerBoxImage", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_frame_time" )
+	RuiSetImage( file.hopscotchTrackerRui, "progressBarImage", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_progress_bar" )
+	RuiSetImage( file.hopscotchTrackerRui, "progressBarGlowImage", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_progress_bar_glow" )
+	RuiSetImage( file.hopscotchTrackerRui, "progressBarGlowMiddleImage", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_progress_bar_glow_center" )
+	RuiSetColorAlpha( file.hopscotchTrackerRui, "progressBarGlowColor", <1.0, 1.0, 1.0>, 0.45 )
+	RuiSetImage( file.hopscotchTrackerRui, "frameGlowImage", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_frame_glow" )
+	RuiSetFloat( file.hopscotchTrackerRui, "progressBarMiddleWidth", 145 )
+	RuiSetFloat2( file.hopscotchTrackerRui, "bgOffset", <0.0, 0.0, 0.0> )
+	RuiSetFloat( file.hopscotchTrackerRui, "fadeSlideX", 0.15 )
+	RuiSetFloat( file.hopscotchTrackerRui, "fadeSlideY", 0.35 )
+	RuiSetFloat( file.hopscotchTrackerRui, "fadeOpacityDelay", 0.25 )
+	RuiTrackFloat( file.hopscotchTrackerRui, "cameraViewFrac", GetLocalViewPlayer(), RUI_TRACK_STATUS_EFFECT_SEVERITY, eStatusEffect.camera_view )
+	RuiSetFloat( file.hopscotchTrackerRui, "cameraViewXOffset", tuning.trackerCameraViewXOffset )
+	RuiSetFloat( file.hopscotchTrackerRui, "cameraViewYOffset", tuning.trackerCameraViewYOffset )
+}
+
+
+
+void function Hopscotch_CL_DestroyTrackerRui()
+{
+	if ( !IsValid( file.hopscotchTrackerRui ) )
+		return
+
+	rui_object rui = file.hopscotchTrackerRui
+	file.hopscotchTrackerRui = null
+
+	thread Hopscotch_CL_DestroyTrackerRui_Thread( rui )
+}
+
+
+
+void function Hopscotch_CL_DestroyTrackerRui_Thread( rui_object rui )
+{
+	EndSignal( rui, "OnDestroy" )
+	EndSignal( clGlobal.levelEnt, HOPSCOTCH_TRACKER_RUI_STOP_SIGNAL )
+
+	OnThreadEnd(
+		function() : ( rui )
+		{
+			RuiDestroyIfAlive( rui )
+		}
+	)
+
+	RuiSetGameTime( rui, "outroTime", Time() )
+	wait HOPSCOTCH_TRACKER_RUI_OUTRO_TIME
+	RuiDestroyIfAlive( rui )
+}
+
+
+
+void function Hopscotch_CL_TrackerRui_Thread()
+{
+	AssertIsNewThread()
+
+	EndSignal( clGlobal.levelEnt, HOPSCOTCH_TRACKER_RUI_STOP_SIGNAL )
+
+	OnThreadEnd(
+		function() : ()
+		{
+			if ( IsValid( file.hopscotchTrackerRui ) )
+			{
+				RuiDestroyIfAlive( file.hopscotchTrackerRui )
+				file.hopscotchTrackerRui = null
+			}
+		}
+	)
+
+	int prevState = -1
+	float stateStartTime = 0.0
+	float timeToFire = Hopscotch_GetStateLength( eHopScotchState.IDLE ) + Hopscotch_GetStateLength( eHopScotchState.AIM )
+	float trackerFadeAlpha = 1.0
+	bool wasInZone = false
+	float trackerFadeInDelay = 0.0
+
+	
+	int initState = GetGlobalNetInt( HOPSCOTCH_STATE_NETVAR )
+	if ( initState == eHopScotchState.IDLE || initState == eHopScotchState.AIM || initState == eHopScotchState.FIRE )
+	{
+		float idleStart = GetGlobalNetTime( HOPSCOTCH_IDLE_START_TIME_NETVAR )
+		while ( idleStart <= 0.0 )
+		{
+			WaitFrame()
+			idleStart = GetGlobalNetTime( HOPSCOTCH_IDLE_START_TIME_NETVAR )
+		}
+
+		Hopscotch_CL_CreateTrackerRui()
+		if ( IsValid( file.hopscotchTrackerRui ) )
+		{
+			RuiSetGameTime( file.hopscotchTrackerRui, "startTime", Time() )
+			RuiSetGameTime( file.hopscotchTrackerRui, "outroTime", RUI_BADGAMETIME )
+			RuiSetGameTime( file.hopscotchTrackerRui, "timerRevealTime", Time() )
+			stateStartTime = idleStart
+		}
+		if ( initState == eHopScotchState.AIM || initState == eHopScotchState.FIRE )
+		{
+			Hopscotch_SetHeatrayPhase( eHopscotchHeatrayPhase.FIRE )
+
+			if ( Hopscotch_CL_IsPlayerInAnyTargetZone() || file.isBeamActive )
+			{
+				Hopscotch_Monster_Heatray_Announcement()
+			}
+		}
+		prevState = initState
+	}
+
+	while ( true )
+	{
+		int state = GetGlobalNetInt( HOPSCOTCH_STATE_NETVAR )
+
+		if ( state != prevState )
+		{
+			if ( state == eHopScotchState.EMERGE )
+			{
+				Hopscotch_SetHeatrayPhase( eHopscotchHeatrayPhase.IDLE )
+				Hopscotch_CL_CreateTrackerRui()
+			}
+			else if ( state == eHopScotchState.SUBMERGE || state == eHopScotchState.HIDDEN )
+			{
+				Hopscotch_SetHeatrayPhase( eHopscotchHeatrayPhase.IDLE )
+				Hopscotch_CL_DestroyTrackerRui()
+				file.hasCompletedFirstCycle = true
+			}
+			else if ( state == eHopScotchState.IDLE )
+			{
+				timeToFire = Hopscotch_GetStateLength( eHopScotchState.IDLE ) + Hopscotch_GetStateLength( eHopScotchState.AIM )
+			}
+
+			
+			if ( file.heatrayPhase < eHopscotchHeatrayPhase.FIRE && ( state == eHopScotchState.AIM || state == eHopScotchState.FIRE ) )
+			{
+				Hopscotch_SetHeatrayPhase( eHopscotchHeatrayPhase.FIRE )
+
+				
+				if ( Hopscotch_CL_IsPlayerInAnyTargetZone() || file.isBeamActive )
+				{
+					Hopscotch_Monster_Heatray_Announcement()
+				}
+			}
+
+			if ( IsValid( file.hopscotchTrackerRui ) )
+			{
+				stateStartTime = Hopscotch_CL_OnWidgetCycleStateChanged( file.hopscotchTrackerRui, state, stateStartTime )
+			}
+
+			prevState = state
+		}
+
+		
+		if ( state != eHopScotchState.IDLE && state != eHopScotchState.AIM && state != eHopScotchState.FIRE )
+		{
+			if ( Hopscotch_GetHeatrayPhase() != eHopscotchHeatrayPhase.IDLE )
+			{
+				Hopscotch_SetHeatrayPhase( eHopscotchHeatrayPhase.IDLE )
+			}
+			Hopscotch_Monster_Heatray_Announcement_Dismiss()
+		}
+
+		
+
+		bool inZone = Hopscotch_CL_IsPlayerInAnyTargetZone() || file.isBeamActive
+		bool trackerShouldBeVisible = ( state == eHopScotchState.EMERGE || state == eHopScotchState.IDLE || state == eHopScotchState.AIM || state == eHopScotchState.FIRE )
+
+		float ft = FrameTime()
+
+		
+		if ( wasInZone && !inZone )
+		{
+			trackerFadeInDelay = tuning.widgetSwapDelay
+		}
+		wasInZone = inZone
+
+		if ( trackerFadeInDelay > 0.0 )
+		{
+			trackerFadeInDelay -= ft
+		}
+
+		float targetFadeAlpha = ( inZone && trackerShouldBeVisible ) ? 0.0 : 1.0
+		if ( targetFadeAlpha > trackerFadeAlpha && trackerFadeInDelay > 0.0 )
+		{
+			targetFadeAlpha = 0.0 
+		}
+
+		if ( trackerFadeAlpha < targetFadeAlpha )
+		{
+			trackerFadeAlpha = min( targetFadeAlpha, trackerFadeAlpha + ft * tuning.trackerBlastzoneFadeSpeed )
+		}
+		else if ( trackerFadeAlpha > targetFadeAlpha )
+		{
+			trackerFadeAlpha = max( targetFadeAlpha, trackerFadeAlpha - ft * tuning.trackerBlastzoneFadeSpeed )
+		}
+
+
+		
+		if ( tuning.infillSequenceEnabled && !file.hasCompletedFirstCycle )
+		{
+			trackerFadeAlpha = 0.0
+		}
+
+		
+		if ( UpgradeSelectionMenu_IsActive() )
+		{
+			trackerFadeAlpha = 0.0
+		}
+
+		if ( IsValid( file.hopscotchTrackerRui ) )
+		{
+			RuiSetFloat( file.hopscotchTrackerRui, "fadeAlpha", trackerFadeAlpha )
+			Hopscotch_CL_UpdateWidgetStateDisplay( file.hopscotchTrackerRui, state, stateStartTime, timeToFire )
+		}
+
+		WaitFrame()
+	}
+}
+
+
+
+void function Hopscotch_CL_UpdateWidgetStateDisplay( rui_object rui, int state, float stateStartTime, float timeToFire )
+{
+	if ( rui == null || !RuiIsAlive( rui ) )
+		return
+
+	
+	entity player = GetLocalViewPlayer()
+	bool isWeaponInspect = false
+	if ( IsValid( player ) )
+	{
+		entity viewWeapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+		if ( IsValid( viewWeapon ) && viewWeapon.GetWeaponActivity() == ACT_VM_WEAPON_INSPECT )
+		{
+			isWeaponInspect = true
+		}
+	}
+	RuiSetBool( rui, "weaponInspect", isWeaponInspect )
+
+	
+	string title = ""
+	string countdown = ""
+	float progress = 0.0
+	vector glowColor = Hopscotch_GetHeatrayPhaseBaseColor( file.heatrayPhase )
+
+	float elapsed = Time() - stateStartTime
+	float secondsToFire = max( 0.0, timeToFire - elapsed )
+
+	switch ( state )
+	{
+		case eHopScotchState.EMERGE:
+			title = Localize( "#HOPSCOTCH_MONSTER_TIMER_TEXT_EMERGING" )
+			countdown = Hopscotch_CL_FormatCountdown( timeToFire )
+			progress = 0.0
+			break
+
+		case eHopScotchState.IDLE:
+			title = Localize( "#HOPSCOTCH_MONSTER_TIMER_TEXT_IDLE" )
+			countdown = Hopscotch_CL_FormatCountdown( secondsToFire )
+			progress = timeToFire > 0 ? clamp( elapsed / timeToFire, 0.0, 1.0 ) : 0.0
+			break
+
+		case eHopScotchState.AIM:
+		case eHopScotchState.FIRE:
+		{
+			if ( file.heatrayPhase >= eHopscotchHeatrayPhase.FIRE )
+			{
+				title = Localize( "#HOPSCOTCH_MONSTER_TIMER_TEXT_FIRE" )
+				progress = 1.0
+			}
+			else
+			{
+				title = Localize( "#HOPSCOTCH_MONSTER_TIMER_TEXT_AIM" )
+				progress = timeToFire > 0 ? clamp( elapsed / timeToFire, 0.0, 1.0 ) : 1.0
+			}
+			countdown = Hopscotch_CL_FormatCountdown( secondsToFire )
+			break
+		}
+	}
+
+	if ( state != eHopScotchState.FIRE && state != eHopScotchState.AIM )
+	{
+		progress = clamp( progress, 0.01, 0.99 )
+	}
+
+	int barPulseState = 0
+	if ( state == eHopScotchState.IDLE )
+	{
+		barPulseState = file.heatrayPhase >= eHopscotchHeatrayPhase.PREFIRE ? 2 : 1
+	}
+	else if ( state == eHopScotchState.AIM || state == eHopScotchState.FIRE )
+	{
+		barPulseState = file.heatrayPhase >= eHopscotchHeatrayPhase.FIRE ? 3 : 2
+	}
+
+	RuiSetString( rui, "challengeTitle", title )
+	RuiSetString( rui, "timeRemaining", countdown )
+	RuiSetFloat( rui, "progressFraction", progress )
+	RuiSetColorAlpha( rui, "glowTintColor", SrgbToLinear( glowColor / 255.0 ), 1.0 )
+	RuiSetInt( rui, "barPulseState", barPulseState )
+
+	float sweepPause = barPulseState == 3 ? tuning.maskedFillSweepPauseFast : tuning.maskedFillSweepPauseSlow
+	RuiSetFloat( rui, "maskedFillSweepPause", sweepPause )
+}
+
+
+
+string function Hopscotch_CL_FormatCountdown( float seconds )
+{
+	if ( seconds != seconds ) 
+		return "0.0"
+
+	float clamped = max( 0.0, seconds )
+	if ( clamped < 10.0 )
+	{
+		return format( "%.1f", clamped )
+	}
+	int totalSeconds = int( ceil( clamped ) )
+	int minutes = totalSeconds / 60
+	int secs = totalSeconds % 60
+	return format( "%d:%02d", minutes, secs )
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________MINIMAP_ICON__________________(){}
+#endif
+
+
+
+void function Hopscotch_RegisterWPObjective()
+{
+	WPObjective_Settings settings
+	settings.scriptName = HOPSCOTCH_SCRIPT_NAME_MONSTER_WPOBJECTIVE
+
+	settings.enumWaypoint = eWaypoint.HOPSCOTCH_MONSTER
+	settings.enumPingType = ePingType.HOPSCOTCH_MONSTER
+	settings.enumCommsAction = eCommsAction.PING_HOPSCOTCH_MONSTER
+	settings.enumMinimapObject_prop_script = eMinimapObject_prop_script.HOPSCOTCH_MONSTER
+
+	settings.iconInWorld = HOPSCOTCH_MONSTER_MINIMAP_ICON
+	settings.iconMap = HOPSCOTCH_MONSTER_MINIMAP_ICON
+
+	settings.pingText = "#HOPSCOTCH_MONSTER_NAME"
+
+	WPObjective_Register( settings )
+
+
+		
+		RegisterMinimapPackage( "prop_script", eMinimapObject_prop_script.HOPSCOTCH_MONSTER, MINIMAP_OBJECT_PROXIMITY_RUI, Hopscotch_MinimapPackage, FULLMAP_OBJECT_PROXIMITY_RUI, Hopscotch_FullmapPackage )
+
+}
+
+
+
+void function Hopscotch_MinimapPackage( entity ent, var rui )
+{
+	RuiSetImage( rui, "defaultIcon", HOPSCOTCH_MONSTER_MINIMAP_ICON )
+	RuiSetBool( rui, "useTeamColor", false )
+	RuiSetBool( rui, "overrideTitanIcon", true )
+	RuiSetImage( rui, "clampedDefaultIcon", COMPASS_ICON_CLAMPED_HOPSCOTCH )
+}
+
+void function Hopscotch_FullmapPackage( entity ent, var rui )
+{
+	RuiSetImage( rui, "defaultIcon", HOPSCOTCH_MONSTER_MINIMAP_ICON )
+	RuiSetImage( rui, "clampedDefaultIcon", HOPSCOTCH_MONSTER_MINIMAP_ICON )
+	RuiSetBool( rui, "useTeamColor", false )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function Hopscotch_CL_OnWPObjectiveHandleCreated( entity ent )
+{
+	string scriptName = ent.GetScriptName()
+	if ( scriptName == HOPSCOTCH_SCRIPT_NAME_MONSTER_WPOBJECTIVE )
+	{
+		SetWorldspaceIconIsHidden( ent, true )
+	}
+	else if ( scriptName == HOPSCOTCH_SCRIPT_NAME_MONSTER )
+	{
+		ent.SetInheritColorModulation( true )
+	}
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________SHARD_METER_RUI__________________(){}
+#endif
+
+
+
+void function Hopscotch_CL_ShardMeterRui_Thread()
+{
+	AssertIsNewThread()
+
+	EndSignal( clGlobal.levelEnt, HOPSCOTCH_SHARD_METER_RUI_STOP_SIGNAL )
+
+	OnThreadEnd(
+		function() : ()
+		{
+			if ( IsValid( file.hopscotchShardMeterRui ) )
+			{
+				RuiDestroyIfAlive( file.hopscotchShardMeterRui )
+				file.hopscotchShardMeterRui = null
+			}
+			file.shardMeterFillFrac = 0.0
+		}
+	)
+
+	file.shardMeterFillFrac = 0.0
+
+	if ( !Ability_HopScotch_Monster_Mode_IsEnabled() )
+		return
+
+	while ( true )
+	{
+		entity player = GetLocalViewPlayer()
+		if ( !IsValid( player ) )
+		{
+			WaitFrame()
+			continue
+		}
+
+		
+		if ( !IsValid( file.hopscotchShardMeterRui ) )
+		{
+			file.hopscotchShardMeterRui = CreatePermanentCockpitPostFXRuiObject( $"ui/hopscotch_shard_meter.rpak", HUD_Z_BASE )
+			EndSignal( file.hopscotchShardMeterRui, "OnDestroy" )
+		}
+
+		
+		if ( player.Player_IsSkydiving() || IsPlayerInPlane( player ) )
+		{
+			if ( IsValid( file.hopscotchShardMeterRui ) )
+			{
+				RuiSetBool( file.hopscotchShardMeterRui, "isVisible", false )
+			}
+			WaitFrame()
+			continue
+		}
+
+		
+		int meterCurrent = player.GetPlayerNetInt( "HopscotchMonsterMode_Meter" )
+		int chargeMeterMax = GetCurrentPlaylistVarInt( "hopscotch_monster_mode_chargeMeterMax", 20 )
+		bool isReady = Ability_HopScotch_Monster_Mode_PlayerAtMaxMeter( player )
+		bool isActive = Ability_HopScotch_Monster_Mode_IsActive( player )
+
+		
+		float previewFrac = clamp( float( meterCurrent ) / float( chargeMeterMax ), 0.0, 1.0 )
+
+		
+		float lerpFactor = clamp( 0.016 * HOPSCOTCH_SHARD_METER_FILL_LERP_SPEED, 0.0, 1.0 )
+		float shapedFactor = pow( lerpFactor, HOPSCOTCH_SHARD_METER_FILL_LERP_EXPONENT )
+		if ( file.shardMeterFillFrac < previewFrac )
+		{
+			file.shardMeterFillFrac = file.shardMeterFillFrac + ( previewFrac - file.shardMeterFillFrac ) * shapedFactor
+			if ( fabs( file.shardMeterFillFrac - previewFrac ) < 0.005 )
+			{
+				file.shardMeterFillFrac = previewFrac
+			}
+		}
+		else if ( file.shardMeterFillFrac > previewFrac )
+		{
+			file.shardMeterFillFrac = previewFrac 
+		}
+
+		
+		rui_object rui = file.hopscotchShardMeterRui
+		if ( IsValid( rui ) )
+		{
+			bool isWeaponInspect = false
+			entity viewWeapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+			if ( IsValid( viewWeapon ) && viewWeapon.GetWeaponActivity() == ACT_VM_WEAPON_INSPECT )
+			{
+				isWeaponInspect = true
+			}
+
+			RuiSetBool( rui, "isVisible", true )
+			RuiSetBool( rui, "weaponInspect", isWeaponInspect )
+			RuiSetBool( rui, "isReady", isReady && !isActive )
+			RuiSetBool( rui, "isDraining", isActive )
+			RuiSetFloat( rui, "shardPreviewFrac", previewFrac )
+			RuiSetFloat( rui, "shardFillFrac", file.shardMeterFillFrac )
+			RuiTrackFloat( rui, "bleedoutEndTime", player, RUI_TRACK_SCRIPT_NETWORK_VAR, GetNetworkedVariableIndex( "bleedoutEndTime" ) )
+		}
+
+		WaitFrame()
+	}
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________BLASTZONE_WARNING_RUI__________________(){}
+#endif
+
+
+bool function Hopscotch_CL_IsPlayerInAnyTargetZone()
+{
+	if ( file.hopscotchTargetZones.len() == 0 )
+		return false
+
+	entity player = GetLocalViewPlayer()
+	if ( !IsValid( player ) )
+		return false
+
+	foreach ( entity zone in file.hopscotchTargetZones )
+	{
+		if ( IsValid( zone ) && Distance2D( player.GetOrigin(), zone.GetOrigin() ) <= Hopscotch_Monster_Target_Zone_GetRadius() )
+			return true
+	}
+	return false
+}
+
+
+
+void function Hopscotch_CL_BlastzoneRui_Thread()
+{
+	AssertIsNewThread()
+
+	EndSignal( clGlobal.levelEnt, HOPSCOTCH_BLASTZONE_RUI_STOP_SIGNAL )
+
+	OnThreadEnd(
+		function() : ()
+		{
+			if ( IsValid( file.hopscotchBlastzoneRui ) )
+			{
+				RuiDestroyIfAlive( file.hopscotchBlastzoneRui )
+				file.hopscotchBlastzoneRui = null
+			}
+			file.hopscotchTargetZones.clear()
+			file.blastzoneThreadRunning = false
+		}
+	)
+
+	file.hopscotchBlastzoneRui = CreatePermanentCockpitPostFXRuiObject( $"ui/hopscotch_blastzone_warning.rpak", HUD_Z_BASE )
+	EndSignal( file.hopscotchBlastzoneRui, "OnDestroy" )
+	RuiSetGameTime( file.hopscotchBlastzoneRui, "startTime", Time() )
+	RuiSetBool( file.hopscotchBlastzoneRui, "isVisible", false )
+	RuiSetBool( file.hopscotchBlastzoneRui, "instantProgress", true )
+	RuiSetImage( file.hopscotchBlastzoneRui, "icon", $"rui/hud/wildcard_huds/hopscotch/icon_hopscotch_heatray" )
+	RuiSetString( file.hopscotchBlastzoneRui, "rewardText", "" )
+	RuiSetBool( file.hopscotchBlastzoneRui, "showMaskedFill", true )
+	RuiSetImage( file.hopscotchBlastzoneRui, "maskedFillBaseImage", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_progress_bar_fx" )
+	RuiSetImage( file.hopscotchBlastzoneRui, "maskedFillBaseImage2", $"rui/hud/wildcard_huds/hopscotch/hopscotch_timer_widget_progress_bar_fx_1" )
+	RuiSetFloat( file.hopscotchBlastzoneRui, "fadeSlideX", -0.025 )
+	RuiSetFloat( file.hopscotchBlastzoneRui, "fadeSlideY", -0.06 )
+	RuiSetFloat( file.hopscotchBlastzoneRui, "fadeOpacityDelay", 0.25 )
+
+	float timeToFire = Hopscotch_GetStateLength( eHopScotchState.IDLE ) + Hopscotch_GetStateLength( eHopScotchState.AIM )
+	float stateStartTime = 0.0
+	int prevState = -1
+	float currentFadeAlpha = 0.0
+	float currentTimerAlpha = 1.0
+	float currentYOffset = 0.0
+	bool wasInsideZone = false
+	float blastzoneFadeInDelay = 0.0
+
+	
+	int initState = GetGlobalNetInt( HOPSCOTCH_STATE_NETVAR )
+	if ( initState == eHopScotchState.IDLE || initState == eHopScotchState.AIM || initState == eHopScotchState.FIRE )
+	{
+		float idleStart = GetGlobalNetTime( HOPSCOTCH_IDLE_START_TIME_NETVAR )
+		while ( idleStart <= 0.0 )
+		{
+			WaitFrame()
+			idleStart = GetGlobalNetTime( HOPSCOTCH_IDLE_START_TIME_NETVAR )
+		}
+
+		RuiSetGameTime( file.hopscotchBlastzoneRui, "startTime", Time() )
+		RuiSetGameTime( file.hopscotchBlastzoneRui, "outroTime", RUI_BADGAMETIME )
+		RuiSetGameTime( file.hopscotchBlastzoneRui, "timerRevealTime", Time() )
+		stateStartTime = idleStart
+		prevState = initState
+	}
+
+	while ( true )
+	{
+		entity player = GetLocalViewPlayer()
+		if ( !IsValid( player ) )
+		{
+			WaitFrame()
+			continue
+		}
+
+		
+		for ( int i = file.hopscotchTargetZones.len() - 1; i >= 0; i-- )
+		{
+			if ( !IsValid( file.hopscotchTargetZones[i] ) )
+			{
+				file.hopscotchTargetZones.remove( i )
+			}
+		}
+
+		
+		if ( file.hopscotchTargetZones.len() == 0 )
+			return
+
+		bool isInsideAnyZone = Hopscotch_CL_IsPlayerInAnyTargetZone() || file.isBeamActive
+
+		int state = GetGlobalNetInt( HOPSCOTCH_STATE_NETVAR )
+
+		if ( state != prevState )
+		{
+			if ( state == eHopScotchState.IDLE )
+			{
+				currentTimerAlpha = 1.0
+				timeToFire = Hopscotch_GetStateLength( eHopScotchState.IDLE ) + Hopscotch_GetStateLength( eHopScotchState.AIM )
+			}
+
+			stateStartTime = Hopscotch_CL_OnWidgetCycleStateChanged( file.hopscotchBlastzoneRui, state, stateStartTime )
+			prevState = state
+		}
+
+		float dt = FrameTime()
+
+		
+		if ( !wasInsideZone && isInsideAnyZone )
+		{
+			blastzoneFadeInDelay = tuning.widgetSwapDelay
+		}
+		else if ( wasInsideZone && !isInsideAnyZone && !file.isBeamActive )
+		{
+			Hopscotch_Monster_Heatray_Announcement_Dismiss()
+		}
+		wasInsideZone = isInsideAnyZone
+
+		if ( blastzoneFadeInDelay > 0.0 )
+		{
+			blastzoneFadeInDelay -= dt
+		}
+
+		
+		bool showWidget = ( !tuning.infillSequenceEnabled || file.hasCompletedFirstCycle ) && isInsideAnyZone && ( state == eHopScotchState.IDLE || state == eHopScotchState.AIM || state == eHopScotchState.FIRE )
+
+		
+		float targetAlpha = showWidget ? 1.0 : 0.0
+		if ( targetAlpha > currentFadeAlpha && blastzoneFadeInDelay > 0.0 )
+		{
+			targetAlpha = 0.0 
+		}
+
+		if ( currentFadeAlpha < targetAlpha )
+		{
+			currentFadeAlpha = min( targetAlpha, currentFadeAlpha + dt * tuning.blastzoneWidgetFadeSpeed )
+		}
+		else if ( currentFadeAlpha > targetAlpha )
+		{
+			currentFadeAlpha = max( targetAlpha, currentFadeAlpha - dt * tuning.blastzoneWidgetFadeSpeed )
+		}
+
+		RuiSetBool( file.hopscotchBlastzoneRui, "isVisible", currentFadeAlpha > 0.0 )
+		RuiSetFloat( file.hopscotchBlastzoneRui, "fadeAlpha", currentFadeAlpha )
+
+		
+		bool beamIsFiring = ( state == eHopScotchState.AIM || state == eHopScotchState.FIRE ) && GetGlobalNetInt( HOPSCOTCH_BEAM_STATE_NETVAR ) == eHopScotchBeamState.FIRING
+		float targetTimerAlpha = beamIsFiring ? 0.0 : 1.0
+		if ( currentTimerAlpha > targetTimerAlpha )
+		{
+			currentTimerAlpha = max( targetTimerAlpha, currentTimerAlpha - dt * tuning.blastzoneWidgetFadeSpeed )
+		}
+		else if ( currentTimerAlpha < targetTimerAlpha )
+		{
+			currentTimerAlpha = min( targetTimerAlpha, currentTimerAlpha + dt * tuning.blastzoneWidgetFadeSpeed )
+		}
+		RuiSetFloat( file.hopscotchBlastzoneRui, "timerAlpha", currentTimerAlpha )
+
+		
+		Hopscotch_CL_UpdateWidgetStateDisplay( file.hopscotchBlastzoneRui, state, stateStartTime, timeToFire )
+
+		
+		float messageOffset = IsMessageQueueBusy() ? tuning.blastzoneWidgetMessageOffset : 0.0
+		float cameraViewOffset = StatusEffect_GetSeverity( player, eStatusEffect.camera_view ) > 0.0 ? tuning.blastzoneCameraViewYOffset : 0.0
+		float blastzoneBleedoutYOffset = tuning.blastzoneBleedoutYOffset
+#if SUPPORTS_COMPACT_UI
+			if ( IsUsingCompactUILayout() )
+			{
+				blastzoneBleedoutYOffset = 0.08
+			}
+#endif
+		float bleedoutOffset = player.GetPlayerNetTime( "bleedoutEndTime" ) > 0.0 ? blastzoneBleedoutYOffset : 0.0
+		float targetYOffset = messageOffset + cameraViewOffset + bleedoutOffset
+		if ( currentYOffset < targetYOffset )
+		{
+			currentYOffset = min( targetYOffset, currentYOffset + dt * tuning.blastzoneWidgetMessageOffsetEaseSpeed )
+		}
+		else if ( currentYOffset > targetYOffset )
+		{
+			currentYOffset = max( targetYOffset, currentYOffset - dt * tuning.blastzoneWidgetMessageOffsetEaseSpeed )
+		}
+		RuiSetFloat( file.hopscotchBlastzoneRui, "yOffset", currentYOffset )
+
+		WaitFrame()
+	}
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________BEAM__________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerToClient_Hopscotch_SetAttackPath( vector attackOrigin, vector targetPos )
+{
+	clGlobal.levelEnt.Signal( HOPSCOTCH_ATTACK_PATH_STOP_SIGNAL ) 
+	Hopscotch_SetHeatrayPhase( eHopscotchHeatrayPhase.PREFIRE )
+	thread Hopscotch_CL_AttackPathIndicator_Thread( attackOrigin, targetPos )
+}
+
+
+
+void function Hopscotch_CL_AttackPathIndicator_Thread( vector origin, vector target )
+{
+	AssertIsNewThread()
+
+	EndSignal( clGlobal.levelEnt, HOPSCOTCH_ATTACK_PATH_STOP_SIGNAL )
+
+	array< var > minimapLines
+	array< var > fullmapLines
+
+	vector stepDir = Normalize( target - origin )
+	vector startPos = origin + stepDir * tuning.attackPathChevronStartOffset
+	float lineDist = Distance2D( startPos, target )
+	vector iconColor = SrgbToLinear( Hopscotch_GetHeatrayPhaseBaseColor( file.heatrayPhase ) / 255.0 )
+
+	OnThreadEnd(
+		function() : ( minimapLines, fullmapLines )
+		{
+			foreach ( rui in minimapLines )
+			{
+				if ( rui != null )
+				{
+					Minimap_CommonCleanup( rui )
+				}
+			}
+			foreach ( rui in fullmapLines )
+			{
+				if ( rui != null )
+				{
+					Fullmap_RemoveRui( rui )
+					RuiDestroy( rui )
+				}
+			}
+		}
+	)
+
+	float totalDist = lineDist - tuning.attackPathChevronEndBuffer
+	if ( tuning.attackPathChevronStartOffset < totalDist && Distance2D( origin, target ) > 0.0 )
+	{
+		vector lineStart = startPos + stepDir * tuning.attackPathChevronStartOffset
+		vector lineEnd = startPos + stepDir * totalDist
+
+		minimapLines.append( Minimap_AddLineAtPositions( lineStart, lineEnd, HOPSCOTCH_ATTACK_PATH_ICON, MINIMAP_BASE_ICON_SIZE * tuning.attackPathIconScaleMinimap, iconColor, true ) )
+		var fullmapLine = FullMap_AddLineAtPositions( lineStart, lineEnd, HOPSCOTCH_ATTACK_PATH_ICON, tuning.attackPathIconScaleFullmap, iconColor, true, true )
+		if ( fullmapLine != null )
+		{
+			fullmapLines.append( fullmapLine )
+		}
+	}
+
+	
+	int lastPhase = file.heatrayPhase
+	while ( true )
+	{
+		int state = GetGlobalNetInt( HOPSCOTCH_STATE_NETVAR )
+		if ( state != eHopScotchState.EMERGE && state != eHopScotchState.IDLE
+			&& state != eHopScotchState.AIM && state != eHopScotchState.FIRE )
+			return
+
+		if ( file.heatrayPhase != lastPhase )
+		{
+			lastPhase = file.heatrayPhase
+			vector phaseColor = SrgbToLinear( Hopscotch_GetHeatrayPhaseBaseColor( file.heatrayPhase ) / 255.0 )
+			foreach ( rui in minimapLines )
+			{
+				RuiSetFloat3( rui, "lineColor", phaseColor )
+			}
+			foreach ( rui in fullmapLines )
+			{
+				RuiSetFloat3( rui, "lineColor", phaseColor )
+			}
+		}
+
+		wait 0.1
+	}
+}
+
+
+
+void function Hopscotch_BeamTrigger_OnCreated( entity ent )
+{
+	string scriptName = ent.GetScriptName()
+	if ( scriptName == HOPSCOTCH_SCRIPT_NAME_BEAM )
+	{
+		Assert( file.beamTrigger == null, "Hopscotch beam trigger created more than once." )
+		file.beamTrigger = ent
+	}
+	else if ( scriptName == HOPSCOTCH_SCRIPT_NAME_TARGET_ZONE )
+	{
+		Assert( file.targetTrigger == null, "Hopscotch target trigger created more than once." )
+		file.targetTrigger = ent
+	}
+	else
+	{
+		return
+	}
+
+	
+	if ( file.beamTrigger != null && file.targetTrigger != null )
+	{
+		thread Beam_CL_Thread()
+	}
+}
+
+
+
+void function Beam_CL_Thread()
+{
+	AssertIsNewThread()
+
+	entity beamTrigger = file.beamTrigger
+	entity targetTrigger = file.targetTrigger
+
+	if ( !IsValid( beamTrigger ) || !IsValid( targetTrigger ) )
+	{
+		file.beamTrigger = null
+		file.targetTrigger = null
+		return
+	}
+
+	entity player = GetLocalViewPlayer()
+	entity cockpit = player.GetCockpit()
+	if ( !IsValid( cockpit ) )
+	{
+		file.beamTrigger = null
+		file.targetTrigger = null
+		return
+	}
+
+	file.isBeamActive = true
+
+	beamTrigger.EndSignal( "OnDestroy" )
+	cockpit.EndSignal( "OnDestroy" )
+	player.EndSignal( "OnDestroy" )
+	player.EndSignal( "OnDeath" )
+
+	float beamDistance = tuning.beamDistance
+	float beamRadius = max( tuning.beamTriggerDefaultRadius * fabs( beamTrigger.GetUpVector().z ), HOPSCOTCH_BEAM_TRIGGER_MIN_RADIUS )
+
+	float targetDistance = tuning.targetZoneHeight
+	float targetRadius = tuning.targetZoneRadius + tuning.targetZoneRadiusOffset
+	float targetRadiusSqr = targetRadius * targetRadius
+	vector targetOrigin = targetTrigger.GetOrigin()
+
+	array< entity > beamSoundEmitter 
+
+	OnThreadEnd(
+		function() : ( player, beamSoundEmitter, beamTrigger )
+		{
+			file.isBeamActive = false
+
+			Hopscotch_Monster_Heatray_Announcement_Dismiss()
+
+			foreach ( soundEmmiter in beamSoundEmitter )
+			{
+				if ( IsValid( soundEmmiter ) )
+				{
+					soundEmmiter.SetEnabled( true )
+					soundEmmiter.Destroy()
+				}
+			}
+			beamSoundEmitter.clear()
+
+			if ( EffectDoesExist( file.fieldEffectHandle ) )
+			{
+				EffectStop( file.fieldEffectHandle, true, false )
+				file.fieldEffectHandle = -1
+			}
+
+			if ( EffectDoesExist( file.flareEffectHandle ) )
+			{
+				EffectStop( file.flareEffectHandle, true, false )
+				file.flareEffectHandle = -1
+			}
+
+			ColorCorrection_SetWeight( file.insideBeamWarnColorCorrection, 0.0 )
+			ColorCorrection_SetExclusive( file.insideBeamWarnColorCorrection, false )
+			ColorCorrection_SetWeight( file.insideBeamDamageColorCorrection, 0.0 )
+			ColorCorrection_SetExclusive( file.insideBeamDamageColorCorrection, false )
+
+			StopSoundOnEntityByName( player, HOPSOTCH_BEAM_INSIDE_TARGET_1P_SFX )
+			StopSoundOnEntityByName( player, HOPSOTCH_BEAM_INSIDE_DAMAGE_1P_SFX )
+
+			file.beamTrigger = null
+			file.targetTrigger = null
+		}
+	)
+
+	string beamInsideSFX = ""
+	bool playerFirstEnteredBeam = false
+	int firingState = eHopScotchBeamState.NONE
+	int prevFiringState = eHopScotchBeamState.NONE
+	entity attacker = beamTrigger.GetBossPlayer()
+
+	ColorCorrection_SetExclusive( file.insideBeamDamageColorCorrection, true )
+
+	while ( IsValid( beamTrigger ) && IsValid( targetTrigger ) && IsValid( cockpit ) )
+	{
+		vector playerOrigin = player.GetOrigin()
+		vector beamEndPos = beamTrigger.GetOrigin() + beamTrigger.GetUpVector() * beamDistance
+		vector beamEdgePos = GetClosestPointOnLineSegment( beamTrigger.GetOrigin(), beamEndPos, playerOrigin )
+		float distanceFromBeam = Distance( playerOrigin, beamEdgePos )
+
+		float distanceFromTargetSqr = Distance2DSqr( playerOrigin, targetOrigin )
+
+		prevFiringState = firingState
+		firingState = GetGlobalNetInt( HOPSCOTCH_BEAM_STATE_NETVAR )
+
+		if ( firingState == eHopScotchBeamState.NONE )
+		{
+			WaitFrame()
+			continue
+		}
+
+		if ( prevFiringState != firingState )
+		{
+			
+			foreach ( soundEmmiter in beamSoundEmitter )
+			{
+				if ( IsValid( soundEmmiter ) )
+				{
+					soundEmmiter.SetEnabled( true )
+					soundEmmiter.Destroy()
+				}
+			}
+			beamSoundEmitter.clear()
+
+			
+			string beamSFX = ""
+			switch( firingState )
+			{
+				case eHopScotchBeamState.CHARGING:
+				{
+					beamSFX = HOPSCOTCH_BEAM_CHARGE_3P_SFX
+					break
+				}
+				case eHopScotchBeamState.FIRING:
+				{
+					beamSFX = HOPSCOTCH_BEAM_DAMAGE_SUSTAIN_3P_SFX
+					break
+				}
+			}
+
+			
+			entity soundEmitter = CreateClientSideAmbientGeneric( beamTrigger.GetOrigin(), beamSFX, 0 )
+			CopyRealmsFromTo( beamTrigger, soundEmitter )
+			soundEmitter.SetEnabled( true )
+			soundEmitter.SetParent( beamTrigger, "", true, 0.0 )
+			beamSoundEmitter.append( soundEmitter )
+		}
+
+		foreach ( soundEmmiter in beamSoundEmitter )
+		{
+			if ( IsValid( soundEmmiter ) )
+			{
+				vector beamSoundEndPos = targetTrigger.GetOrigin() - beamTrigger.GetUpVector() * tuning.targetSoundEndDistance
+				vector closestSoundPos = GetClosestPointOnLineSegment( beamTrigger.GetOrigin(), beamSoundEndPos, playerOrigin )
+
+				soundEmmiter.SetOrigin( closestSoundPos )
+			}
+		}
+
+		bool isWithinBeamRange = ( distanceFromBeam <= beamRadius )
+		bool isWithinTargetRange = ( distanceFromTargetSqr <= targetRadiusSqr )
+
+		float minTargetZ = targetOrigin.z - tuning.targetZoneHeight
+		float maxTargetZ = targetOrigin.z + tuning.targetZoneHeight
+		bool isWithinTargetHeight = ( playerOrigin.z >= minTargetZ && playerOrigin.z <= maxTargetZ )
+
+		bool isInsideTriggerZone = isWithinBeamRange || ( isWithinTargetRange && isWithinTargetHeight )
+
+		if ( isInsideTriggerZone )
+		{
+			if ( !playerFirstEnteredBeam )
+			{
+				playerFirstEnteredBeam = true
+				Hopscotch_Monster_Heatray_Announcement()
+
+				if ( !EffectDoesExist( file.flareEffectHandle ) )
+				{
+					EffectSetIsWithCockpit( file.flareEffectHandle, true )
+				}
+			}
+
+			if ( prevFiringState != firingState || !EffectDoesExist( file.fieldEffectHandle ) )
+			{
+				if ( EffectDoesExist( file.fieldEffectHandle ) )
+				{
+					EffectStop( file.fieldEffectHandle, true, false )
+				}
+
+				int particleSystemIndex
+				switch( firingState )
+				{
+					case eHopScotchBeamState.CHARGING:
+					{
+						particleSystemIndex = GetParticleSystemIndex( HOPSCOTCH_BEAM_INSIDE_CHARGE_1P_EFFECT )
+
+						ColorCorrection_SetWeight( file.insideBeamWarnColorCorrection, 1.0 )
+						ColorCorrection_SetExclusive( file.insideBeamWarnColorCorrection, true )
+						break
+					}
+					case eHopScotchBeamState.FIRING:
+					{
+						ColorCorrection_SetWeight( file.insideBeamWarnColorCorrection, 0.0 )
+						ColorCorrection_SetExclusive( file.insideBeamWarnColorCorrection, false )
+
+						particleSystemIndex = GetParticleSystemIndex( HOPSCOTCH_BEAM_INSIDE_DAMAGE_1P_EFFECT )
+
+						ColorCorrection_SetWeight( file.insideBeamDamageColorCorrection, 1.0 )
+						ColorCorrection_SetExclusive( file.insideBeamDamageColorCorrection, true )
+						break
+					}
+				}
+
+				file.fieldEffectHandle = StartParticleEffectOnEntity( cockpit, particleSystemIndex, FX_PATTACH_ABSORIGIN_FOLLOW, ATTACHMENTID_INVALID )
+				EffectSetIsWithCockpit( file.fieldEffectHandle, true )
+				EffectSetControlPointVector( file.fieldEffectHandle, 2, <1.0, 0, 0> )	
+			}
+
+			if ( prevFiringState != firingState || beamInsideSFX == "" )
+			{
+				StopSoundOnEntityByName( player, HOPSOTCH_BEAM_INSIDE_TARGET_1P_SFX )
+				StopSoundOnEntityByName( player, HOPSOTCH_BEAM_INSIDE_DAMAGE_1P_SFX )
+
+				beamInsideSFX = ""
+				switch ( firingState )
+				{
+					case eHopScotchBeamState.CHARGING:
+					{
+						beamInsideSFX = HOPSOTCH_BEAM_INSIDE_TARGET_1P_SFX
+						break
+					}
+					case eHopScotchBeamState.FIRING:
+					{
+						beamInsideSFX = HOPSOTCH_BEAM_INSIDE_DAMAGE_1P_SFX
+						break
+					}
+				}
+
+				EmitSoundOnEntity( player, beamInsideSFX )
+			}
+		}
+		else 
+		{
+			if ( playerFirstEnteredBeam )
+			{
+				Hopscotch_Monster_Heatray_Announcement_Dismiss()
+			}
+
+			playerFirstEnteredBeam = false
+			beamInsideSFX = ""
+
+			if ( EffectDoesExist( file.fieldEffectHandle ) )
+			{
+				EffectStop( file.fieldEffectHandle, true, false )
+				file.fieldEffectHandle = -1
+			}
+
+			if ( EffectDoesExist( file.flareEffectHandle ) )
+			{
+				EffectStop( file.flareEffectHandle, true, false )
+				file.flareEffectHandle = -1
+			}
+
+			ColorCorrection_SetWeight( file.insideBeamWarnColorCorrection, 0.0 )
+			ColorCorrection_SetExclusive( file.insideBeamWarnColorCorrection, false )
+			ColorCorrection_SetWeight( file.insideBeamDamageColorCorrection, 0.0 )
+			ColorCorrection_SetExclusive( file.insideBeamDamageColorCorrection, false )
+
+			StopSoundOnEntityByName( player, HOPSOTCH_BEAM_INSIDE_TARGET_1P_SFX )
+			StopSoundOnEntityByName( player, HOPSOTCH_BEAM_INSIDE_DAMAGE_1P_SFX )
+		}
+
+		WaitFrame()
+	}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________CALLBACK_GAMEPLAY__________________(){}
+#endif
+
+void function Hopscotch_OnGameStatePlaying_Client()
+{
+	thread function() : ()
+	{
+		float timeUntilDoorsOpen = GetGlobalNetTime( "PlaneDoorsOpenTime" ) + 0.05 - Time()
+
+		wait timeUntilDoorsOpen
+
+		if ( Hopscotch_CL_IsPlayerInAnyTargetZone() || file.isBeamActive )
+		{
+			Hopscotch_Monster_Heatray_Announcement()
+		}
+	}()
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerToClient_Hopscotch_EarlyHeatrayAnnouncement()
+{
+	
+	int state = GetGlobalNetInt( HOPSCOTCH_STATE_NETVAR )
+	if ( state == eHopScotchState.SUBMERGE || state == eHopScotchState.HIDDEN )
+		return
+
+	Hopscotch_SetHeatrayPhase( eHopscotchHeatrayPhase.PREFIRE )
+	Hopscotch_Monster_Heatray_Announcement()
+}
+
+void function ServerToClient_Hopscotch_SyncStateStartTime()
+{
+	
+	clGlobal.levelEnt.Signal( HOPSCOTCH_TRACKER_RUI_STOP_SIGNAL )
+	clGlobal.levelEnt.Signal( HOPSCOTCH_BLASTZONE_RUI_STOP_SIGNAL )
+	file.blastzoneThreadRunning = false
+	file.hasCompletedFirstCycle = true 
+
+	
+	thread Hopscotch_CL_TrackerRui_Thread()
+
+	
+
+	array<entity> existingZones = GetEntArrayByScriptName( SCRIPT_NAME_HOPSCOTCH_MONSTER_TARGET_ZONE_TRIGGER )
+	foreach ( entity zone in existingZones )
+	{
+		Hopscotch_CL_OnTargetZoneCreated( zone )
+	}
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function Sh_Hopscotch_PodiumSequence()
+{
+	if ( !tuning.customPodium )
+		return
+
+	SetVictorySequencePlatformModel( HOPSCOTCH_PODIUM_MODEL, < 0, 0, -10 >, < 0, 0, 0 > )
+
+
+		Hopscotch_Monster_Heatray_Announcement_Dismiss()
+		SetVictorySequenceLocation( HOPSCOTCH_PODIUM_LOCATION, HOPSCOTCH_PODIUM_ANGLES )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________STATE__________________(){}
+#endif
+
+
+float function Hopscotch_GetStateLength( int state ) 
+{
+	switch ( state )
+	{
+		case eHopScotchState.HIDDEN:
+			float finalFireTime = GetGlobalNetTime( "circleCloseTime" )
+			float currentTime = Time()
+			if ( SURVIVAL_GetCurrentDeathFieldStage() == Survival_GetNumDeathfieldStages() - 2  )
+			{
+				if ( currentTime < finalFireTime )
+				{
+					return finalFireTime - currentTime
+				}
+				else
+				{
+					return 1
+				}
+			}
+			else if ( SURVIVAL_IsFinalDeathFieldStage() )
+			{
+				return 1
+			}
+			return tuning.hiddenDuration
+
+		case eHopScotchState.EMERGE:
+			return tuning.emergeDuration
+
+		case eHopScotchState.IDLE:
+			if ( GetGameState() < eGameState.Playing )
+			{
+				return tuning.prematchIdleDuration
+			}
+
+			if ( SURVIVAL_IsFinalDeathFieldStage() )
+			{
+				float finalFireTime = GetGlobalNetTime( "nextCircleStartTime" ) + tuning.finalRoundFireDelay
+				float idleStartTime = Time()
+
+
+
+
+
+
+
+
+				if ( finalFireTime - idleStartTime > 0 )
+				{
+					return finalFireTime - idleStartTime
+				}
+			}
+
+			return tuning.idleDuration
+
+		case eHopScotchState.AIM:
+			return tuning.aimDuration
+
+		case eHopScotchState.FIRE:
+			return tuning.fireDuration
+
+		case eHopScotchState.SUBMERGE:
+			return tuning.submergeDuration 
+	}
+
+	return 0
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________SPL_GENERATION__________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________DEV_COMMANDS__________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if DEV
+void function DEV_Hopscotch_TestHeatrayAnnouncement()
+{
+	Hopscotch_Monster_Heatray_Announcement()
+	float fireDuration = Hopscotch_GetStateLength( eHopScotchState.FIRE )
+	thread DEV_Hopscotch_TestHeatrayAnnouncement_DismissAfter( fireDuration )
+}
+
+void function DEV_Hopscotch_TestHeatrayAnnouncement_DismissAfter( float delay )
+{
+	wait delay
+	Hopscotch_Monster_Heatray_Announcement_Dismiss()
+}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

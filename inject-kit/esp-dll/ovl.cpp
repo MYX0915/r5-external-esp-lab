@@ -29,6 +29,7 @@
 
 #pragma comment(lib, "Dwmapi.lib")
 #pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "winmm.lib")
 
@@ -205,7 +206,13 @@ static int g_w = 0, g_h = 0;
 //   right dummy (18m): real x=1258, projected x=1232 -> ratio 1.096
 // fx_true / fx_current = 1.11  ->  fx_true = 600  ->  fovH = 114.5
 // (The in-game slider value 90 does NOT equal the rendered horizontal FOV.)
-static float g_fovH     = 106.1f;   /* fitted from the camera matrix */
+static float g_fovH     = 106.1f;
+/* 实时投影缩放：游戏在 *(base+0x5269E40)+0xD0 存 tan(FOV/2)，
+ * 不开镜 1.3333 (=tan(106.3/2))，开镜按倍率压小（实测 0.9395）。
+ * 用它做 W2S，开镜/变倍自动跟随，框不再相对缩小。 */
+static volatile LONG g_tanHRaw = 0;   /* 浮点位模式，0 = 无效 */
+static volatile LONG g_tanHTick = 0;  /* 写入时刻 */
+static volatile float g_tanHEff = 0.0f;  /* 本轮实际用于投影的值 */   /* fitted from the camera matrix */
 static float g_maxEnt   = 300.0f;
 static float g_maxLoot  = 120.0f;
 static float g_thick    = 1.5f;
@@ -216,7 +223,8 @@ static float g_offY     = 0.0f;   /* no longer needed */    // 解算结果    /
 static float g_boxWR    = 0.45f;   // 方框宽高比 热键 [ ]
 static int   g_fpsCap   = 144;
 /* 敌方边框/骨骼的提前量（秒）：补偿客户端插值造成的「慢半拍」 */
-static float g_lead = 0.15f;   /* 敌方边框提前量：坐标只有 2~3Hz，用它外推追上画面 */   /* 边框跟随：默认拉到 144（驱动推送 125Hz） */
+static float g_lead = 0.15f;   /* 手动提前量（关闭自适应时使用） */
+static bool  g_leadAuto = true;  /* 自适应：按「距上次坐标更新的时间」外推 */
 static bool  g_enemyBox = true;
 static bool  g_teamBox  = true;
 static bool  g_snap     = true;
@@ -274,10 +282,144 @@ static EntPos g_entPos[SHM_MAXENT];
 static volatile LONG g_entPosN = 0;
 static SRWLOCK g_entPosLock = SRWLOCK_INIT;
 
+/* 权威坐标（KDU 项目实测的 arena 方案）：*(ent+0x170) 直接指向该实体在
+ * 共享 Vector3 arena 里的槽，12 字节步长。与可见性无关，墙后也会更新。 */
+struct ArenaPos {
+    unsigned long long inst;
+    float x, y, z;
+    float vx, vy, vz;   /* 速度（单位/秒），用于两次采样之间外推 */
+    DWORD tMs;
+    int   valid;
+};
+static ArenaPos g_arenaPos[SHM_MAXENT];
+static int      g_arenaNext = 0;
+static volatile LONG g_arenaHits = 0;
+static volatile LONG g_rmOk = 0;    /* 渲染矩阵成功发布次数 */
+static volatile LONG g_rmMiss = 0;  /* 没有可用槽的次数 */
+static volatile LONG g_rmReselect = 0;  /* 槽位重选次数 */
+/* 物资物品 id：从实体 +0x15D4（m_customScriptInt）读到，按 Inst 键控。
+ * 实测 prop_survival 上的值就是 SurvivalLootId（如 270），prop_script 恒为 0。 */
+#define LOOT_MAX 96
+/* 模型分类（cls）：0=未知 1=死亡箱(loot_bin) 2=制造台 3=其它 prop */
+struct LootId {
+    unsigned long long inst;
+    int   id;
+    int   cls;
+    DWORD tMs;
+    int   valid;
+};
+static LootId          g_lootId[LOOT_MAX];
+static volatile LONG   g_lootN = 0;      /* 已发布的条数（调试用） */
+static int             g_lootNext = 0;
+
+/* 模型路径（*(ent+0x30)）-> 分类。路径字符串是共享常量，
+ * 按指针缓存，每个新指针只同步读一次。
+ * 实测：loot_bin = 死亡箱/武器箱（稳定存在于 cl_entitylist），
+ *       crafting_replicator = 制造台，其余多为场景道具/生物。 */
+#define MODEL_CACHE_MAX 128
+struct ModelCls { unsigned long long ptr; int cls; };
+static ModelCls g_modelCls[MODEL_CACHE_MAX];
+static int      g_modelClsN = 0;
+static volatile LONG g_lootCls1 = 0;  /* 上一轮分类为死亡箱的个数 */
+static volatile LONG g_lootGathered = 0; /* 上一轮收集到的 prop 实体数 */
+
+static int ClassifyModelPath(const char* p)
+{
+    if (!p || !p[0]) return 0;
+    /* 死亡箱的模型名带 deathbox，先判断，避免被 loot_bin 规则吃掉 */
+    if (strstr(p, "deathbox") || strstr(p, "death_box") ||
+        strstr(p, "loot_bin_death")) return 5;
+    if (strstr(p, "pilot_medium_empty")) return 5;   /* 玩家死亡箱 */
+    if (strstr(p, "loot_bin"))           return 1;   /* 物资箱（SUPPLIES 箱） */
+    if (strstr(p, "crafting_replicator")) return 2;  /* 制造台 */
+    if (strstr(p, "prop_survival") ||
+        strstr(p, "/loot_") || strstr(p, "survival/")) return 3;
+    return 4;                                        /* 其它 */
+}
+
+static int ModelClassOf(unsigned long long modelPtr, int* needRead)
+{
+    *needRead = 0;
+    for (int i = 0; i < g_modelClsN; i++)
+        if (g_modelCls[i].ptr == modelPtr) return g_modelCls[i].cls;
+    if (g_modelClsN < MODEL_CACHE_MAX) *needRead = 1;
+    return 0;
+}
+
+static void ModelClassAdd(unsigned long long modelPtr, int cls)
+{
+    if (g_modelClsN >= MODEL_CACHE_MAX) return;
+    g_modelCls[g_modelClsN].ptr = modelPtr;
+    g_modelCls[g_modelClsN].cls = cls;
+    g_modelClsN++;
+}
+
+/* 物品 id -> 显示名（外部表，方便随时补全，不用重新编译）
+ * 文件：C:\ProgramData\loot_names.txt
+ * 每行： id  名称  [颜色RRGGBB]
+ * 启动时读一次，之后每 10 秒重读一次（改完立即生效）。
+ */
+#define LOOT_TABLE_MAX 512
+struct LootNameRow { int id; char name[32]; unsigned long rgb; };
+static LootNameRow g_lootTab[LOOT_TABLE_MAX];
+static volatile LONG g_lootTabN = 0;
+
+static void LootTableLoad()
+{
+    int n = 0;
+    FILE* f = nullptr;
+    if (fopen_s(&f, "C:\\ProgramData\\loot_names.txt", "r") == 0 && f) {
+        char line[128];
+        while (n < LOOT_TABLE_MAX && fgets(line, sizeof(line), f)) {
+            if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+            int id = 0;
+            char nm[32] = { 0 };
+            unsigned hex = 0;
+            int got = sscanf_s(line, "%d %31s %x", &id, nm, (unsigned)sizeof(nm),
+                               &hex);
+            if (got < 1) continue;
+            g_lootTab[n].id = id;
+            strncpy_s(g_lootTab[n].name, sizeof(g_lootTab[n].name),
+                      got >= 2 ? nm : "", _TRUNCATE);
+            g_lootTab[n].rgb = (got >= 3) ? hex : 0;
+            n++;
+        }
+        fclose(f);
+    }
+    g_lootTabN = n;
+}
+
+static const char* LootName(int id)
+{
+    LONG n = g_lootTabN;
+    for (LONG i = 0; i < n; i++)
+        if (g_lootTab[i].id == id) return g_lootTab[i].name;
+    return nullptr;
+}
+
+static unsigned long LootColor(int id)
+{
+    LONG n = g_lootTabN;
+    for (LONG i = 0; i < n; i++)
+        if (g_lootTab[i].id == id) return g_lootTab[i].rgb;
+    return 0;
+}
+static bool     g_arenaOn = true;    /* 渲染层实时坐标 *(ent+0xF88)+0xA0（实测 34Hz+） */
+static SRWLOCK  g_arenaLock = SRWLOCK_INIT;
+
 static void Log(const char* fmt, ...)
 {
     FILE* f = nullptr;
-    fopen_s(&f, "C:\\ProgramData\\ovl_dbg.txt", "a");
+    {
+        char tp[512];
+        DWORD tn = GetEnvironmentVariableA("TEMP", tp, (DWORD)sizeof(tp));
+        if (tn == 0 || tn >= (DWORD)sizeof(tp))
+            tn = GetEnvironmentVariableA("TMP", tp, (DWORD)sizeof(tp));
+        if (tn > 0 && tn < (DWORD)sizeof(tp) - 16) {
+            strcat_s(tp, sizeof(tp), "\\ovl_dbg.txt");
+            fopen_s(&f, tp, "a");
+        }
+    }
     if (!f) return;
     va_list ap; va_start(ap, fmt);
     vfprintf(f, fmt, ap);
@@ -292,6 +434,26 @@ static bool ShmOpen()
     wchar_t name[64] = { 0 };
     HANDLE cur = nullptr;
     if (g_shm) return true;
+
+    /* 调试/强制：OVL_SHM_GEN=47 直接绑定某个代号，绕开 current 被别的
+     * 实例（如 mdump_hot gen=92）抢走导致的「拿到旧副本」问题。 */
+    {
+        char env[32] = { 0 };
+        DWORD en = GetEnvironmentVariableA("OVL_SHM_GEN", env, sizeof(env));
+        if (en > 0) {
+            unsigned long gg = strtoul(env, nullptr, 10);
+            if (gg > 0) {
+                swprintf_s(name, L"Global\\mdump_shm_v%lu", gg);
+                g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+                if (g_map) {
+                    g_shmGen = gg;
+                    Log("shm: forced v%lu via OVL_SHM_GEN", gg);
+                    goto map_view;
+                }
+                Log("shm: forced v%lu failed", gg);
+            }
+        }
+    }
 
     cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\mdump_shm_current");
     if (!cur) cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shm_current");
@@ -308,10 +470,56 @@ static bool ShmOpen()
         }
         CloseHandle(cur);
     }
+    /* current 可能被退出中的旧实例删掉（实测出现过 magic=0），
+     * 所以再从高到低扫一遍 v30..v60，取「Magic 正确且 Seq 在动」的那一段。 */
+    /* current 可能指向一个「代号高但不是 feed 中」的实例（实测：gen=92 的
+     * mdump_hot 把 current 抢走了，而它的段我们无权打开）→ overlay 就拿着
+     * 旧副本，框不动。所以真正的判据是「这个段的 Seq 还在涨」。
+     * 遍历 v30..v120：打开 -> 看 Seq 在 30ms 内有没有变 -> 选在涨的那个。 */
+    if (!g_map) {
+        unsigned long bestGen = 0;
+        unsigned long bestDelta = 0;
+        HANDLE bestH = nullptr;
+        for (unsigned long g = 120; g >= 30; g--) {
+            wchar_t nm[64];
+            swprintf_s(nm, L"Global\\mdump_shm_v%lu", g);
+            HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, nm);
+            if (!h) continue;
+            unsigned long* cv2 = (unsigned long*)MapViewOfFile(h, FILE_MAP_READ,
+                                                               0, 0, 0x1000);
+            if (!cv2) { CloseHandle(h); continue; }
+            unsigned long m0 = cv2[1];          /* header: Seq(0), Magic(4) */
+            unsigned long s0 = cv2[0];
+            bool good = (m0 == SHM_MAGIC_);
+            if (good) {
+                Sleep(30);
+                unsigned long d = cv2[0] - s0;
+                if (d > 0 && (d > bestDelta)) {
+                    if (bestH) CloseHandle(bestH);
+                    bestH = h;
+                    bestGen = g;
+                    bestDelta = d;
+                } else {
+                    UnmapViewOfFile(cv2);
+                    CloseHandle(h);
+                }
+                continue;
+            }
+            UnmapViewOfFile(cv2);
+            CloseHandle(h);
+        }
+        if (bestH) {
+            g_map = bestH;
+            g_shmGen = bestGen;
+            Log("shm: live segment v%lu (seq+=%lu)", bestGen, bestDelta);
+        }
+    }
+
     if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\mdump_shmV1");
     if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shmV1");
     if (!g_map) return false;
 
+map_view:
     g_shm = (SHM_HDR*)MapViewOfFile(g_map, FILE_MAP_READ, 0, 0, sizeof(SHM_HDR));
     if (!g_shm) { CloseHandle(g_map); g_map = nullptr; return false; }
     g_shmBad = (g_shm->Magic != SHM_MAGIC_ || g_shm->Version != SHM_VERSION);
@@ -607,7 +815,20 @@ static DWORD WINAPI DataThread(LPVOID)
 
         int n = 0;
         if (snap.Ok && snap.Count) {
-            const float fovRad = g_fovH * 3.14159265f / 180.0f;
+            float tanH = 0.0f;
+        {
+            LONG bits = g_tanHRaw;
+            LONG when = g_tanHTick;
+            if (bits && when && (LONG)(GetTickCount() - when) < 3000) {
+                float v;
+                memcpy(&v, &bits, 4);
+                if (v > 0.05f && v < 8.0f) tanH = v;
+            }
+        }
+        g_tanHEff = tanH;   /* 0 表示正在用固定 FOV */
+        const float fovRad = (tanH > 0.0f)
+                                 ? (2.0f * atanf(tanH))
+                                 : (g_fovH * 3.14159265f / 180.0f);
             Proj pr;
             pr.fx = (sw / 2.0f) / tanf(fovRad / 2.0f);
             float fovV = 2.0f * atanf(tanf(fovRad / 2.0f) * ((float)sh / (float)sw));
@@ -651,50 +872,85 @@ static DWORD WINAPI DataThread(LPVOID)
                 ReleaseSRWLockExclusive(&g_entPosLock);
             }
 
-            /* 位置更新频率统计：确认「边框跟不上移动目标」到底是
-             * 驱动给的坐标更新慢，还是渲染慢。 */
-            {
-                static float prevX[SHM_MAXENT], prevY[SHM_MAXENT],
-                             prevZ[SHM_MAXENT];
-                static unsigned char havePrev[SHM_MAXENT] = { 0 };
-                static DWORD statMs2 = 0;
-                static int changes = 0;
-                static int maxPerEnt = 0;
-                static int entMaxIdx = -1;
-                static int perEnt[SHM_MAXENT] = { 0 };
-                int n2 = (int)cnt;
-                for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
-                    const SHM_ENT& e = snap.Ent[i];
-                    if (havePrev[i]) {
-                        float dx3 = e.X - prevX[i];
-                        float dy3 = e.Y - prevY[i];
-                        float dz3 = e.Z - prevZ[i];
-                        if (dx3 * dx3 + dy3 * dy3 + dz3 * dz3 > 0.01f) {
-                            changes++;
-                            perEnt[i]++;
-                        }
-                    }
-                    prevX[i] = e.X; prevY[i] = e.Y; prevZ[i] = e.Z;
-                    havePrev[i] = 1;
-                }
-                DWORD now2 = GetTickCount();
-                if (statMs2 == 0) statMs2 = now2;
-                if (now2 - statMs2 >= 2000) {
-                    double secs = (now2 - statMs2) / 1000.0;
-                    maxPerEnt = 0; entMaxIdx = -1;
+                /* 位置更新率统计：必须按 Inst 比对，不能按下标。
+                 * 驱动每轮重新枚举实体，snap.Ent[i] 的 i 可能指向不同实体，
+                 * 按下标比会得到「11554 u/s」这种不可能的位移。 */
+                {
+                    struct StatEnt {
+                        unsigned long long inst;
+                        float px, py, pz;
+                        int   changes;
+                        float travel;
+                    };
+                    static StatEnt st[SHM_MAXENT];
+                    static int stN = 0;
+                    static DWORD statMs3 = 0;
+                    float totalHz = 0.0f;
+                    int totalChanges = 0;
+
+                    DWORD nowMs = GetTickCount();
+                    if (statMs3 == 0) statMs3 = nowMs;
+
+                    int n2 = (int)cnt;
                     for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
-                        if (perEnt[i] > maxPerEnt) {
-                            maxPerEnt = perEnt[i];
-                            entMaxIdx = i;
+                        const SHM_ENT& e = snap.Ent[i];
+                        if (e.Kind != 0 || e.Hp <= 0) continue;
+
+                        int slot = -1;
+                        for (int k = 0; k < stN; k++) {
+                            if (st[k].inst == e.Inst) { slot = k; break; }
                         }
-                        perEnt[i] = 0;
+                        if (slot < 0) {
+                            if (stN >= SHM_MAXENT) continue;
+                            slot = stN++;
+                            st[slot].inst = e.Inst;
+                            st[slot].px = e.X;
+                            st[slot].py = e.Y;
+                            st[slot].pz = e.Z;
+                            st[slot].changes = 0;
+                            st[slot].travel = 0.0f;
+                            continue;
+                        }
+                        float dx3 = e.X - st[slot].px;
+                        float dy3 = e.Y - st[slot].py;
+                        float dz3 = e.Z - st[slot].pz;
+                        if (dx3 * dx3 + dy3 * dy3 + dz3 * dz3 > 0.01f) {
+                            st[slot].changes++;
+                            st[slot].travel += sqrtf(dx3 * dx3 + dy3 * dy3 +
+                                                     dz3 * dz3);
+                            st[slot].px = e.X;
+                            st[slot].py = e.Y;
+                            st[slot].pz = e.Z;
+                        }
                     }
-                    Log("pos update %.1f Hz total, moving ent #%d %.1f Hz",
-                        changes / secs, entMaxIdx, maxPerEnt / secs);
-                    changes = 0;
-                    statMs2 = now2;
+
+                    if (nowMs - statMs3 >= 2000) {
+                        double secs = (nowMs - statMs3) / 1000.0;
+                        /* 先按变化次数排序，输出前 3 */
+                        for (int rank = 0; rank < 3; rank++) {
+                            int bi = -1, bv = 0;
+                            for (int k = 0; k < stN; k++) {
+                                if (st[k].changes > bv) { bv = st[k].changes; bi = k; }
+                            }
+                            if (bi < 0) break;
+                            if (rank == 0)
+                                Log("pos update | top3 (by Inst):");
+                            Log("   inst=0x%llX  %.1f Hz  avg_speed=%.0f u/s",
+                                st[bi].inst, bv / secs,
+                                st[bi].travel / (float)secs);
+                            st[bi].changes = 0;
+                            st[bi].travel = 0.0f;
+                        }
+                        for (int k = 0; k < stN; k++) {
+                            totalChanges += st[k].changes;
+                            st[k].changes = 0;
+                            st[k].travel = 0.0f;
+                        }
+                        totalHz = (float)(totalChanges / secs);
+                        Log("   (total %.1f Hz, tracked %d players)", totalHz, stN);
+                        statMs3 = nowMs;
+                    }
                 }
-            }
 
             /* 本地玩家队伍：真人的名字都叫 "player"，只能靠 team 区分敌我 */
             LONG localTeam = -1;
@@ -756,11 +1012,41 @@ static DWORD WINAPI DataThread(LPVOID)
                             vel[slot].t = nowMs;
                         }
                     }
-                    if (e.Kind == 0 && g_lead > 0.0f) {
-                        ex += vel[slot].vx * g_lead;
-                        ey += vel[slot].vy * g_lead;
-                        ez += vel[slot].vz * g_lead;
+                    float lead = g_lead;
+                    if (g_leadAuto) {
+                        /* 坐标是「隔一段时间才写一次」，外推量取「距上次写入的时间」，
+                         * 靶场 NPC(~1Hz) 自动 0.4s，真实玩家(~20Hz) 自动 0.05s */
+                        lead = (nowMs - vel[slot].t) / 1000.0f;
+                        if (lead < 0.03f) lead = 0.03f;
+                        if (lead > 0.45f) lead = 0.45f;
                     }
+                    if (e.Kind == 0 && lead > 0.0f) {
+                        ex += vel[slot].vx * lead;
+                        ey += vel[slot].vy * lead;
+                        ez += vel[slot].vz * lead;
+                    }
+                }
+
+                /* 权威坐标优先：arena 槽（与可见性无关） */
+                if (g_arenaOn) {
+                    DWORD nowA = GetTickCount();
+                    AcquireSRWLockShared(&g_arenaLock);
+                    for (int s = 0; s < SHM_MAXENT; s++) {
+                        if (g_arenaPos[s].valid &&
+                            g_arenaPos[s].inst == e.Inst &&
+                            nowA - g_arenaPos[s].tMs < 300) {
+                            /* 外推：采样是 ~62Hz，绘制是 ~123fps，
+                             * 不外推的话同一坐标会被画两帧再跳一下（看起来掉帧）。
+                             * 外推量限制在 80ms 内，避免长间隔时冲过头。 */
+                            float age = (float)(nowA - g_arenaPos[s].tMs) / 1000.0f;
+                            if (age > 0.080f) age = 0.080f;
+                            ex = g_arenaPos[s].x + g_arenaPos[s].vx * age;
+                            ey = g_arenaPos[s].y + g_arenaPos[s].vy * age;
+                            ez = g_arenaPos[s].z + g_arenaPos[s].vz * age;
+                            break;
+                        }
+                    }
+                    ReleaseSRWLockShared(&g_arenaLock);
                 }
 
                 float dx = ex - snap.Cam[0], dy = ey - snap.Cam[1],
@@ -773,12 +1059,43 @@ static DWORD WINAPI DataThread(LPVOID)
                 /* kind 2/3 是驱动没能分类的条目（对局里会混进大量这类垃圾，
                  * 名字读到空、坐标重复），直接丢掉，避免画出一堆乱框 */
                 if (e.Kind == 2 || e.Kind == 3) continue;
+                int  cls2 = 0;
+                bool deathbox = false;
                 if (player) {
-                    if (e.Hp <= 0 || distM > g_maxEnt) continue;
-                    /* 同队不画（本地队伍未知时先全当敌人） */
-                    if (localTeam >= 0 && e.Team == localTeam) continue;
+                    if (e.Hp <= 0) {
+                        /* hp<=0 的 player 类：只有模型是死亡箱才画 */
+                        DWORD nowD = GetTickCount();
+                        for (int q = 0; q < LOOT_MAX; q++) {
+                            if (g_lootId[q].valid &&
+                                g_lootId[q].inst == e.Inst &&
+                                nowD - g_lootId[q].tMs < 2000) {
+                                cls2 = g_lootId[q].cls;
+                                break;
+                            }
+                        }
+                        if (cls2 != 5) continue;
+                        if (distM > g_maxLoot) continue;
+                        deathbox = true;
+                    } else {
+                        if (distM > g_maxEnt) continue;
+                        /* 同队不画（本地队伍未知时先全当敌人） */
+                        if (localTeam >= 0 && e.Team == localTeam) continue;
+                    }
                 } else {
                     if (distM > g_maxLoot) continue;
+                    /* 按模型路径分类，只画死亡箱（cls==1）。
+                     * 跳板/滑索/制造台/生物/场景道具全部过滤，
+                     * 否则画面全是乱框（实测之前全标在跳板上）。 */
+                    DWORD nowL3 = GetTickCount();
+                    for (int q = 0; q < LOOT_MAX; q++) {
+                        if (g_lootId[q].valid &&
+                            g_lootId[q].inst == e.Inst &&
+                            nowL3 - g_lootId[q].tMs < 2000) {
+                            cls2 = g_lootId[q].cls;
+                            break;
+                        }
+                    }
+                    if (cls2 != 1 && cls2 != 5) continue;
                 }
 
                 // Synthetic AABB: project 8 world corners, take screen extents.
@@ -827,10 +1144,31 @@ static DWORD WINAPI DataThread(LPVOID)
                 c.cyHead = mny + bh * 0.10f;
                 c.distM = distM;
                 c.hp = e.Hp; c.team = e.Team; c.kind = e.Kind;
-                c.enemy = player;
+                c.enemy = player && !deathbox;
                 c.wX = ex; c.wY = ey; c.wZ = ez;
                 memcpy(c.name, e.Name, 24);
                 c.name[23] = 0;
+                /* 物资：把 id 查出来换成可读名字（id 从实体 +0x15D4 读） */
+                if (!player || deathbox) {
+                    if (cls2 == 5) memcpy(c.name, "\xE6\xAD\xBB\xE4\xBA\xA1\xE7\xAE\xB1", 10);
+                    else            memcpy(c.name, "\xE7\x89\xA9\xE8\xB5\x84\xE7\xAE\xB1", 10);
+                    c.name[23] = 0;
+                    DWORD nowL2 = GetTickCount();
+                    for (int q = 0; q < LOOT_MAX; q++) {
+                        if (g_lootId[q].valid && g_lootId[q].inst == e.Inst &&
+                            nowL2 - g_lootId[q].tMs < 2000) {
+                            int lid = g_lootId[q].id;
+                            c.hp = lid;
+                            const char* nm2 = LootName(lid);
+                            if (nm2) {
+                                strncpy_s(c.name, 24, nm2, _TRUNCATE);
+                            } else if (lid > 0) {
+                                sprintf_s(c.name, 24, "物资#%d", lid);
+                            }
+                            break;
+                        }
+                    }
+                }
 
                 /* 真实骨骼：喂入区里按实例地址取这具身体自己的关节 */
                 c.inst = (unsigned long long)e.Inst;
@@ -911,9 +1249,18 @@ static DWORD WINAPI DataThread(LPVOID)
 
         if (t0 - lastLog > 1000) {
             lastLog = t0;
-            Log("diag ok=%lu cnt=%lu n=%d cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) sw=%d sh=%d",
+            {
+                static DWORD lastTab = 0;
+                DWORD nowT = GetTickCount();
+                if (nowT - lastTab > 10000) { lastTab = nowT; LootTableLoad(); }
+            }
+            Log("diag ok=%lu cnt=%lu n=%d cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) sw=%d sh=%d tanH=%.4f loot=%ld/%ld rm=%ld miss=%ld reselect=%ld",
                 snap.Ok, snap.Count, n, snap.Cam[0], snap.Cam[1], snap.Cam[2],
-                snap.Ang[0], snap.Ang[1], sw, sh);
+                snap.Ang[0], snap.Ang[1], sw, sh, (float)g_tanHEff,
+                (long)g_lootCls1, (long)g_lootGathered,
+                (long)InterlockedExchange(&g_rmOk, 0),
+                (long)InterlockedExchange(&g_rmMiss, 0),
+                (long)InterlockedExchange(&g_rmReselect, 0));
             for (int q = 0; q < n && q < 3; q++) {
                 Log("  cmd[%d] box=(%.0f,%.0f)-(%.0f,%.0f) d=%.1f kind=%lu "
                     "skel=%d shield=%d/%d",
@@ -1020,10 +1367,117 @@ static float YawOf(const float m[BONE_NB][12], int s)
 static const unsigned long long kReqMagic = 0x31304452ULL;   /* 'RD01' */
 
 /* 批量读驱动：一次请求里塞多段，返回每段是否读到 */
+/* ================= IOCTL 快速通道 =================
+ * 文件通道（sc_req.tmp -> sc_req.txt 轮询）单次往返 1~3ms（轮询已降到 1ms）；
+ * IOCTL 直达驱动分发，往返约 0.05~0.2ms。
+ * 设备由驱动在 shellcode 版本 3（-scv 3 -drvn mdump）下创建；
+ * 打不开就自动退回文件通道，两条路行为一致。
+ */
+
+#define MDIO_MAGIC 0x4F49444DUL
+#define MDIO_MAXOP 64
+#define MDIO_CTL   0x222044UL
+
+#pragma pack(push, 1)
+struct MdIoReq {
+    unsigned long long magic_count;   /* 低32=MAGIC 高32=Count */
+    unsigned len[MDIO_MAXOP];
+    unsigned long long addr[MDIO_MAXOP];
+};
+struct MdIoResp {
+    unsigned magic;
+    unsigned count;
+    unsigned got[MDIO_MAXOP];
+};
+#pragma pack(pop)
+
+static HANDLE g_ctl = INVALID_HANDLE_VALUE;
+static bool   g_ctlTried = false;
+
+static HANDLE CtlHandle()
+{
+    if (!g_ctlTried) {
+        g_ctlTried = true;
+        /* 设备名带代号（驱动侧 \.\mdumpctlNN），从高到低探一遍；
+         * 兼容旧的无后缀名。 */
+        wchar_t path[64];
+        for (int g = 60; g >= 30 && g_ctl == INVALID_HANDLE_VALUE; g--) {
+            swprintf_s(path, L"\\\\.\\mdumpctl%d", g);
+            g_ctl = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                OPEN_EXISTING, 0, nullptr);
+            if (g_ctl != INVALID_HANDLE_VALUE) {
+                Log("ioctl device: open (%d)", g);
+                break;
+            }
+        }
+        if (g_ctl == INVALID_HANDLE_VALUE) {
+            g_ctl = CreateFileW(L"\\\\.\\mdumpctl",
+                                GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                OPEN_EXISTING, 0, nullptr);
+            Log("ioctl device: %s",
+                (g_ctl == INVALID_HANDLE_VALUE) ? "unavailable" : "open (plain)");
+        }
+    }
+    return g_ctl;
+}
+
+static bool DrvBatchIO(const unsigned long long* addrs, const unsigned* lens,
+                       int n, BYTE* const* outs, unsigned* got)
+{
+    HANDLE h = CtlHandle();
+    if (h == INVALID_HANDLE_VALUE) return false;
+
+    static MdIoReq  req;
+    /* 出缓冲要能装下一次骨骼扫描块（BONE_CHUNK=0x40000）加上其余小读，
+     * 之前 0x40000 不够，导致每次 IOCTL 都失败退回慢的文件通道。 */
+    static BYTE     outBuf[8 + 4 * MDIO_MAXOP + 0x100000];
+    MdIoResp* resp = (MdIoResp*)outBuf;
+    BYTE*     data = outBuf + sizeof(MdIoResp);
+    int done = 0;
+
+    while (done < n) {
+        int cnt = n - done;
+        if (cnt > MDIO_MAXOP) cnt = MDIO_MAXOP;
+
+        /* 按数据量分片：一条大读（骨骼块）单独走，其余小读凑一批 */
+        size_t need = 0;
+        int    cnt2 = 0;
+        for (int i = 0; i < cnt; i++) {
+            size_t l = lens[done + i];
+            if (cnt2 > 0 && need + l > sizeof(outBuf) - sizeof(MdIoResp)) break;
+            if (l > sizeof(outBuf) - sizeof(MdIoResp)) return false;
+            req.addr[cnt2] = addrs[done + i];
+            req.len[cnt2] = (unsigned)l;
+            need += l;
+            cnt2++;
+        }
+        cnt = cnt2;
+        req.magic_count = ((unsigned long long)(unsigned)cnt << 32) | MDIO_MAGIC;
+
+        DWORD ret = 0;
+        if (!DeviceIoControl(h, MDIO_CTL, &req, sizeof(req), outBuf,
+                             (DWORD)(sizeof(MdIoResp) + need), &ret, nullptr))
+            return false;
+        if (ret < sizeof(MdIoResp) || resp->magic != MDIO_MAGIC) return false;
+
+        size_t off = 0;
+        for (int i = 0; i < cnt; i++) {
+            unsigned g = resp->got[i];
+            if (g > lens[done + i]) g = lens[done + i];
+            got[done + i] = g;
+            if (g && outs[done + i]) memcpy(outs[done + i], data + off, g);
+            off += g;
+        }
+        done += cnt;
+    }
+    return true;
+}
+
 static bool DrvBatch(const unsigned long long* addrs, const unsigned* lens,
                      int n, BYTE* const* outs, unsigned* got)
 {
     if (n <= 0 || n > 128) return false;
+    if (DrvBatchIO(addrs, lens, n, outs, got)) return true;
     char req[8192];
     int w = sprintf_s(req, "rdm %d", n);
     for (int i = 0; i < n; i++)
@@ -1139,6 +1593,39 @@ static DWORD WINAPI BoneThread(LPVOID)
     static int pendN = 0;
     static BYTE yawBuf[BONE_MAXPLAYER][16];
     static BYTE shBuf[BONE_MAXPLAYER][8];
+    /* 渲染矩阵槽：指针缓存 + 每实体 4 个候选槽 */
+    static unsigned long long ptrCache[BONE_MAXPLAYER] = { 0 };
+    static BYTE ptrBuf[BONE_MAXPLAYER][8];
+    static BYTE slotBuf[BONE_MAXPLAYER][4][48];
+    /* KDU 的候选槽：0x140/0x190/0x1E0/0x230/0x320/0x370/0x3C0，
+     * 加上我们实测对假人有效的 0x5F0、对玩家有效的 0xA0、以及 0x820。 */
+    static const unsigned kCand[9] = { 0xA0, 0x140, 0x190, 0x1E0, 0x230,
+                                       0x320, 0x370, 0x3C0, 0x5F0 };
+    static BYTE pickBuf[BONE_MAXPLAYER][9][48];
+
+    /* 渲染矩阵状态：全部按 Inst 键控（实体列表顺序每轮会变，按下标会错位） */
+    struct RmEnt {
+        unsigned long long inst;
+        unsigned long long ptr;
+        int      slotIdx;    /* 已定型的槽（-1 = 还没定） */
+        float    anchor;     /* 模型根 -> 脚底的 z 偏移 */
+        unsigned char hasAnchor;
+        unsigned lastTick;   /* 最后一次见到的 tick，用于回收 */
+        /* 槽位健康度：检测冻结 + 重选 */
+        float    lastX, lastY, lastZ;   /* 上一次该槽的平移 */
+        float    shmLastX, shmLastY, shmLastZ;  /* 上一次 shm 坐标（判实体是否在动） */
+        unsigned frozenTicks;           /* 连续多少轮平移没变（约 0.5s 触发重选） */
+        unsigned char slotPicked;       /* 本轮是否刚重选过 */
+    };
+    static RmEnt  rm[SHM_MAXENT];
+    static RmEnt* map[BONE_MAXPLAYER];
+
+    static unsigned long long g_viewObj = 0;
+    static unsigned long long g_modBase = 0;
+    static BYTE  tanBuf[8];
+    static int   lootBuf[LOOT_MAX];
+    static unsigned long long modelPtrBuf[LOOT_MAX];
+    int tick = 0;
 
     while (g_running) {
         unsigned long long eInst[BONE_MAXPLAYER];
@@ -1159,10 +1646,10 @@ static DWORD WINAPI BoneThread(LPVOID)
         }
         if (ne == 0) { Sleep(50); continue; }
 
-        unsigned long long addrs[1 + 2 * BONE_MAXPLAYER + 4];
-        unsigned lens[1 + 2 * BONE_MAXPLAYER + 4];
-        BYTE* outs[1 + 2 * BONE_MAXPLAYER + 4];
-        unsigned got[1 + 2 * BONE_MAXPLAYER + 4];
+        unsigned long long addrs[1 + 7 * BONE_MAXPLAYER + 4];
+        unsigned lens[1 + 7 * BONE_MAXPLAYER + 4];
+        BYTE* outs[1 + 7 * BONE_MAXPLAYER + 4];
+        unsigned got[1 + 7 * BONE_MAXPLAYER + 4];
         int nop = 0;
 
         unsigned long long lo = kScanWin[g_scanWin][0];
@@ -1176,7 +1663,14 @@ static DWORD WINAPI BoneThread(LPVOID)
         unsigned clen = (unsigned)(hi - g_scanAddr);
         if (clen > BONE_CHUNK) clen = BONE_CHUNK;
         if (clen < 0x2000) { Sleep(5); continue; }
-        addrs[nop] = g_scanAddr; lens[nop] = clen; outs[nop] = chunk; nop++;
+        /* 坐标小块每轮都读；256KB 的扫描块每 4 轮才带一次，
+         * 这样坐标刷新可以跑到 40~60Hz，而大块扫描仍然被摊薄。 */
+        tick++;
+        bool doScan = ((tick % 6) == 0);
+        if (doScan) {
+            addrs[nop] = g_scanAddr; lens[nop] = clen; outs[nop] = chunk;
+            nop++;
+        }
 
         for (int i = 0; i < ne; i++) {
             addrs[nop] = eInst[i] + 0x390; lens[nop] = 12;
@@ -1184,21 +1678,467 @@ static DWORD WINAPI BoneThread(LPVOID)
             addrs[nop] = eInst[i] + 0x18C; lens[nop] = 8;
             outs[nop] = shBuf[i]; nop++;
         }
-        int base = nop;
-        for (int i = 0; i < pendN; i++) {
-            addrs[nop] = pendArr[i]; lens[nop] = BONE_STEPS * BONE_NB;
-            outs[nop] = arrBuf[i]; nop++;
+        int rmUsed = 0;
+        /* 回收长时间没出现的实体占位：否则实体一局内不断刷新会把表占满，
+         * 新实体分配不到状态 -> 拿不到渲染矩阵 -> 退回低频坐标
+         * （这正是「开局正常、打一会儿越来越慢」的成因）。 */
+        for (int k = 0; k < SHM_MAXENT; k++) {
+            if (rm[k].inst && (unsigned)tick - rm[k].lastTick > 400)
+                rm[k].inst = 0;
+        }
+        for (int i = 0; i < BONE_MAXPLAYER; i++) map[i] = nullptr;
+        for (int i = 0; i < ne; i++) {
+            RmEnt* e2 = nullptr;
+            for (int k = 0; k < SHM_MAXENT; k++) {
+                if (rm[k].inst == eInst[i]) {
+                    e2 = &rm[k];
+                    e2->lastTick = (unsigned)tick;
+                    break;
+                }
+            }
+            if (!e2) {
+                for (int k = 0; k < SHM_MAXENT; k++) {
+                    if (rm[k].inst == 0) {
+                        rm[k].inst = eInst[i];
+                        rm[k].ptr = 0;
+                        rm[k].slotIdx = -1;
+                        rm[k].anchor = 0;
+                        rm[k].hasAnchor = 0;
+                        rm[k].lastX = rm[k].lastY = rm[k].lastZ = 0.0f;
+                        rm[k].shmLastX = rm[k].shmLastY = rm[k].shmLastZ = 0.0f;
+                        rm[k].frozenTicks = 0;
+                        rm[k].slotPicked = 0;
+                        rm[k].lastTick = (unsigned)tick;
+                        e2 = &rm[k];
+                        break;
+                    }
+                }
+            }
+            map[i] = e2;
+            if (e2) rmUsed++;
         }
 
-        if (!DrvBatch(addrs, lens, nop, outs, got)) { Sleep(20); continue; }
+        /* ---------- 渲染矩阵坐标（照 KDU：每实体一个固定槽）----------
+         * KDU 的读链只有两跳：*(ent+0xF88) -> +off 读 48 字节 -> 平移 {m[3],m[7],m[11]}
+         * off 在开局定一次就固定，之后每轮只读它，不做每帧比较、不搞状态机。
+         * 这里同样：实体首次出现时把 9 个候选槽各读一次，选「离 shm 身体坐标最近」
+         * 的那个固定下来；此后每轮只读它。
+         */
+        /* ---- 每 120 tick 刷新一次实时 FOV ---- */
+        if ((tick % 20) == 0) {
+            if (!g_modBase) {
+                /* 驱动把模块基址写在 kmaplog 的 feed scan 行里 */
+                HANDLE hf = CreateFileA("C:\\ProgramData\\kmaplog.txt",
+                                        GENERIC_READ,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                        nullptr, OPEN_EXISTING,
+                                        FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (hf != INVALID_HANDLE_VALUE) {
+                    char buf[8192];
+                    DWORD got2 = 0;
+                    SetFilePointer(hf, -4000, nullptr, FILE_END);
+                    if (ReadFile(hf, buf, sizeof(buf) - 1, &got2, nullptr) && got2) {
+                        buf[got2] = 0;
+                        char* p2 = buf;
+                        char* lastMb = nullptr;
+                        while ((p2 = strstr(p2, "mb=0x")) != nullptr) {
+                            lastMb = p2 + 5;
+                            p2 += 5;
+                        }
+                        if (lastMb) g_modBase = _strtoui64(lastMb, nullptr, 16);
+                    }
+                    CloseHandle(hf);
+                }
+            }
+            if (g_modBase) {
+                if (!g_viewObj) {
+                    unsigned long long a2[1] = { g_modBase + 0x5269E40 };
+                    unsigned l2[1] = { 8 };
+                    BYTE* o2[1] = { (BYTE*)&g_viewObj };
+                    unsigned g2[1] = { 0 };
+                    if (DrvBatch(a2, l2, 1, o2, g2) && g2[0] >= 8) {
+                        if (g_viewObj < 0x10000ULL ||
+                            g_viewObj >= 0x0000800000000000ULL)
+                            g_viewObj = 0;
+                    }
+                }
+            }
+        }
 
-        ScanBlock(chunk, got[0], addrs[0]);
-        g_scanAddr += (clen > 0x2000 ? clen - 0x2000 : clen);
+        /* 单独收集物资实体，用于读物品 id */
+        unsigned long long lootInst[LOOT_MAX];
+        int nl = 0;
+        if (g_shm && !g_shmBad) {
+            unsigned cnt2 = g_shm->Count;
+            if (cnt2 > SHM_MAXENT) cnt2 = SHM_MAXENT;
+            for (unsigned i2 = 0; i2 < cnt2 && nl < LOOT_MAX; i2++) {
+                const SHM_ENT& e2 = g_shm->Ent[i2];
+                /* kind=1：地图道具，靠模型路径分类。
+                 * kind=0 且 hp<=0：疑似玩家死亡箱（保留 player 类名、血量 0、
+                 * 模型 pilot_medium_empty）。 */
+                if (e2.Kind != 1 && !(e2.Kind == 0 && e2.Hp <= 0)) continue;
+                lootInst[nl++] = e2.Inst;
+            }
+        }
 
+        int base = 0;
+        int tanIdx = -1;
+        int lootIdx = -1;
+        int modelIdx = -1;
+        {
+            int pBase = nop;
+            bool refreshPtr = false;
+            for (int i = 0; i < ne; i++) {
+                RmEnt* R = map[i];
+                if (!R || R->ptr == 0) { refreshPtr = true; break; }
+            }
+            if (refreshPtr) {
+                for (int i = 0; i < ne; i++) {
+                    addrs[nop] = eInst[i] + 0xF88;
+                    lens[nop] = 8;
+                    outs[nop] = ptrBuf[i];
+                    nop++;
+                }
+            }
+
+            int sBase = nop;
+            static int slotReq[256][9];   /* 实体 i 的槽 sl 对应的请求下标，-1=未请求 */
+            for (int i = 0; i < 256; i++)
+                for (int j = 0; j < 9; j++) slotReq[i][j] = -1;
+            for (int i = 0; i < ne; i++) {
+                RmEnt* R = map[i];
+                unsigned long long p2 = R ? R->ptr : 0;
+                bool okp = (p2 > 0x10000ULL && p2 < 0x0000800000000000ULL);
+                for (int sl = 0; sl < 9; sl++) {
+                    bool want = okp && (R->slotIdx < 0 || sl == R->slotIdx);
+                    if (!want) continue;
+                    /* 只发真实要读的槽；不往请求里塞 len=0 的空操作
+                     * （驱动的 MultiRead 遇到 len==0 会 break，后面整批丢）。 */
+                    slotReq[i][sl] = nop;
+                    addrs[nop] = p2 + kCand[sl];
+                    lens[nop] = 48;
+                    outs[nop] = pickBuf[i][sl];
+                    nop++;
+                }
+            }
+            int slotEnd = nop;   /* 槽位请求区结束下标（不要用 sBase + i*9 了） */
+
+            /* 物资：每轮读 id(4B) 与模型指针(8B) */
+            if (nl > 0) {
+                lootIdx = nop;
+                for (int k3 = 0; k3 < nl; k3++) {
+                    addrs[nop] = lootInst[k3] + 0x15D4;
+                    lens[nop] = 4;
+                    outs[nop] = (BYTE*)&lootBuf[k3];
+                    nop++;
+                }
+                modelIdx = nop;
+                for (int k3 = 0; k3 < nl; k3++) {
+                    addrs[nop] = lootInst[k3] + 0x30;
+                    lens[nop] = 8;
+                    outs[nop] = (BYTE*)&modelPtrBuf[k3];
+                    nop++;
+                }
+            }
+
+            /* 实时 FOV：每轮读一次（8 字节，成本可忽略），开镜过渡也能跟上 */
+            tanIdx = -1;
+            if (g_viewObj) {
+                tanIdx = nop;
+                addrs[nop] = g_viewObj + 0xD0;
+                lens[nop] = 8;
+                outs[nop] = tanBuf;
+                nop++;
+            }
+
+            /* 候选骨骼数组（每轮最多 4 份） */
+            base = nop;
+            for (int k2 = 0; k2 < pendN; k2++) {
+                addrs[nop] = pendArr[k2];
+                lens[nop] = BONE_STEPS * BONE_NB;
+                outs[nop] = arrBuf[k2];
+                nop++;
+            }
+
+            if (!DrvBatch(addrs, lens, nop, outs, got)) { Sleep(20); continue; }
+            {
+                DWORD nowR = GetTickCount();
+                if ((tick % 200) == 0) {
+                    unsigned long long p0 = 0;
+                    if (got[pBase] >= 8) memcpy(&p0, ptrBuf[0], 8);
+                    Log("rmdbg tick=%d ne=%d nop=%d refreshPtr=%d pBase=%d gotp0=%u ptr0=0x%llX "
+                        "slot0=%d",
+                        tick, ne, nop, (int)refreshPtr, pBase,
+                        pBase < nop ? got[pBase] : 0u, p0,
+                        map[0] ? map[0]->slotIdx : -9);
+                }
+                /* 指针缓存 */
+                if (refreshPtr) {
+                    for (int i = 0; i < ne; i++) {
+                        RmEnt* R = map[i];
+                        if (!R) continue;
+                        if (got[pBase + i] >= 8) {
+                            unsigned long long q;
+                            memcpy(&q, ptrBuf[i], 8);
+                            R->ptr = (q > 0x10000ULL &&
+                                      q < 0x0000800000000000ULL) ? q : 0;
+                        }
+                    }
+                }
+                for (int i = 0; i < ne; i++) {
+                    RmEnt* R = map[i];
+                    if (!R) continue;
+                    if (R->ptr == 0) continue;
+
+                    float bx = 0, by = 0, bz = 0;
+                    int   pick = -1;
+
+                    if (R->slotIdx < 0) {
+                        /* 首次定型：9 个候选里选离 shm 最近的 */
+                        float bestD = 1e9f;
+                        for (int sl = 0; sl < 9; sl++) {
+                            if ((slotReq[i][sl] >= 0 ? got[slotReq[i][sl]] : 0u) < 48) continue;
+                            float f[12];
+                            memcpy(f, pickBuf[i][sl], 48);
+                            float n0 = sqrtf(f[0]*f[0] + f[1]*f[1] + f[2]*f[2]);
+                            float n1 = sqrtf(f[4]*f[4] + f[5]*f[5] + f[6]*f[6]);
+                            if (n0 < 0.85f || n0 > 1.15f ||
+                                n1 < 0.85f || n1 > 1.15f) continue;
+                            float x = f[3], y = f[7], z = f[11];
+                            if (!(x == x && y == y && z == z)) continue;
+                            if (fabsf(x) > 40000.0f || fabsf(y) > 40000.0f ||
+                                fabsf(z) > 8000.0f) continue;
+                            if (fabsf(x) < 1.0f && fabsf(y) < 1.0f) continue;
+                            float ddx = x - eX[i], ddy = y - eY[i];
+                            float d2 = ddx * ddx + ddy * ddy;
+                            if (d2 < bestD) { bestD = d2; pick = sl; bx = x; by = y; bz = z; }
+                        }
+                        if (pick < 0 || bestD > 800.0f * 800.0f) {
+                            InterlockedIncrement(&g_rmMiss);
+                            continue;
+                        }
+                        R->slotIdx = pick;
+                    } else {
+                        /* 已定型：只看这一个槽；但若连续多轮平移不变，
+                         * 视为视锥剔除/槽位失效 → 重新扫 9 槽挑一个好槽。 */
+                        bool needReselect = false;
+                        /* 冻结判据：只有「矩阵不动」而「shm 坐标在动」才算
+                         * 视锥剔除/槽位失效；shm 也不动 = 实体本来静止，不重选。 */
+                        bool shmMoving = (fabsf(eX[i] - R->shmLastX) > 0.05f ||
+                                          fabsf(eY[i] - R->shmLastY) > 0.05f ||
+                                          fabsf(eZ[i] - R->shmLastZ) > 0.05f);
+                        R->shmLastX = eX[i]; R->shmLastY = eY[i]; R->shmLastZ = eZ[i];
+                        if ((slotReq[i][R->slotIdx] >= 0 ? got[slotReq[i][R->slotIdx]] : 0u) < 48) {
+                            needReselect = true;
+                        } else {
+                            float f[12];
+                            memcpy(f, pickBuf[i][R->slotIdx], 48);
+                            bx = f[3]; by = f[7]; bz = f[11];
+                            if (!(bx == bx && by == by && bz == bz)) {
+                                needReselect = true;
+                            } else if (fabsf(bx) > 40000.0f || fabsf(by) > 40000.0f ||
+                                       fabsf(bz) > 8000.0f) {
+                                needReselect = true;
+                            } else if (fabsf(bx) < 1.0f && fabsf(by) < 1.0f) {
+                                needReselect = true;
+                            } else {
+                                /* 冻结检测：平移有没有变（阈值 0.01） */
+                                float dx = bx - R->lastX;
+                                float dy = by - R->lastY;
+                                float dz = bz - R->lastZ;
+                                if (dx * dx + dy * dy + dz * dz < 0.01f) {
+                                    R->frozenTicks++;
+                                } else {
+                                    R->frozenTicks = 0;
+                                }
+                                R->lastX = bx; R->lastY = by; R->lastZ = bz;
+                                /* 连续 30 轮 (~0.5s) 矩阵不动 且 shm 在动 → 冻结 */
+                                if (R->frozenTicks >= 30 && shmMoving) {
+                                    needReselect = true;
+                                }
+                            }
+                        }
+
+                        if (needReselect) {
+                            /* 候选里选：合法矩阵 + 离 shm 最近 */
+                            float bestD = 1e9f;
+                            int  pick2 = -1;
+                            float b2x = 0, b2y = 0, b2z = 0;
+                            for (int sl = 0; sl < 9; sl++) {
+                                if ((slotReq[i][sl] >= 0 ? got[slotReq[i][sl]] : 0u) < 48) continue;
+                                float f[12];
+                                memcpy(f, pickBuf[i][sl], 48);
+                                float n0 = sqrtf(f[0]*f[0] + f[1]*f[1] + f[2]*f[2]);
+                                float n1 = sqrtf(f[4]*f[4] + f[5]*f[5] + f[6]*f[6]);
+                                if (n0 < 0.85f || n0 > 1.15f ||
+                                    n1 < 0.85f || n1 > 1.15f) continue;
+                                float x = f[3], y = f[7], z = f[11];
+                                if (!(x == x && y == y && z == z)) continue;
+                                if (fabsf(x) > 40000.0f || fabsf(y) > 40000.0f ||
+                                    fabsf(z) > 8000.0f) continue;
+                                if (fabsf(x) < 1.0f && fabsf(y) < 1.0f) continue;
+                                float ddx = x - eX[i], ddy = y - eY[i];
+                                float d2 = ddx * ddx + ddy * ddy;
+                                if (d2 < bestD) { bestD = d2; pick2 = sl;
+                                                  b2x = x; b2y = y; b2z = z; }
+                            }
+                            if (pick2 < 0 || bestD > 800.0f * 800.0f) {
+                                InterlockedIncrement(&g_rmMiss);
+                                continue;
+                            }
+                            R->slotIdx = pick2;
+                            R->frozenTicks = 0;
+                            R->lastX = b2x; R->lastY = b2y; R->lastZ = b2z;
+                            bx = b2x; by = b2y; bz = b2z;
+                            InterlockedIncrement(&g_rmReselect);
+                        } else {
+                            /* 仍然用当前槽的值（已在上面读出） */
+                        }
+                    }
+
+                    /* 锚点：矩阵原点是模型根，比脚底高 40~50 单位，用 shm 的 z 校正 */
+                    float dzA = eZ[i] - bz;
+                    if (fabsf(dzA) < 200.0f) {
+                        if (R->hasAnchor) R->anchor = R->anchor * 0.9f + dzA * 0.1f;
+                        else { R->anchor = dzA; R->hasAnchor = 1; }
+                    }
+                    float zOut = bz + (R->hasAnchor ? R->anchor : 0.0f);
+
+                    int slot = -1;
+                    for (int k = 0; k < SHM_MAXENT; k++) {
+                        if (g_arenaPos[k].valid && g_arenaPos[k].inst == eInst[i]) {
+                            slot = k; break;
+                        }
+                    }
+                    if (slot < 0) {
+                        slot = g_arenaNext;
+                        g_arenaNext = (g_arenaNext + 1) % SHM_MAXENT;
+                    }
+                    /* 先取旧值与旧时刻，算出速度（用于外推） */
+                    float ovx = 0, ovy = 0, ovz = 0;
+                    DWORD oldT = 0;
+                    {
+                        AcquireSRWLockShared(&g_arenaLock);
+                        if (g_arenaPos[slot].valid &&
+                            g_arenaPos[slot].inst == eInst[i]) {
+                            oldT = g_arenaPos[slot].tMs;
+                            if (nowR > oldT) {
+                                float dt = (float)(nowR - oldT) / 1000.0f;
+                                if (dt > 0.004f && dt < 0.5f) {
+                                    float k = 1.0f / dt;
+                                    float nx = (bx - g_arenaPos[slot].x) * k;
+                                    float ny = (by - g_arenaPos[slot].y) * k;
+                                    float nz = (zOut - g_arenaPos[slot].z) * k;
+                                    /* 限幅：避免瞬移造成速度爆炸（>1200 单位/秒 视为无效） */
+                                    if (nx * nx + ny * ny < 1200.0f * 1200.0f) {
+                                        /* EMA 平滑：单次采样噪声会让框微抖 */
+                                        static float evx = 0, evy = 0, evz = 0;
+                                        static unsigned long long eInst2 = 0;
+                                        if (eInst2 != eInst[i]) {
+                                            eInst2 = eInst[i];
+                                            evx = nx; evy = ny; evz = nz;
+                                        } else {
+                                            evx = evx * 0.6f + nx * 0.4f;
+                                            evy = evy * 0.6f + ny * 0.4f;
+                                            evz = evz * 0.6f + nz * 0.4f;
+                                        }
+                                        ovx = evx; ovy = evy; ovz = evz;
+                                    }
+                                }
+                            }
+                        }
+                        ReleaseSRWLockShared(&g_arenaLock);
+                    }
+
+                    AcquireSRWLockExclusive(&g_arenaLock);
+                    g_arenaPos[slot].inst = eInst[i];
+                    g_arenaPos[slot].x = bx;
+                    g_arenaPos[slot].y = by;
+                    g_arenaPos[slot].z = zOut;
+                    g_arenaPos[slot].vx = ovx;
+                    g_arenaPos[slot].vy = ovy;
+                    g_arenaPos[slot].vz = ovz;
+                    g_arenaPos[slot].tMs = nowR;
+                    g_arenaPos[slot].valid = 1;
+                    ReleaseSRWLockExclusive(&g_arenaLock);
+                    InterlockedIncrement(&g_arenaHits);
+                    InterlockedIncrement(&g_rmOk);
+                }
+            }
+        }
+
+        if (lootIdx >= 0) {
+            DWORD nowL = GetTickCount();
+            for (int k3 = 0; k3 < nl && k3 < LOOT_MAX; k3++) {
+                if (got[lootIdx + k3] < 4) continue;
+                int slot = -1;
+                for (int q = 0; q < LOOT_MAX; q++) {
+                    if (g_lootId[q].valid && g_lootId[q].inst == lootInst[k3]) {
+                        slot = q; break;
+                    }
+                }
+                if (slot < 0) {
+                    slot = g_lootNext;
+                    g_lootNext = (g_lootNext + 1) % LOOT_MAX;
+                }
+                g_lootId[slot].inst = lootInst[k3];
+                g_lootId[slot].id = lootBuf[k3];
+                g_lootId[slot].tMs = nowL;
+                g_lootId[slot].valid = 1;
+
+                /* 模型分类：缓存命中直接用；新指针同步读一次路径 */
+                g_lootId[slot].cls = 0;
+                if (modelIdx >= 0 && got[modelIdx + k3] >= 8) {
+                    unsigned long long mp = modelPtrBuf[k3];
+                    if (mp > 0x10000ULL && mp < 0x0000800000000000ULL) {
+                        int need = 0;
+                        int c = ModelClassOf(mp, &need);
+                        if (c == 0 && need) {
+                            char path[96];
+                            RtlZeroMemory(path, sizeof(path));
+                            unsigned long long a4[1] = { mp };
+                            unsigned l4[1] = { 95 };
+                            BYTE* o4[1] = { (BYTE*)path };
+                            unsigned g4[1] = { 0 };
+                            if (DrvBatch(a4, l4, 1, o4, g4) && g4[0] > 0) {
+                                path[g4[0] < 95 ? g4[0] : 95] = 0;
+                                for (int z3 = 0; z3 < 95 && path[z3]; z3++)
+                                    if (path[z3] < 32 || path[z3] > 126)
+                                        path[z3] = 0;
+                                c = ClassifyModelPath(path);
+                                ModelClassAdd(mp, c);
+                            }
+                        }
+                        g_lootId[slot].cls = c;
+                    }
+                }
+            }
+            g_lootN = nl;
+            g_lootGathered = nl;
+            {
+                LONG c1 = 0;
+                for (int q = 0; q < LOOT_MAX; q++)
+                    if (g_lootId[q].valid && g_lootId[q].cls == 1) c1++;
+                g_lootCls1 = c1;
+            }
+        }
+
+        if (tanIdx >= 0 && got[tanIdx] >= 8) {
+            float tv;
+            memcpy(&tv, tanBuf, 4);
+            if (tv > 0.05f && tv < 8.0f) {
+                LONG bits;
+                memcpy(&bits, &tv, 4);
+                g_tanHRaw = bits;
+                g_tanHTick = (LONG)GetTickCount();
+            }
+        }
+
+        int b0 = doScan ? 1 : 0;
         float eyaw[BONE_MAXPLAYER];
         for (int i = 0; i < ne; i++) {
             eyaw[i] = -1.0f;
-            if (got[1 + i * 2] >= 12) {
+            if (got[b0 + i * 2] >= 12) {
                 float v[3];
                 memcpy(v, yawBuf[i], 12);
                 if (v[1] == v[1] && fabsf(v[1]) < 1e4f) eyaw[i] = v[1];
@@ -1217,7 +2157,7 @@ static DWORD WINAPI BoneThread(LPVOID)
             o.radius = 0.0f;
             o.shield = 0;
             o.shieldMax = 0;
-            if (got[2 + i * 2] >= 8) memcpy(&o.shield, shBuf[i], 8);
+            if (got[b0 + 1 + i * 2] >= 8) memcpy(&o.shield, shBuf[i], 8);
         }
 
         for (int k = 0; k < pendN; k++) {
@@ -1305,11 +2245,20 @@ static DWORD WINAPI BoneThread(LPVOID)
                     if (age < 5ULL) agentRunning = true;
                 }
             }
-            DWORD wait = 60;
-            if (!g_boneScan) wait = 400;
-            else if (aiming) wait = 200;
-            else if (agentRunning) wait = 200;
-            Sleep(wait);
+            /* 坐标采样要追上游戏的帧率：游戏 60~140fps，64 帧/秒会漏掉一半。
+             * 非扫描轮不做睡眠（只靠 IOCTL 自身节流），扫描轮让出一点。 */
+            DWORD wait = doScan ? 24 : 1;
+            if (!g_boneScan) wait = 200;
+            else if (aiming) wait = 60;
+            else if (agentRunning) wait = 80;
+            /* 非扫描轮用 Sleep(0) 让出时间片（不真正睡觉），把采样率从
+             * ~110Hz（Sleep(1) 的定时器粒度）提到 200Hz+，渲染帧也能跟上。
+             * 扫描轮/延迟档仍然 Sleep，避免 CPU 打满。 */
+            if (!doScan && !aiming && !agentRunning && g_boneScan) {
+                Sleep(0);
+            } else {
+                Sleep(wait);
+            }
         }
         {
             static DWORD lastHb = 0;
@@ -1317,12 +2266,14 @@ static DWORD WINAPI BoneThread(LPVOID)
             if (now - lastHb > 3000) {
                 lastHb = now;
                 Log("bone arr=%ld pend=%d scan=0x%llX win=%d out=%d "
-                    "i0=0x%llX v=%d sh=%d/%d",
+                    "i0=0x%llX v=%d sh=%d/%d rm=%ld miss=%ld",
                     g_boneArrN, pendN, g_scanAddr, g_scanWin, no,
                     no > 0 ? out[0].inst : 0ULL,
                     no > 0 ? (int)out[0].valid : -1,
                     no > 0 ? out[0].shield : -1,
-                    no > 0 ? out[0].shieldMax : -1);
+                    no > 0 ? out[0].shieldMax : -1,
+                    (long)InterlockedExchange(&g_rmOk, 0),
+                    (long)InterlockedExchange(&g_rmMiss, 0));
             }
         }
         Sleep(1);
@@ -1703,6 +2654,7 @@ static void DrawFrame()
         }
         ImGui::Render();
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        DwmFlush();          /* 与桌面合成器同节拍，消除分层窗口的合成抖动 */
         g_sc->Present(0, 0);
         return;
     }
@@ -2054,6 +3006,7 @@ static void DrawFrame()
         ImGui::Checkbox("高抛雷预览(悬浮)", &g_nadePreview);
         ImGui::Checkbox("高抛雷自动抬角", &g_nadeAuto);
         ImGui::Checkbox("内置骨骼扫描", &g_boneScan);
+        ImGui::Checkbox("权威坐标(arena)", &g_arenaOn);
         ImGui::TextDisabled("瞄准建议交给 nade-agent.cmd（原版流程），");
         ImGui::TextDisabled("两边同时开会互相抢驱动，表现为卡顿");
         ImGui::Text("手雷参数（按当前版本标定）");
@@ -2075,6 +3028,7 @@ static void DrawFrame()
         ImGui::SliderFloat("物资距离", &g_maxLoot, 20.0f, 300.0f, "%.0fm");
         ImGui::SliderFloat("线宽", &g_thick, 0.5f, 4.0f, "%.1f");
         ImGui::SliderInt("帧率上限", &g_fpsCap, 30, 240);
+        ImGui::Checkbox("提前量自适应", &g_leadAuto);
         ImGui::SliderFloat("提前量(秒)", &g_lead, 0.0f, 0.60f, "%.3f");
         ImGui::Separator();
         ImGui::Text("INSERT 菜单  F1 调试  END 退出");
@@ -2083,6 +3037,7 @@ static void DrawFrame()
 
     ImGui::Render();
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    DwmFlush();          /* 与桌面合成器同节拍 */
     g_sc->Present(0, 0);
 }
 

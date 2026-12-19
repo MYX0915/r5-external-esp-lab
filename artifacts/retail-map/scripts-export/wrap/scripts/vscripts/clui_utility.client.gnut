@@ -1,0 +1,879 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+untyped
+globalize_all_functions
+
+global enum eStreamMode
+{
+	DISABLED,
+	KILLER,
+	ALL,
+}
+
+
+global enum eUIDrawStage
+{
+	WORLD = RUI_DRAW_WORLD,
+	VIEW_MODEL = RUI_DRAW_VIEW_MODEL,
+	COCKPIT = RUI_DRAW_COCKPIT,
+	HUD = RUI_DRAW_HUD,
+	POSTEFFECTS = RUI_DRAW_POSTEFFECTS,
+}
+
+
+global enum eMenuState
+{
+	NOT_IN_MENU,
+	IN_MENU,
+	IN_DIALOG,
+}
+
+global enum eFakeMenuState
+{
+	NOT_IN_FAKE_MENU,
+	IN_FAKE_MENU
+}
+
+
+global enum ePinCorners
+{
+	TOP_LEFT,
+	TOP_RIGHT,
+	BOTTOM_LEFT,
+	BOTTOM_RIGHT,
+	TOP,
+	RIGHT,
+	BOTTOM,
+	LEFT,
+	CENTER,
+	COUNT
+}
+
+global const table< int, vector > PIN_CORNER_COORDINATES =
+{
+	[ePinCorners.TOP_LEFT] 		= <0.0, 0.0, 0.0>,
+	[ePinCorners.TOP] 			= <0.5, 0.0, 0.0>,
+	[ePinCorners.TOP_RIGHT] 	= <1.0, 0.0, 0.0>,
+	[ePinCorners.LEFT] 			= <0.0, 0.5, 0.0>,
+	[ePinCorners.CENTER] 		= <0.5, 0.5, 0.0>,
+	[ePinCorners.RIGHT] 		= <1.0, 0.5, 0.0>,
+	[ePinCorners.BOTTOM_LEFT] 	= <0.0, 1.0, 0.0>,
+	[ePinCorners.BOTTOM] 		= <0.5, 1.0, 0.0>,
+	[ePinCorners.BOTTOM_RIGHT] 	= <1.0, 1.0, 0.0>
+}
+
+global struct RuiPin
+{
+	int selfPinCorner = ePinCorners.TOP_LEFT
+	int siblingPinCorner = ePinCorners.TOP_LEFT
+
+	vector pinOffset = <0, 0, 0>
+}
+
+struct
+{
+	int hud_setting_accessibleChatCache
+
+#if DEV
+		var devSpawnedRui
+#endif
+} file
+
+#if DEV
+void function MakeRui( string ruiName )
+{
+	if ( file.devSpawnedRui != null )
+	{
+		RuiDestroyIfAlive( file.devSpawnedRui )
+		file.devSpawnedRui = null
+	}
+
+	if ( ruiName.len() == 0 )
+		return
+
+	
+	if ( ruiName.slice( 0, 3 ) != "ui/" )
+	{
+		ruiName = "ui/" + ruiName
+	}
+
+	if ( !ruiName.endswith( ".rpak" ) )
+	{
+		ruiName = ruiName + ".rpak"
+	}
+
+	asset ruiAsset = CastStringToAsset( ruiName )
+	file.devSpawnedRui = CreateFullscreenPostFXRui( ruiAsset, RUI_SORT_SCREENFADE + 100 )
+
+	
+	bool ruiLiveIsOpen = GetConVarBool( "rui_live" )
+	if ( ruiLiveIsOpen )
+	{
+		ClientCommand( format( "rui_live_select %s", ruiName ) )
+	}
+}
+#endif
+
+ToolTipData function CreateSimpleToolTip( string titleText, string descText, string actionHint1 = "", string actionHint2 = "", string actionHint3 = "", string actionHint4 = "" )
+{
+	ToolTipData toolTipData
+	toolTipData.titleText = titleText
+	toolTipData.descText = descText
+	toolTipData.actionHint1 = actionHint1
+	toolTipData.actionHint2 = actionHint2
+	toolTipData.actionHint3 = actionHint3
+	toolTipData.actionHint4 = actionHint4
+
+	return toolTipData
+}
+
+bool function PointInBounds( vector point, UIPos pos, UISize size )
+{
+	if ( point.x < pos.x )
+		return false
+	if ( point.y < pos.y )
+		return false
+	if ( point.x > pos.x + size.width )
+		return false
+	if ( point.y > pos.y + size.height )
+		return false
+
+	return true
+}
+
+
+UIPos function REPLACEHud_GetPos( var panel )
+{
+	var untypedPos = Hud_GetPos( panel )
+
+	UIPos pos
+	pos.x = expect int( untypedPos[0] )
+	pos.y = expect int( untypedPos[1] )
+
+	return pos
+}
+
+
+UIPos function REPLACEHud_GetAbsPos( var panel )
+{
+	var untypedPos = Hud_GetAbsPos( panel )
+
+	UIPos pos
+	pos.x = expect int( untypedPos[0] )
+	pos.y = expect int( untypedPos[1] )
+
+	return pos
+}
+
+
+UIPos function REPLACEHud_GetBasePos( var panel )
+{
+	var untypedPos = Hud_GetBasePos( panel )
+
+	UIPos pos
+	pos.x = expect int( untypedPos[0] )
+	pos.y = expect int( untypedPos[1] )
+
+	return pos
+}
+
+
+UISize function REPLACEHud_GetSize( var panel )
+{
+	var untypedSize = Hud_GetSize( panel )
+
+	UISize size
+	size.width = expect int( untypedSize[0] )
+	size.height = expect int( untypedSize[1] )
+
+	return size
+}
+
+UIPos function REPLACEHud_GetParentRelativePos( var panel )
+{
+	var untypedPos = Hud_GetParentRelativePos( panel )
+
+	UIPos pos
+	pos.x = expect int( untypedPos[0] )
+	pos.y = expect int( untypedPos[1] )
+
+	return pos
+}
+
+UISize function GetScreenSize()
+{
+#if HEADLESS_PROG
+	UISize size
+	size.width = 1920
+	size.height = 1080
+	return size
+#else
+
+
+
+		array screenSize = expect array( Hud.GetScreenSize() )
+
+		UISize size
+		size.width = expect int( screenSize[0] )
+		size.height = expect int( screenSize[1] )
+
+		return size
+
+#endif
+}
+
+UIScaleFactor function GetContentScaleFactor( var panel )
+{
+#if HEADLESS_PROG
+	UIScaleFactor scaleFactor
+	scaleFactor.x = 1
+	scaleFactor.y = 1
+#else
+	UISize size
+	float heightBasis = 1080.0
+
+
+
+
+		array screenSize = expect array( panel.GetScreenSize() )
+		size.width = expect int( screenSize[0] )
+		size.height = expect int( screenSize[1] )
+
+
+	float aspectRatio = size.width / float( size.height )
+
+	UIScaleFactor scaleFactor
+	scaleFactor.x = size.width / (heightBasis * aspectRatio)
+	scaleFactor.y = size.height / heightBasis
+#endif
+	return scaleFactor
+}
+
+UIScaleFactor function GetContentFixedScaleFactor( var panel )
+{
+#if HEADLESS_PROG
+	UIScaleFactor scaleFactor
+	scaleFactor.x = 1
+	scaleFactor.y = 1
+#else
+	UISize size
+	float vwidth  = 1920
+	float vheight = 1080
+
+
+
+
+		array screenSize = expect array( panel.GetScreenSize() )
+		size.width = expect int( screenSize[0] )
+		size.height = expect int ( screenSize[1] )
+
+
+	float rx = size.width / vwidth
+	float ry = size.height / vheight
+
+	UIScaleFactor scaleFactor
+	if ( rx < ry )
+	{
+		scaleFactor.x = rx
+		scaleFactor.y = rx
+	}
+	else
+	{
+		scaleFactor.x = ry
+		scaleFactor.y = ry
+	}
+#endif
+	return scaleFactor
+}
+
+UIScaleFactor function GetScaleFactorFromScreenSize()
+{
+	float heightBasis = 1080.0
+	UISize size = GetScreenSize()
+	float aspectRatio = size.width / float( size.height )
+
+	UIScaleFactor scaleFactor
+	scaleFactor.x = size.width / (heightBasis * aspectRatio)
+	scaleFactor.y = size.height / heightBasis
+
+	return scaleFactor
+}
+
+vector function ScalePixelsForScreenSize( vector sizeInPixels )
+{
+	UIScaleFactor scalars = GetScaleFactorFromScreenSize()
+	return < sizeInPixels.x * scalars.x, sizeInPixels.y * scalars.y, 0 >
+}
+
+vector function PixelsToScreenFrac( vector sizeInPixels )
+{
+	UISize screenSize 	= GetScreenSize()
+	return < sizeInPixels.x / screenSize.width, sizeInPixels.y / screenSize.height, 0.0 >
+}
+
+vector function ScreenFracToPixels( vector screenFrac )
+{
+	UISize screenSize 	= GetScreenSize()
+	return < screenFrac.x * screenSize.width, screenFrac.y * screenSize.height, 0.0 >
+}
+
+vector function Hud_GetPinCoordinatesOfElement( var hudElement )
+{
+	return Hud_GetPinCoordinatesForCorner( Hud_GetPinCornerToSibling( hudElement ) )
+}
+
+
+vector function Hud_RotatePinCoordinates( vector pinCoordinates, float rotation )
+{
+	
+	if ( rotation == 0.0 || rotation == 1.0 )
+		return pinCoordinates
+
+	float theta_radians = ( rotation * 360.0 ) * DEG_TO_RAD
+	float cos_theta = cos( theta_radians )
+	float sin_theta = sin( theta_radians )
+
+	vector centeredPin = < pinCoordinates.x - 0.5, pinCoordinates.y - 0.5, 0>
+
+	float x = ( cos_theta * centeredPin.x ) + ( -sin_theta * centeredPin.y ) + 0.5
+	float y = ( sin_theta * centeredPin.x ) + ( cos_theta * centeredPin.y ) + 0.5
+
+	
+	if ( fabs( x ) < FLT_EPSILON ) x = 0
+	else if ( fabs( x - 1 ) < FLT_EPSILON ) x = 1
+	else if ( fabs( x - 0.5 ) < FLT_EPSILON ) x = 0.5
+
+	if ( fabs( y ) < FLT_EPSILON ) y = 0
+	else if ( fabs( y - 1 ) < FLT_EPSILON ) y = 1
+	else if ( fabs( y - 0.5 ) < FLT_EPSILON ) y = 0.5
+
+	return < x, y, 0 >
+}
+
+
+vector function Hud_GetPinCoordinatesForCorner( int pinCorner )
+{
+	Assert( pinCorner in PIN_CORNER_COORDINATES, format( "Unable to get coordinates for invalid pin corner index of %s", string( pinCorner ) ) )
+	return PIN_CORNER_COORDINATES[ pinCorner ]
+}
+
+
+bool function ButtonIsBoundToAction( int buttonID, string actionSubString )
+{
+	string binding = GetEffectiveButtonBinding( buttonID )
+	if ( binding.tolower().find_olduntyped( actionSubString.tolower() ) != null )
+		return true
+
+	return false
+}
+
+bool function ButtonIsBoundToHoldAction( int buttonID, string actionSubString )
+{
+	string binding = GetEffectiveButtonHoldBinding( buttonID )
+	if ( binding.tolower().find_olduntyped( actionSubString.tolower() ) != null )
+		return true
+
+	return false
+}
+
+bool function ButtonIsBoundToPing( int buttonID )
+{
+	return ButtonIsBoundToAction( buttonID, "+ping" )
+}
+
+int function SortByScriptId( var a, var b )
+{
+	int aId = int( Hud_GetScriptID( a ) )
+	int bId = int( Hud_GetScriptID( b ) )
+	if ( aId > bId )
+		return 1
+	else if ( bId > aId )
+		return -1
+
+	return 0
+}
+
+
+void function UpdateAccessibilityChatHintEnabledCache()
+{
+	file.hud_setting_accessibleChatCache = GetConVarInt( "hud_setting_accessibleChat" )
+}
+
+
+bool function IsAccessibilityChatHintEnabled()
+{
+
+		return file.hud_setting_accessibleChatCache == 1 || file.hud_setting_accessibleChatCache == 3
+
+
+
+
+}
+
+bool function IsAccessibilityChatToSpeech()
+{
+	if ( !IsAccessibilityAvailable() )
+		return false
+
+	return GetConVarInt( "speechtotext_enabled" ) > 0
+}
+
+bool function IsAccessibilityAvailable()
+{
+
+
+
+
+
+	return true
+}
+
+int function GetStreamerMode()
+{
+	return GetConVarInt( "hud_setting_streamerMode" )
+}
+
+bool function DisplayKillerName()
+{
+	return GetStreamerMode() < eStreamMode.KILLER
+}
+
+bool function DisplayObituaryName()
+{
+	return GetStreamerMode() < eStreamMode.ALL
+}
+
+bool function DisplayHopupPopup()
+{
+	bool forceHidePopup = GetCurrentPlaylistVarBool( "hud_hide_hopuppopup", false )
+	return !forceHidePopup && GetConVarBool( "hud_setting_showHopUpPopUp" )
+}
+
+bool function IsNetGraphEnabled()
+{
+	return GetConVarInt( "net_netGraph2" ) > 0
+}
+
+bool function IsAnonymousModeEnabled()
+{
+	return GetConVarInt( "hud_setting_anonymousMode" ) > 0
+}
+
+vector function GetKeyColor( int colorID, int optionalParam = 0 )
+{
+	Assert( optionalParam >= 0, "optionalParam must not be negative" )
+	return ColorPalette_GetColorFromID( colorID + optionalParam )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+bool function CanSendFriendRequest( entity player )
+{
+	if ( !GetCurrentPlaylistVarBool( "enable_squad_friend_invite", true ) )
+		return false
+
+	return true
+}
+
+bool function CanInviteSquadMate( string uid )
+{
+	if ( !GetCurrentPlaylistVarBool( "enable_squad_invite", true ) )
+		return false
+
+	if ( IsInMyParty( uid ) )
+		return false
+
+	if ( GetParty().numFreeSlots == 0 )
+		return false
+
+	return true
+}
+
+bool function IsInMyParty( string uid )
+{
+	Party party = GetParty()
+	foreach ( p in party.members )
+	{
+		if ( p.uid == uid )
+			return true
+	}
+	return false
+}
+
+bool function IsMyPartyMatchmaking()
+{
+	bool isMyPartyMatchmaking = false
+	if ( AmIPartyLeader() )
+		isMyPartyMatchmaking = AreWeMatchmaking()
+	else
+		isMyPartyMatchmaking = ( GetMyMatchmakingStatus() != "" )
+
+	return isMyPartyMatchmaking
+}
+
+void functionref( bool success ) MenuExtendedUse_callback = null
+void function StartMenuExtendedUse( var focusElem, var holdToUseElem, float duration, bool requireControllerFocus, bool isAltAction, void functionref( bool success ) callback,
+		string loopSound = "survival_titan_linking_loop", string successSound = "ui_menu_store_purchase_success" )
+{
+	
+	if ( MenuExtendedUse_callback != null )
+		return
+
+	MenuExtendedUse_callback = callback
+
+
+
+
+		RunUIScript( "_ClientToUI_MenuExtendedUseBegin", focusElem, holdToUseElem, duration, loopSound, successSound, requireControllerFocus, isAltAction )
+
+}
+
+
+
+
+
+
+
+
+
+void function _UIToClient_MenuExtendedUseEnded( bool success )
+{
+	Assert( MenuExtendedUse_callback != null )
+	MenuExtendedUse_callback( success )
+	MenuExtendedUse_callback = null
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+float function GetScreenScaleFrac()
+{
+	UISize screenSize = GetScreenSize()
+	float screenSizeXFrac =  screenSize.width / 1920.0
+	float screenSizeYFrac =  screenSize.height / 1080.0
+	return min(screenSizeXFrac, screenSizeYFrac)
+}
+
+float function GetNearestAspectRatio( int width, int height )
+{
+	float aspectRatio = width / float( height )
+
+	if ( fabs( ASPECT_RATIO_16_BY_10 - aspectRatio ) < 0.1 )
+		return aspectRatio
+	else if ( fabs( ASPECT_RATIO_16_BY_9 - aspectRatio ) < 0.1 )
+		return aspectRatio
+	else if ( fabs( ASPECT_RATIO_21_BY_9 - aspectRatio ) < 0.1 )
+		return aspectRatio 
+	else if ( fabs( (16.0 * 3 / 9.0) - aspectRatio ) < 0.1 )
+		return ASPECT_RATIO_16_BY_9
+	else if ( fabs( (16.0 * 3 / 10.0) - aspectRatio ) < 0.1 )
+		return ASPECT_RATIO_16_BY_10
+
+	return aspectRatio
+}
+
+vector function GetAspectRatioNormalized( vector originalSize )
+{
+	
+	if ( originalSize.x == 0 || originalSize.y == 0 )
+		return <1.0, 1.0, 0.0>
+
+	float aspectRatio = originalSize.x / originalSize.y
+	if ( aspectRatio - 1.0 < FLT_EPSILON )
+	{
+		return <1.0, aspectRatio, 0.0>
+	}
+	else
+	{
+		return <originalSize.y / originalSize.x, 1.0, 0.0>
+	}
+
+	unreachable
+}
+
+vector function GetAspectRatioBase1( vector originalSize )
+{
+	
+	if ( originalSize.x == 0 || originalSize.y == 0 )
+		return <1.0, 1.0, 0.0>
+
+	float aspectRatio = originalSize.x / originalSize.y
+	if ( aspectRatio - 1.0 < FLT_EPSILON )
+	{
+		return <1.0, originalSize.y / originalSize.x, 0.0>
+	}
+	else
+	{
+		return <aspectRatio, 1.0, 0.0>
+	}
+
+	unreachable
+}
+
+bool function IsUserOnSamePlatform( string hardware )
+{
+
+
+
+
+		entity player = GetLocalClientPlayer()
+		return IsValid( player ) ? hardware == player.GetHardwareName() : false
+
+}
+
+bool function IsUserOnSamePlatformID( int hardwareID )
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		entity player = GetLocalClientPlayer()
+		if( !IsValid( player ) )
+		{
+			return false
+		}
+		int localPlayerHardwareID = GetHardwareFromName( player.GetHardwareName() )
+		if( ( hardwareID == HARDWARE_PS4 || hardwareID == HARDWARE_PS5 ) && (localPlayerHardwareID == HARDWARE_PS4 || localPlayerHardwareID == HARDWARE_PS5) )
+		{
+			return true
+		}
+		else if( ( hardwareID == HARDWARE_XBOXONE || hardwareID == HARDWARE_XB5 ) && (localPlayerHardwareID == HARDWARE_XBOXONE || localPlayerHardwareID == HARDWARE_XB5) )
+		{
+			return true
+		}
+		else
+		{
+			return IsValid( player ) ? hardwareID == GetHardwareFromName( player.GetHardwareName() ) : false
+		}
+		return false
+
+}
+
+bool function CrossplayUserOptIn()
+{
+	return IsUserOptedInToCrossPlay() && CrossplayEnabled()
+}
+
+
+bool function CrossplayEnabled()
+{
+	return GetConVarInt( "crossPlay_enabled" ) != 0
+}
+
+string function PlatformIDToIconString( int platformID )
+{
+	if ( IsUserOnSamePlatformID( platformID ) )
+	{
+		switch ( platformID )
+		{
+			case HARDWARE_PC:
+			case HARDWARE_PC_STEAM:
+				return Localize( "#CROSSPLAY_ICON_PC" )
+
+			case HARDWARE_PS4:
+			case HARDWARE_PS5:
+				return Localize( "#CROSSPLAY_ICON_PS4" )
+
+			case HARDWARE_XBOXONE:
+			case HARDWARE_XB5:
+				return Localize( "#CROSSPLAY_ICON_XBOX" )
+
+			case HARDWARE_SWITCH:
+			case HARDWARE_SWITCH2:
+				return Localize( "#CROSSPLAY_ICON_NX" )
+
+			default:
+				return ""
+		}
+	}
+	else
+	{
+		switch ( platformID )
+		{
+			case HARDWARE_PC:
+			case HARDWARE_PC_STEAM:
+				return Localize( "#CROSSPLAY_ICON_PC" )
+
+			case HARDWARE_PS4:
+			case HARDWARE_XBOXONE:
+			case HARDWARE_SWITCH:
+			case HARDWARE_SWITCH2:
+			case HARDWARE_XB5:
+			case HARDWARE_PS5:
+				return Localize( "#CROSSPLAY_ICON_CONTROLLER" )
+
+			default:
+				return ""
+		}
+	}
+
+	Assert( false, "Unhandled platformID " + platformID )
+	unreachable
+}

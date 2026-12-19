@@ -1,0 +1,106 @@
+global function PassiveOctane_Init
+global function Octane_GetPassiveRegenDelay
+global function Octane_GetPassiveRegenRate
+
+struct
+{
+	float healthRegenDelay 	= 6.0
+	float healthRegenMin 	= 2.0
+	float healthRegenMax 	= 6.0
+	float maxHealth			= 80
+} tuning
+void function PassiveOctane_Init()
+{
+	AddCallback_OnPassiveChanged( ePassives.PAS_OCTANE, PassiveOctane_OnPassiveChanged )
+	AddCallback_OnPassiveChanged( ePassives.PAS_PAS_UPGRADE_ONE, PassiveOctane_OnAssaultPassiveChanged )
+	tuning.healthRegenDelay 	= GetCurrentPlaylistVarFloat( "octane_health_regen_delay", tuning.healthRegenDelay )
+	tuning.healthRegenMin 		= GetCurrentPlaylistVarFloat( "octane_health_regen_min", tuning.healthRegenMin)
+	tuning.healthRegenMax 		= GetCurrentPlaylistVarFloat( "octane_health_regen_max", tuning.healthRegenMax )
+	tuning.maxHealth 			= GetCurrentPlaylistVarFloat( "octane_max_health", tuning.maxHealth )
+}
+
+float function Octane_GetPassiveRegenDelay()
+{
+	return tuning.healthRegenDelay
+}
+
+float function Octane_GetPassiveRegenRate( entity player )
+{
+	return PassiveOctane_CalculateHealthPerSec( player )
+}
+
+void function PassiveOctane_OnPassiveChanged( entity player, int passive, bool didHave, bool nowHas )
+{
+	if ( !IsAlive( player ) )
+		return
+
+	if ( didHave )
+	{
+
+
+
+	}
+
+	if ( nowHas )
+	{
+
+
+
+
+
+
+
+
+
+
+
+	}
+}
+
+void function PassiveOctane_OnAssaultPassiveChanged( entity player, int passive, bool didHave, bool nowHas )
+{
+	if( !IsValid( player ) )
+		return
+
+	if ( !IsAlive( player ) )
+		return
+
+	if( !PlayerHasPassive( player, ePassives.PAS_OCTANE ) )
+		return
+
+
+	if( GetCurrentPlaylistVarBool( "octane_no_daredevil_reloads", true ) )
+		return
+
+	if ( didHave )
+	{
+		if( Perks_DoesPlayerHavePerk( player, ePerkIndex.SHIELD_BREAKER ) )
+		{
+			Perks_RemovePerk( player, ePerkIndex.SHIELD_BREAKER )
+		}
+	}
+
+	if ( nowHas )
+	{
+		Perks_AddPerk( player, ePerkIndex.SHIELD_BREAKER )
+	}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+float function PassiveOctane_CalculateHealthPerSec( entity player )
+{
+	return GraphCapped( player.GetHealth(), 0, tuning.maxHealth, tuning.healthRegenMax, tuning.healthRegenMin )
+}

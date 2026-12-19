@@ -1,0 +1,450 @@
+global function PassiveElectrify_Init
+global function IsElectrified
+
+
+
+
+
+
+
+
+
+
+const asset PASSIVE_ELECTRIFY_ELECTRIFY_DOOR_FX = $"P_tesla_trap_door_elec"
+const asset PASSIVE_ELECTRIFY_ELECTRIFY_DOOR_ENEMY_FX = $"P_tesla_trap_door_elec_enemy"
+
+const asset PASSIVE_ELECTRIFY_BREACH_GLASS_FX = $"P_con_ult_mine_chargeUp"
+const asset PASSIVE_ELECTRIFY_BREACH_GLASS_ENEMY_FX = $"P_con_ult_mine_chargeUp_enm"
+
+
+const string ELECTRIFY_ELECTRIFIED_SFX = "Wattson_Passive_Electrify_3p"
+const string ELECTRIFY_IDLE_SFX = "Wattson_Passive_Idle_3p"
+const string ELECTRIFY_DAMAGE_1P_SFX = "wattson_tactical_m_1p"
+const string ELECTRIFY_DAMAGE_3P_SFX = "wattson_tactical_m_3p"
+
+
+const string ELECTRIFY_KILL_AMBIENT_GENERIC = "ElectrifyKillAmbientGeneric"
+
+struct
+{
+
+
+
+
+
+
+	bool electrifyAmbientIdleAudioEnabled = true
+} tuning
+
+struct
+{
+}file
+
+void function PassiveElectrify_Init()
+{
+	if( !IsWattsonBuffsEnabled() )
+		return
+
+	RegisterTuningStruct( "tuning", "wattson_electrify_" )
+
+
+
+
+
+
+		AddCreateCallback( "prop_door", OnDoorSpawned )
+		StatusEffect_RegisterEnabledCallback( eStatusEffect.electrified, Electrify_StartEffect )
+		StatusEffect_RegisterDisabledCallback( eStatusEffect.electrified, Electrify_StopEffect )
+
+
+	RegisterSignal( ELECTRIFY_KILL_AMBIENT_GENERIC )
+	PrecacheParticleSystem( PASSIVE_ELECTRIFY_ELECTRIFY_DOOR_FX )
+	PrecacheParticleSystem( PASSIVE_ELECTRIFY_ELECTRIFY_DOOR_ENEMY_FX )
+	PrecacheParticleSystem( PASSIVE_ELECTRIFY_BREACH_GLASS_FX )
+	PrecacheParticleSystem( PASSIVE_ELECTRIFY_BREACH_GLASS_ENEMY_FX )
+}
+
+
+void function Electrify_StartEffect( entity ent, int statusEffect, bool actuallyChanged )
+{
+	if ( !tuning.electrifyAmbientIdleAudioEnabled || !actuallyChanged )
+		return
+
+	if( IsValid( ent ) && IsCodeDoor( ent ) )
+	{
+		thread StartElectrifyAmbientGeneric( ent )
+
+		thread StartElectrifiedDoorPromptThread( ent )
+	}
+}
+
+void function Electrify_StopEffect( entity ent, int statusEffect, bool actuallyChanged )
+{
+	if ( !tuning.electrifyAmbientIdleAudioEnabled || !actuallyChanged )
+		return
+
+	if( IsValid( ent ) && IsCodeDoor( ent ) )
+	{
+		ent.Signal( ELECTRIFY_KILL_AMBIENT_GENERIC )
+	}
+}
+
+void function StartElectrifyAmbientGeneric( entity ent )
+{
+	EndSignal( ent, "OnDestroy" )
+	EndSignal( ent, ELECTRIFY_KILL_AMBIENT_GENERIC )
+
+	entity localPlayer = GetLocalViewPlayer()
+	if( !IsValid( localPlayer ) )
+		return
+	EndSignal( localPlayer, "OnDestroy" )
+
+	entity clientAG = CreateClientSideAmbientGeneric( ent.GetOrigin(), ELECTRIFY_IDLE_SFX, 0 )
+	clientAG.RemoveFromAllRealms()
+	clientAG.AddToOtherEntitysRealms( ent )
+	clientAG.SetParent( ent, "", true )
+	SetTeam( clientAG, ent.GetTeam() )
+
+	OnThreadEnd(
+		function() : ( clientAG )
+		{
+			if ( IsValid( clientAG ) )
+			{
+				clientAG.Destroy()
+			}
+		}
+	)
+
+	WaitForever()
+}
+
+void function StartElectrifiedDoorPromptThread( entity door )
+{
+	EndSignal( door, "OnDestroy", ELECTRIFY_KILL_AMBIENT_GENERIC )
+
+	OnThreadEnd(
+		function() : ( door )
+		{
+			if( IsValid( door ) )
+			{
+				door.SetUseOverridePrompt( "" )
+			}
+		}
+	)
+
+	entity localPlayer = GetLocalViewPlayer()
+
+	bool isDoorPromptSet = false
+	while( true )
+	{
+		WaitFrame()
+
+		if ( !IsValid( localPlayer ) || !IsValid( door ) )
+			return
+
+		if( ( !isDoorPromptSet && IsEnemyTeam( localPlayer.GetTeam(), door.GetTeam() ) && door.ShouldUseOpen( localPlayer ) ) )
+		{
+			door.SetUseOverridePrompt( "#ELECTRIFY_OPEN_DOOR_PROMPT" )
+
+			isDoorPromptSet = true
+			continue
+		}
+
+		if( isDoorPromptSet && door.IsDoorOpen() )
+		{
+			door.SetUseOverridePrompt( "" )
+			isDoorPromptSet = false
+		}
+	}
+}
+
+
+bool function IsElectrifiable( entity ent )
+{
+	if( !IsValid( ent ) )
+		return false
+
+	if( IsElectrified( ent ) )
+		return false
+
+	if( !IsElectrifiableDoor( ent ) )
+		return false
+
+	if( StatusEffect_GetTimeRemaining( ent, eStatusEffect.reinforced_blocked) > 0.0 )
+		return false
+
+	return true
+}
+
+bool function IsElectrifiableDoor( entity door )
+{
+	if ( !IsValid( door ) )
+		return false
+
+	if ( IsBreachableGlass( door ) )
+		return true
+
+	if ( IsCodeDoor( door ) && !door.GetDoorIsReinforced() && !door.GetDoorIsLocked() )
+		return true
+
+	return false
+}
+
+bool function CanPlayerElectrify( entity player )
+{
+	if( !IsValid( player ) || !player.IsPlayer() || !PlayerHasPassive( player, ePassives.PAS_BATTERY_POWERED ) || Bleedout_IsBleedingOut( player ) )
+		return false
+
+	return true
+}
+
+void function OnDoorSpawned( entity ent )
+{
+	AddCallback_OnUseEntity_ClientServer( ent, OnCodeDoorUsed )
+}
+
+void function OnCodeDoorUsed( entity door, entity player, int useInputFlags )
+{
+	if( !IsValid( player ) )
+		return
+
+	if ( IsBitFlagSet( useInputFlags, USE_INPUT_ALT ) )
+		return
+
+	entity doorOwner = door.GetOwner()
+	if( IsElectrified( door ) && IsEnemyTeam( player.GetTeam(), door.GetTeam() ) && door.ShouldUseOpen( player ) )
+	{
+
+
+
+	}
+}
+
+void function BreakElectrify( entity ent )
+{
+	if( !IsValid( ent ) )
+		return
+
+	if( !IsElectrified( ent ) )
+		return
+
+
+
+
+
+
+
+
+
+
+}
+
+bool function IsElectrified( entity ent )
+{
+	if( !IsValid( ent ) )
+		return false
+
+	return ( StatusEffect_HasSeverity( ent, eStatusEffect.electrified ) )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

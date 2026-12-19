@@ -1,0 +1,79 @@
+                /* 位置更新率统计：必须按 Inst 比对，不能按下标。
+                 * 驱动每轮重新枚举实体，snap.Ent[i] 的 i 可能指向不同实体，
+                 * 按下标比会得到「11554 u/s」这种不可能的位移。 */
+                {
+                    struct StatEnt {
+                        unsigned long long inst;
+                        float px, py, pz;
+                        int   changes;
+                        float travel;
+                    };
+                    static StatEnt st[SHM_MAXENT];
+                    static int stN = 0;
+                    static DWORD statMs3 = 0;
+                    float totalHz = 0.0f;
+                    int totalChanges = 0;
+
+                    DWORD nowMs = GetTickCount();
+                    if (statMs3 == 0) statMs3 = nowMs;
+
+                    int n2 = (int)cnt;
+                    for (int i = 0; i < n2 && i < SHM_MAXENT; i++) {
+                        const SHM_ENT& e = snap.Ent[i];
+                        if (e.Kind != 0 || e.Hp <= 0) continue;
+
+                        int slot = -1;
+                        for (int k = 0; k < stN; k++) {
+                            if (st[k].inst == e.Inst) { slot = k; break; }
+                        }
+                        if (slot < 0) {
+                            if (stN >= SHM_MAXENT) continue;
+                            slot = stN++;
+                            st[slot].inst = e.Inst;
+                            st[slot].px = e.X;
+                            st[slot].py = e.Y;
+                            st[slot].pz = e.Z;
+                            st[slot].changes = 0;
+                            st[slot].travel = 0.0f;
+                            continue;
+                        }
+                        float dx3 = e.X - st[slot].px;
+                        float dy3 = e.Y - st[slot].py;
+                        float dz3 = e.Z - st[slot].pz;
+                        if (dx3 * dx3 + dy3 * dy3 + dz3 * dz3 > 0.01f) {
+                            st[slot].changes++;
+                            st[slot].travel += sqrtf(dx3 * dx3 + dy3 * dy3 +
+                                                     dz3 * dz3);
+                            st[slot].px = e.X;
+                            st[slot].py = e.Y;
+                            st[slot].pz = e.Z;
+                        }
+                    }
+
+                    if (nowMs - statMs3 >= 2000) {
+                        double secs = (nowMs - statMs3) / 1000.0;
+                        /* 先按变化次数排序，输出前 3 */
+                        for (int rank = 0; rank < 3; rank++) {
+                            int bi = -1, bv = 0;
+                            for (int k = 0; k < stN; k++) {
+                                if (st[k].changes > bv) { bv = st[k].changes; bi = k; }
+                            }
+                            if (bi < 0) break;
+                            if (rank == 0)
+                                Log("pos update | top3 (by Inst):");
+                            Log("   inst=0x%llX  %.1f Hz  avg_speed=%.0f u/s",
+                                st[bi].inst, bv / secs,
+                                st[bi].travel / (float)secs);
+                            st[bi].changes = 0;
+                            st[bi].travel = 0.0f;
+                        }
+                        for (int k = 0; k < stN; k++) {
+                            totalChanges += st[k].changes;
+                            st[k].changes = 0;
+                            st[k].travel = 0.0f;
+                        }
+                        totalHz = (float)(totalChanges / secs);
+                        Log("   (total %.1f Hz, tracked %d players)", totalHz, stN);
+                        statMs3 = nowMs;
+                    }
+                }

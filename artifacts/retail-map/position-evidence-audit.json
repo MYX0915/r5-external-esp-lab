@@ -1,0 +1,31 @@
+{
+  "retail_build": "26772072",
+  "checked_rpak_count": 4744,
+  "server_named_rpaks": [],
+  "entity_records_checked": 2440,
+  "prop_arsenal_count": 0,
+  "prop_survival_count": 0,
+  "script_client_wrap_count": 999,
+  "arsenal_script_sha256": "b95dee5083b1cbfb15f455b1b72af28e83bd6c6b6884d6db3da1f8cbfa2d76c8",
+  "evidence": {
+    "creation_callback_line": 497,
+    "entity_origin_read_line": 1015,
+    "entity_item_count_read_line": 5112,
+    "position_formula_line": 5152
+  },
+  "missing": [
+    "live arsenal origin and angles",
+    "current item count",
+    "weapon identity per slot"
+  ],
+  "status": "static extraction does not establish live pickup positions",
+  "findings": {
+    "arsenal_slot_formula_verified_use": "respawn timer UI placement, not proof of absent weapon coordinates",
+    "loot_parent_check": "cl_survival_loot.client.nut:3043-3050 recognizes arsenal parent",
+    "loot_origin_use": "cl_survival_loot.client.nut:2680 calls item.GetOrigin for visibility",
+    "live_api_pickup": "InventoryPickUp includes Player.pos, not loot origin",
+    "live_api_drop": "InventoryDrop includes Player.pos, not final loot origin",
+    "training_arsenal_formula_applicability": "not established"
+  },
+  "completion": "incomplete: no observed retail runtime weapon-to-world-position mapping"
+}

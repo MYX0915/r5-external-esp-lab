@@ -1,0 +1,1150 @@
+
+
+global function LegendBanVoting_Init
+global function LegendBan_IsCharacterBanned
+global function LegendBan_Enabled
+global function LegendBan_IsCharacterShielded
+global function LegendBan_GetBannedCharacters
+
+global function AddCallback_OnLegendBanResultsReady
+global function AddCallback_OnLegendBanResultsOutro
+global function LegendBan_OnResultsOutro
+
+global function LegendBan_HasPreferredLegend
+global function LegendBan_GetPreferredLegend
+global function AddCallback_OnPreferredLegendChanged
+
+global function LegendBan_GetPlayerVote
+global function LegendBan_HasPlayerVoted
+global function AddCallback_OnPlayerVoteChanged
+global function LegendBanVoting_GetFinalVoteTally
+
+
+
+
+global function ServerToClient_LegendBanVoteCancelled
+global function LegendBan_GetVotedCharacterGUIDs
+global function LegendBan_GetBanOddsForCharacterGUID
+global function ServerToClient_LegendBanClear
+global function ServerToClient_LegendBanAdd
+global function ServerToClient_LegendBanResultsComplete
+global function ServerToClient_LegendBanPreferredLegendChanged
+global function ServerToClient_LegendBanVoteUpdate
+global function ServerToClient_LegendBanOddsAdd
+global function ServerToClient_LegendBanOddsClear
+global function LegendBan_GetDisplayBanOddsForCharacterGUID
+
+
+
+
+
+
+
+
+
+
+
+
+struct
+{
+    array<ItemFlavor> bannedCharacters     
+
+    array< void functionref() > Callbacks_OnLegendBanResultsReady
+    array< void functionref() > Callbacks_OnLegendBanResultsOutro
+
+    table<int, int> preferredLegends          
+    array< void functionref() > Callbacks_OnPreferredLegendChanged
+
+    table<int, int> playerVotes               
+    array< void functionref( int, int ) > Callbacks_OnPlayerVoteChanged   
+
+
+
+
+
+
+
+    table<int, int> previousWeekLegendUsageTally
+
+    table<int, float> banOdds
+    table<int, float> displayBanOdds
+
+    table<int, int> finalVoteTally
+} file
+
+struct LegendSelectionData
+{
+    int legendGUID
+    int pickCount
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+const int LEGEND_BAN_MAX_PREFERRED_SLOTS = 3    
+global const int LEGEND_BAN_COUNT = 3
+
+
+
+void function LegendBanVoting_Init()
+{
+    if ( !LegendBan_Enabled() )
+        return
+
+    Remote_RegisterServerFunction( "ClientToServer_LegendBanCastVote", "itemflavor", eItemType.character )
+    Remote_RegisterServerFunction( "ClientToServer_LegendBanCancelVote" )
+    Remote_RegisterServerFunction( "ClientToServer_LegendBanSetPreferredLegend", "itemflavor", eItemType.character, "int", INT_MIN, INT_MAX )
+    
+    Remote_RegisterClientFunction( "ServerToClient_LegendBanVoteCancelled" )
+    Remote_RegisterClientFunction( "ServerToClient_LegendBanClear" )
+    Remote_RegisterClientFunction( "ServerToClient_LegendBanAdd", "itemflavor", eItemType.character )
+    Remote_RegisterClientFunction( "ServerToClient_LegendBanResultsComplete" )
+    Remote_RegisterClientFunction( "ServerToClient_LegendBanPreferredLegendChanged", "int", INT_MIN, INT_MAX, "int", INT_MIN, INT_MAX, "itemflavor", eItemType.character )
+    Remote_RegisterClientFunction( "ServerToClient_LegendBanVoteUpdate", "int", INT_MIN, INT_MAX, "int", INT_MIN, INT_MAX, "int", 0, 4 )
+    Remote_RegisterClientFunction( "ServerToClient_LegendBanOddsClear" )
+    Remote_RegisterClientFunction( "ServerToClient_LegendBanOddsAdd", "int", 0, INT_MAX, "float", 0.0, 100.0, 32 )
+
+
+    AddCallback_CustomIsCharacterLockedForPlayer( LegendBan_IsCharacterBannedForPlayer )
+
+
+
+
+
+
+
+}
+
+
+
+bool function LegendBan_IsCharacterBanned( ItemFlavor character )
+{
+    return file.bannedCharacters.contains( character )
+}
+
+
+
+bool function LegendBan_IsCharacterBannedForPlayer( ItemFlavor character, entity player )
+{
+    return LegendBan_IsCharacterBanned( character )
+}
+
+
+
+bool function LegendBan_Enabled()
+{
+    return GetCurrentPlaylistVarBool( "legend_ban_enabled", false )
+}
+
+
+
+
+array<string> function LegendBanShield_GetShieldedRefs()
+{
+    string raw = GetCurrentPlaylistVarString( "legend_ban_shield_legends", "" ).tolower()
+    return split( raw, " " )
+}
+
+
+
+bool function LegendBan_IsCharacterShielded( ItemFlavor character )
+{
+    array<string> shielded = LegendBanShield_GetShieldedRefs()
+    return shielded.contains( ItemFlavor_GetCharacterRef( character ).tolower() )
+}
+
+
+
+array<ItemFlavor> function LegendBan_GetBannedCharacters()
+{
+    return file.bannedCharacters
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if DEV
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerToClient_LegendBanVoteCancelled()
+{
+    CharacterSelect_LegendBanCancelConfirmed()
+}
+
+
+
+void function ServerToClient_LegendBanClear()
+{
+    file.bannedCharacters.clear()
+}
+
+
+
+void function ServerToClient_LegendBanOddsClear()
+{
+    file.banOdds.clear()
+    file.displayBanOdds.clear()
+}
+
+
+
+
+void function ServerToClient_LegendBanAdd( int characterGUID )
+{
+    Assert( IsValidItemFlavorGUID( characterGUID ), "RPC lib should have validated this for us." ) 
+    file.bannedCharacters.append( GetItemFlavorByGUID( characterGUID ) )
+}
+
+
+
+void function ServerToClient_LegendBanOddsAdd( int legendGUID, float odds )
+{
+    Assert( IsValidItemFlavorGUID( legendGUID ) )
+    file.banOdds[ legendGUID ] <- odds
+    file.displayBanOdds.clear()
+}
+
+
+
+
+
+void function ServerToClient_LegendBanResultsComplete()
+{
+    foreach ( func in file.Callbacks_OnLegendBanResultsReady )
+        func()
+}
+
+
+
+
+
+void function LegendBan_OnResultsOutro()
+{
+    foreach ( func in file.Callbacks_OnLegendBanResultsOutro )
+        func()
+}
+
+
+
+void function AddCallback_OnLegendBanResultsReady( void functionref() func )
+{
+    file.Callbacks_OnLegendBanResultsReady.append( func )
+}
+
+
+
+void function AddCallback_OnLegendBanResultsOutro( void functionref() func )
+{
+    file.Callbacks_OnLegendBanResultsOutro.append( func )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function LegendBan_HasPreferredLegend( entity player, int slot = 0 )
+{
+
+
+
+    int key = ToEHI( player ) * LEGEND_BAN_MAX_PREFERRED_SLOTS + slot
+
+    return key in file.preferredLegends
+}
+
+ItemFlavor function LegendBan_GetPreferredLegend( entity player, int slot = 0 )
+{
+
+
+
+    int key = ToEHI( player ) * LEGEND_BAN_MAX_PREFERRED_SLOTS + slot
+
+    Assert( key in file.preferredLegends, "LegendBan_GetPreferredLegend: preferred legend not initialized for this player; check LegendBan_HasPreferredLegend first" )
+    return GetItemFlavorByGUID( file.preferredLegends[key] )
+}
+
+
+
+void function AddCallback_OnPreferredLegendChanged( void functionref() func )
+{
+    file.Callbacks_OnPreferredLegendChanged.append( func )
+}
+
+
+
+void function ServerToClient_LegendBanPreferredLegendChanged( int playerIdx, int slot, int characterGUID )
+{
+    int key = playerIdx * LEGEND_BAN_MAX_PREFERRED_SLOTS + slot
+    if ( key in file.preferredLegends )
+    {
+        file.preferredLegends[key] = characterGUID
+    }
+    else
+    {
+        file.preferredLegends[key] <- characterGUID
+    }
+
+    foreach ( func in file.Callbacks_OnPreferredLegendChanged )
+    {
+        func()
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int function LegendBan_GetPlayerVote( entity player )
+{
+
+
+
+    int playerEHI = ToEHI( player )
+
+    if ( playerEHI in file.playerVotes )
+        return file.playerVotes[playerEHI]
+
+    return -1
+}
+
+table<int, int> function LegendBanVoting_GetFinalVoteTally()
+{
+    return file.finalVoteTally
+}
+
+bool function LegendBan_HasPlayerVoted( entity player )
+{
+    return LegendBan_GetPlayerVote( player ) != -1
+}
+
+void function AddCallback_OnPlayerVoteChanged( void functionref( int, int ) func )
+{
+    file.Callbacks_OnPlayerVoteChanged.append( func )
+}
+
+
+
+void function ServerToClient_LegendBanVoteUpdate( int playerEHI, int characterGUID, int teamSlot )
+{
+    if ( characterGUID == 0 )
+    {
+        delete file.playerVotes[playerEHI]
+    }
+    else
+    {
+        if ( playerEHI in file.playerVotes )
+        {
+            file.playerVotes[playerEHI] = characterGUID
+        }
+        else
+        {
+            file.playerVotes[playerEHI] <- characterGUID
+        }
+    }
+
+    foreach ( func in file.Callbacks_OnPlayerVoteChanged )
+    {
+        func( playerEHI, teamSlot )
+    }
+}
+
+
+
+array<int> function LegendBan_GetVotedCharacterGUIDs()
+{
+    array<int> votedGUIDs
+
+    foreach ( int characterGUID, float odds in file.banOdds )
+    {
+        if ( !votedGUIDs.contains( characterGUID ) )
+        {
+            votedGUIDs.append( characterGUID )
+        }
+    }
+
+    return votedGUIDs
+}
+
+float function LegendBan_GetBanOddsForCharacterGUID( int characterGUID )
+{
+    if ( characterGUID in file.banOdds )
+        return file.banOdds[characterGUID]
+
+    return 0.0
+}
+
+table<int, float> function LegendBan_GetDisplayBanOdds()
+{
+    if ( file.displayBanOdds.len() > 0 )
+    {
+        return file.displayBanOdds
+    }
+
+    table<int, float> displayBanOdds
+    table<int, int> percentAboveCutOff
+    table<int, float> fractionalParts
+    float totalPercentage
+    int roundedDownTotal
+
+    foreach ( int characterGUID, float odds in file.banOdds )
+    {
+        float percentageInTenths = odds * 1000.0
+        int roundedDownPercentage = int( percentageInTenths )
+
+        percentAboveCutOff[ characterGUID ] <- roundedDownPercentage
+        fractionalParts[ characterGUID ] <- percentageInTenths - roundedDownPercentage
+        roundedDownTotal += roundedDownPercentage
+        totalPercentage += percentageInTenths
+    }
+
+    int percentagePointsToDistribute = int( totalPercentage + 0.5 ) - roundedDownTotal
+    while ( percentagePointsToDistribute > 0 && fractionalParts.len() > 0 )
+    {
+        int characterGUIDToAdjust = -1
+        float largestFractionalPart = -1.0
+
+        foreach ( int characterGUID, float fractionalPart in fractionalParts )
+        {
+            if ( fractionalPart > largestFractionalPart )
+            {
+                characterGUIDToAdjust = characterGUID
+                largestFractionalPart = fractionalPart
+            }
+        }
+
+        percentAboveCutOff[ characterGUIDToAdjust ]++
+        delete fractionalParts[ characterGUIDToAdjust ]
+        percentagePointsToDistribute--
+    }
+
+    foreach ( int guid, int percent in percentAboveCutOff )
+    {
+        displayBanOdds[ guid ]<- ( percent / 1000.0 )
+    }
+
+    file.displayBanOdds = displayBanOdds
+    return file.displayBanOdds
+}
+
+float function LegendBan_GetDisplayBanOddsForCharacterGUID( int characterGUID )
+{
+    table<int, float> displayBanOdds = LegendBan_GetDisplayBanOdds()
+    if ( characterGUID in displayBanOdds )
+    {
+        return displayBanOdds[ characterGUID ]
+    }
+
+    return 0.0
+}
+
+

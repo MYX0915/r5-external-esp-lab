@@ -1,0 +1,307 @@
+
+global const int RTK_CLASS_TRAY_BUTTON_WIDTH = 77
+global const int RTK_CLASS_TRAY_BUTTON_GAP = 10
+
+
+
+
+
+
+
+global struct RTKLegendLockerClassLegendModel
+{
+	int characterGUID
+	int slotIndex
+	asset portraitImage
+	asset portraitBackground
+	string portraitName
+	asset roleImage
+	asset topRightIcon
+	asset bottomLeftIcon
+	string tooltipText
+	vector baseNameBackgroundColorRGB
+	bool topRightIconVisible
+	bool topRightIconInactive
+	bool bottomLeftIconVisible
+	bool isVisible
+	bool isDisabled
+	bool isFakeDisabled
+	bool isDisabledCharacter
+	bool isLocked
+	bool isSelected
+	bool isSelecting
+	bool isTempUnlocked
+	bool isTempUpcoming
+	bool isTempCompleted
+	bool isNew
+	bool isFiltered
+	bool isLobby
+	int localPlayerLockstepIndex
+	int localPlayerTeamColorIndex
+	bool teamFocused0
+	bool teamFocused1
+	bool teamFocused2
+	bool teamFocused3
+	int teamColorIndex0
+	int teamColorIndex1
+	int teamColorIndex2
+	int teamColorIndex3
+	int teamSelectedIndex
+	int teamSelectedTeamColorIndex
+
+
+
+
+
+
+
+	bool isBanned
+	bool isProtected
+	float banChance
+	bool isRNG
+
+
+
+
+}
+
+global struct RTKLegendLockerClassTrayModel
+{
+	int roleId
+	string title
+	asset roleIcon
+	vector accentColorRGB
+
+
+
+
+
+	float shelfWidth
+	float trayWidth
+
+
+
+	float buttonSpacing
+
+
+
+
+
+
+
+
+
+
+	float offsetX
+	float offsetY
+	bool shelfVisible
+	bool classPerksEnabled
+
+
+
+
+	array< RTKLegendLockerClassLegendModel > legends
+}
+
+global struct RTKLegendLockerClassTraysModel
+{
+
+
+
+	array< RTKLegendLockerClassTrayModel > topTrays
+
+
+
+	array< RTKLegendLockerClassTrayModel > bottomTrays
+}
+
+global struct RTKCharacterSelectClassTraysModel
+{
+	int generation
+	bool allowEmptyFocus
+	bool screenCoverActive
+
+
+
+
+	float rngShuffleDuration
+	float rngShuffleStartScale
+	float rngShufflePeakScale
+	float rngShuffleEndScale
+	float rngShuffleAccelEnd
+	float rngShufflePeakEnd
+
+	array< RTKLegendLockerClassTrayModel > topTrays
+
+
+
+	array< RTKLegendLockerClassTrayModel > bottomTrays
+	array< RTKLegendLockerClassTrayModel > titanTrays
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

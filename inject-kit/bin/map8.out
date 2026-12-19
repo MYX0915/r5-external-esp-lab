@@ -1,0 +1,55 @@
+[#] Kernel Driver Utility v1.5.0 (build 2609) started, (c)2020 - 2026 KDU Project
+[#] Built at Mon Sep 28 22:06:16 2026, header checksum 0x74579
+[#] Supported x64 OS : Windows 7 and above
+[*] CPU vendor string: GenuineIntel
+[*] Windows version: 10.0 build 26300
+[*] SecureBoot is disabled on this machine
+[*] Virtualization-based security: Not configured
+[*] Hypervisor enforced Code Integrity running: Not configured
+[+] MSFT Driver block list is disabled
+[+] Selected provider: 2
+[*] Driver mapping using shellcode version: 1
+[+] Input driver file "mdump.sys" loaded at 0x00007FF600D30000
+[+] Hypervisor present, vendor could not be determined
+[+] Environment diagnostics: Hyper-V integration, Hyper-V VSS, Hyper-V shutdown
+[+] Drivers database "drv64.dll" loaded at 0x00007FFEA9EB0000
+[+] Database KDUEXT version is OK
+[+] Firmware type (FirmwareTypeUefi)
+[+] Provider: "Gigabyte GDRV driver", Name "Gdrv"
+[+] Extracting vulnerable driver as "E:\Users\MYX\Desktop\test-game\inject-kit\bin\Gdrv.sys"
+[+] Vulnerable driver "Gdrv" loaded
+[+] Driver device "GIO" has been opened successfully
+[+] Executing post-open callback for given provider
+[+] Driver device security descriptor set successfully
+[+] Processing victim "Process Explorer v17" driver
+[+] Mapped victim image at 00000235280D0000 with size 0xC000 bytes
+[+] Extracting victim driver "PROCEXP152" as "C:\WINDOWS\system32\drivers\PROCEXP152.sys"
+[+] Successfully loaded victim driver
+[+] Query victim image information
+[+] Query victim loaded driver layout
+[+] Victim target address 0xFFFFF80320851D60
+[+] Loaded ntoskrnl base 0xFFFFF80393600000
+[+] Ntoskrnl.exe mapped at 0x7FF62B3A0000
+[+] Resolving kernel import for input driver
+[+] Resolving payload import
+[*] ZwClose 0xFFFFF80393CB5750
+[*] PsCreateSystemThread 0xFFFFF80393FD4250
+[+] Resolving base shellcode import
+[*] MmSectionObjectType 0xFFFFF803945C7C20
+[*] ExAllocatePoolWithTag 0xFFFFF80394186010
+[*] IofCompleteRequest 0xFFFFF803939443A0
+[*] ZwMapViewOfSection 0xFFFFF80393CB5A70
+[*] ZwUnmapViewOfSection 0xFFFFF80393CB5AB0
+[*] ObReferenceObjectByHandle 0xFFFFF80393E6D400
+[*] ObfDereferenceObject 0xFFFFF803938E1030
+[*] KeSetEvent 0xFFFFF803938455D0
+[+] Bootstrap code size = 0x304
+[~] Shellcode overlaps page boundary, switching target memory address to 0xFFFFF80320851000
+	>> Setting jump[E9][FFFFF29B] at address 0xFFFFF80320851D60
+[+] Writing shellcode at 0xFFFFF80320851000 address with size 0x800
+[+] Executing shellcode
+[~] Shellcode result: NTSTATUS (0x0)
+[+] Victim released
+[+] Vulnerable driver "Gdrv" unloaded
+[+] Vulnerable driver file removed
+[+] Return value: 1. Bye-bye!

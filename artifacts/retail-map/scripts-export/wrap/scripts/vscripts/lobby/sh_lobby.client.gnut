@@ -1,0 +1,146 @@
+
+global function ShLobby_Init
+
+
+
+global function IsLobbyRefreshEnabled
+
+
+global function IsLobbyUnhingedEnabled
+
+
+
+
+
+
+
+global const string PRIVATE_MATCH_PLAYLIST = "private_match"
+global const int    PRIVATE_MATCH_MAX_PARTY_SIZE = 1
+
+global const int TRAINING_REQUIRED_BELOW_LEVEL_0_BASE = 14
+
+
+void function ShLobby_Init()
+{
+	bool isOptInServer = Dev_CommandLineHasParm( "-optinserver" )
+	RegisterNetworkedVariable( "isOptInServer", SNDC_GLOBAL, SNVT_BOOL, isOptInServer )
+
+	Remote_RegisterClientFunction( "ServerCallback_LobbyConnectionComplete", "bool" )
+
+	Remote_RegisterServerFunction( "ClientCallback_LastSeenPremiumCurrency" )
+	Remote_RegisterServerFunction( "ClientCallback_LastSeenExoticCurrency" )
+	Remote_RegisterServerFunction( "ClientCallback_ResetReconnectParams" )
+	Remote_RegisterServerFunction( "ClientCallback_ReconnectCheckStatus" )
+	Remote_RegisterServerFunction( "ClientCallback_ViewedModes" )
+	Remote_RegisterServerFunction( "ClientCallback_ViewedUnrankedSquadSize", "int", INT_MIN, INT_MAX )
+	Remote_RegisterServerFunction( "ClientCallback_ViewedGameSummary" )
+	Remote_RegisterServerFunction( "ClientCallback_ViewedRankedSummary" )
+
+	Remote_RegisterServerFunction( "ClientCallback_ViewedOrientationMatchDialog" )
+
+
+	Remote_RegisterServerFunction( "ClientCallback_ViewedCupsAboutDialog" )
+	Remote_RegisterServerFunction( "ClientCallback_ViewedActiveCup", "itemflavor", eItemType.apex_cup )
+
+
+	Remote_RegisterServerFunction( "ClientCallback_SetLastSeenRankedEventEndPopupGUID", "int", INT_MIN, INT_MAX )
+	Remote_RegisterServerFunction( "ClientCallback_SetLastSeenRankedChampionRewardPopupGUID", "int", INT_MIN, INT_MAX )
+
+	Remote_RegisterServerFunction( "ClientCallback_ViewingMainLobbyPage" )
+	Remote_RegisterServerFunction( "ClientCallback_MarkHeirloomShopPopupAsSeen" )
+	Remote_RegisterServerFunction( "ClientCallback_MarkLegendTokensPopupAsSeen" )
+	Remote_RegisterServerFunction( "ClientCallback_SetSeasonalHubButtonClickedSeason" )
+
+	
+	Remote_RegisterServerFunction( "ClientCallback_MarkChallengesInfoDialogAsSeen" )
+	Remote_RegisterServerFunction( "ClientCallback_MarkNPPChallengeInfoDialogAsSeen" )
+	Remote_RegisterServerFunction( "ClientCallback_MarkRPPChallengeInfoDialogAsSeen" )
+
+	
+	Remote_RegisterServerFunction( "ClientCallback_MarkNPPInfoDialogAsSeen" )
+	Remote_RegisterServerFunction( "ClientCallback_MarkRPPInfoDialogAsSeen" )
+	Remote_RegisterServerFunction( "ClientCallback_MarkCompletedNPPInfoDialogAsSeen" )
+	Remote_RegisterServerFunction( "ClientCallback_MarkCompletedRPPInfoDialogAsSeen" )
+	Remote_RegisterServerFunction( "ClientCallback_MarkAccountPassInfoDialogAsSeen" )
+
+	
+	Remote_RegisterServerFunction( "ClientCallback_MarkOpenPacksInfoDialogAsSeen" )
+
+	
+	Remote_RegisterServerFunction( "ClientCallback_MarkCurrencyExpirationPopupAsSeen", "int", INT_MIN, INT_MAX )
+
+	
+	Remote_RegisterServerFunction( "ClientCallback_SetAnticheatLastReportedTimestamp", "int", INT_MIN, INT_MAX )
+
+	
+	Remote_RegisterServerFunction( "ClientCallback_SetShouldShowUnlockedRankedModeTutorial", "bool" )
+	Remote_RegisterServerFunction( "ClientCallback_ViewedLobbyTutorial" )
+
+
+		
+		Remote_RegisterServerFunction( "ClientCallback_AcknowledgedSwitchEoS" )
+
+
+	
+	Remote_RegisterServerFunction( "ClientCallback_SetRewardEscapeConfirmationViewed", "bool" )
+
+	
+	Remote_RegisterServerFunction( "ClientCallback_SetShouldShowUnlockedRankedModeFeatured", "bool" )
+
+	Remote_RegisterServerFunction( "ClientCallback_MarkBattlePassPopupAsSeen", "int", 0, INT_MAX )
+	Remote_RegisterServerFunction( "ClientCallback_MarkBattlePassMilestoneAsSeen", "int", 0, INT_MAX )
+	Remote_RegisterServerFunction( "ClientCallback_MarkStoryEventDialoguePopupAsAttempted" )
+	Remote_RegisterServerFunction( "ClientCallback_MarkStoryEventDialoguePopupAsSeen", "itemflavor", eItemType.calevent_story_challenges, "int", -1, INT_MAX )
+	Remote_RegisterServerFunction( "ClientCallback_MarkStoryEventChallengesPopupAsSeen", "itemflavor", eItemType.calevent_story_challenges, "int", -1, INT_MAX )
+
+	
+	Remote_RegisterServerFunction( "ClientCallback_SetMatchPreferenceFlag", "int", INT_MIN, INT_MAX )
+	Remote_RegisterServerFunction( "ClientCallback_ClearMatchPreferenceFlag", "int", INT_MIN, INT_MAX )
+
+	Remote_RegisterUIFunction( "ServerCallback_GamemodeSelectorInitialize" )
+	Remote_RegisterServerFunction( "ClientCallback_GamemodeSelectorDismiss", "int", 0, GAMEMODE_MAX_SEEN_INDEX )
+
+	Remote_RegisterServerFunction( "UICallback_FTUEFlow_SetFTUEFlowStage", "int", 0, 100 )
+	Remote_RegisterServerFunction( "UICallback_RPPMatchMaking_SetMatchMakingStage", "int", 0, eRPPMatchMakingStage.COUNT )
+	Remote_RegisterServerFunction( "UICallback_NewPlayerMatchMaking_SetMatchMakingStage", "int", 0, eNewPlayerMatchMakingStage.COUNT )
+	Remote_RegisterServerFunction( "UICallback_MantleBoostFTUEFlow_SetFTUEFlowStage", "int", 0, 100 )
+
+	
+	Remote_RegisterServerFunction( "ClientCallback_SetPromoVersionSeen", "int", INT_MIN, INT_MAX )
+
+	Remote_RegisterServerFunction( "ClientCallback_AnsweredPostgameSurvey" )
+}
+
+
+
+bool function IsLobbyRefreshEnabled()
+{
+	return GetCurrentPlaylistVarBool( "lobby_refresh_enabled", false )
+}
+
+
+
+bool function IsLobbyUnhingedEnabled()
+{
+
+
+
+
+
+	return GetCurrentPlaylistVarBool( "lobby_unhinged_enabled", true )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,917 @@
+global function Sh_AirdropUnhinged_Init
+global function GetPlaylistVar_AirdropUnhingedEnabled
+global function Sh_AirdropUnhinged_GetCommsAction
+
+
+global function ServerToClient_AirdropUnhinged_Announcement
+
+
+
+
+
+
+
+
+
+
+
+global const string TARGETNAME_DROPPOD_UNHINGED = "care_package_unhinged"
+
+const string SCRIPTNAME_DROPPOD_UNHINGED_ICON_MAP = "droppod_loot_unhinged_icon_map"
+const float SCALE_DEATHFIELD_RADIUS = 0.85
+
+const bool DEBUG_PRINT = false
+
+
+
+
+global const vector HOPSCOTCH_COLOR = <66, 110, 223>
+global const vector HOPSCOTCH_ALTERNATIVE_COLOR = <64, 247, 255>
+
+enum eAirdropTheme
+{
+	DEFAULT,
+
+
+
+
+		HALLOWEEN_S30,
+
+
+		HOPSCOTCH,
+
+}
+
+struct AirdropData
+{
+	int round
+	int dropCount
+	float preWait
+	bool startOnShrink
+	array< array<string> > content
+}
+
+struct AirdropIconInfo
+{
+	var mapRui
+	var minimapRui
+	var worldspaceRui
+
+	bool isWorldspaceVisible = false
+	bool isPinged = false
+}
+
+struct
+{
+	asset iconDroppod
+	asset iconCarePackageAnnouncement
+	vector offsetDroppodPingIcon
+	string mapFeatureTitle
+	string mapFeatureDesc
+	string airdropTargetName
+
+	float worldIconPingDistance
+	float worldIconMinAlphaDistance
+	float worldIconMaxAlphaDistance
+
+	int enumCommsAction
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		AnnouncementData announcementData
+
+
+} airdropTheme
+
+struct
+{
+
+
+
+
+
+
+
+
+
+
+		table < entity, AirdropIconInfo > airdropToIconInfos
+		entity highlightedAirdrop
+
+} file
+
+void function Sh_AirdropUnhinged_Init()
+{
+	if ( !GetPlaylistVar_AirdropUnhingedEnabled() )
+		return
+
+	Sh_AidropUnhinged_SetupTheme()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		if ( GetPlaylistVar_AirdropUnhingedMapFeature() )
+		{
+			SetMapFeatureItem( 500, Localize( airdropTheme.mapFeatureTitle ), Localize( airdropTheme.mapFeatureDesc ), airdropTheme.iconDroppod )
+		}
+
+
+	Remote_RegisterClientFunction( "ServerToClient_AirdropUnhinged_Announcement" )
+
+	Sh_AirdropUnhinged_RegisterWPObjective()
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________AirdropSetup___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int function Sh_AirdropUnhinged_GetThemeFromCurrentPlaylist()
+{
+	string theme = GetPlaylistVar_AirdropUnhingedTheme()
+	switch ( theme )
+	{
+
+
+
+
+
+			case "halloween_s30":
+				return eAirdropTheme.HALLOWEEN_S30
+
+
+			case "hopscotch":
+				return eAirdropTheme.HOPSCOTCH
+
+		case eAirdropTheme.DEFAULT:
+		default:
+			return eAirdropTheme.DEFAULT
+	}
+
+	unreachable
+}
+
+void function Sh_AidropUnhinged_SetupTheme() 
+{
+	airdropTheme.airdropTargetName = TARGETNAME_DROPPOD_UNHINGED
+	int theme = Sh_AirdropUnhinged_GetThemeFromCurrentPlaylist()
+	switch ( theme )
+	{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+			case eAirdropTheme.HALLOWEEN_S30:
+			{
+				
+				airdropTheme.iconDroppod = $"rui/hud/gametype_icons/survival/care_package_icon"
+
+				airdropTheme.mapFeatureTitle = "#AIRDROP_UNHINGED_MAP_FEATURE_TITLE"
+				airdropTheme.mapFeatureDesc = "#AIRDROP_UNHINGED_MAP_FEATURE_DESC"
+
+				airdropTheme.offsetDroppodPingIcon = < 0, 0, 75.0 >
+
+				airdropTheme.worldIconPingDistance = 3000.0
+				airdropTheme.worldIconMinAlphaDistance = 3000.0
+				airdropTheme.worldIconMaxAlphaDistance = 3500.0
+
+				airdropTheme.enumCommsAction = eCommsAction.PING_AIRDROP_UNHINGED
+
+
+
+
+
+
+
+
+
+
+
+
+
+					
+					airdropTheme.announcementData.messageText = "#AIRDROP_UNHINGED_ANNOUNCEMENT"
+					Announcement_SetIcon( airdropTheme.announcementData, airdropTheme.iconDroppod )
+					Announcement_SetIconAspect( airdropTheme.announcementData, <1, 1, 0> )
+					Announcement_SetVerticalOffset( airdropTheme.announcementData, 50 )
+					Announcement_SetTitleColor( airdropTheme.announcementData, UNHINGED_COLOR )
+					Announcement_SetStyle( airdropTheme.announcementData, ANNOUNCEMENT_STYLE_SWEEP )
+
+				break
+			}
+
+
+		case eAirdropTheme.HOPSCOTCH:
+		{
+			airdropTheme.airdropTargetName = TARGETNAME_DROPPOD_HOPSCOTCH
+			
+			airdropTheme.iconDroppod = $"rui/hud/gametype_icons/wildcard/hopscotch_map_icon_blast_zone"
+			airdropTheme.iconCarePackageAnnouncement = $"rui/hud/gametype_icons/wildcard/hopscotch_map_icon_weapon"
+
+			airdropTheme.mapFeatureTitle = "#HOPSCOTCH_AIRDROP_MAP_FEATURE_TITLE"
+			airdropTheme.mapFeatureDesc = "#HOPSCOTCH_AIRDROP_MAP_FEATURE_SUBTEXT"
+
+			airdropTheme.offsetDroppodPingIcon = < 0, 0, 75.0 >
+
+			airdropTheme.worldIconPingDistance = 3000.0
+			airdropTheme.worldIconMinAlphaDistance = 3000.0
+			airdropTheme.worldIconMaxAlphaDistance = 3500.0
+
+			airdropTheme.enumCommsAction = eCommsAction.PING_AIRDROP_UNHINGED_HOPSCOTCH
+
+
+
+
+
+
+
+
+
+
+
+
+
+				
+				airdropTheme.announcementData.messageText = "#AIRDROP_UNHINGED_ANNOUNCEMENT"
+				Announcement_SetIcon( airdropTheme.announcementData, airdropTheme.iconDroppod )
+				Announcement_SetIconAspect( airdropTheme.announcementData, <1, 1, 0> )
+				Announcement_SetVerticalOffset( airdropTheme.announcementData, 50 )
+				Announcement_SetTitleColor( airdropTheme.announcementData, UNHINGED_COLOR )
+				Announcement_SetStyle( airdropTheme.announcementData, ANNOUNCEMENT_STYLE_SWEEP )
+
+			break
+		}
+
+		case eAirdropTheme.DEFAULT:
+		default:
+		{
+			
+			airdropTheme.iconDroppod = $"rui/hud/gametype_icons/survival/care_package_icon"
+
+			airdropTheme.mapFeatureTitle = "#AIRDROP_UNHINGED_MAP_FEATURE_TITLE"
+			airdropTheme.mapFeatureDesc = "#AIRDROP_UNHINGED_MAP_FEATURE_DESC"
+
+			airdropTheme.offsetDroppodPingIcon = < 0, 0, 75.0 >
+
+			airdropTheme.worldIconPingDistance = 3000.0
+			airdropTheme.worldIconMinAlphaDistance = 3000.0
+			airdropTheme.worldIconMaxAlphaDistance = 3500.0
+
+			airdropTheme.enumCommsAction = eCommsAction.PING_AIRDROP_UNHINGED
+
+
+
+
+
+
+
+
+
+
+
+
+
+				
+				airdropTheme.announcementData.messageText = "#AIRDROP_UNHINGED_ANNOUNCEMENT"
+				Announcement_SetIcon( airdropTheme.announcementData, airdropTheme.iconDroppod )
+				Announcement_SetIconAspect( airdropTheme.announcementData, <1, 1, 0> )
+				Announcement_SetVerticalOffset( airdropTheme.announcementData, 50 )
+				Announcement_SetTitleColor( airdropTheme.announcementData, UNHINGED_COLOR )
+				Announcement_SetStyle( airdropTheme.announcementData, ANNOUNCEMENT_STYLE_SWEEP )
+
+
+			break
+		}
+	}
+}
+
+int function Sh_AirdropUnhinged_GetCommsAction()
+{
+	return airdropTheme.enumCommsAction
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________UTILITY___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________AirdropDeploy___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerToClient_AirdropUnhinged_Announcement()
+{
+	int theme = Sh_AirdropUnhinged_GetThemeFromCurrentPlaylist()
+	switch ( theme )
+	{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		case eAirdropTheme.HOPSCOTCH:
+		{
+			CenterAnnouncementItem banner = CenterAnnouncements_CreateNotchedStyle()
+			banner.mainText = Localize( "#HOPSCOTCH_AIRDROP_MAP_FEATURE_TITLE" )
+			banner.mainIcon1 = airdropTheme.iconCarePackageAnnouncement
+			banner.mainIcon1Color = HOPSCOTCH_ALTERNATIVE_COLOR / 255.0
+			banner.leftTexture = $"rui/hud/splash/splash_hopscotch_texture"
+			banner.rightTexture = $"rui/hud/splash/splash_hopscotch_texture"
+			banner.imageContainerHeight = 50
+			banner.imageContainerFrameColor = HOPSCOTCH_ALTERNATIVE_COLOR / 255.0
+			banner.leftEndPadding = 120.0
+			banner.rightEndPadding = 120.0
+			banner.frameColor = HOPSCOTCH_ALTERNATIVE_COLOR / 255.0
+			CenterAnnouncementItem subBanner = CenterAnnouncements_CreateGradientStyle()
+			subBanner.mainText = Localize( "#HOPSCOTCH_AIRDROP_MAP_FEATURE_SUBTEXT" )
+			subBanner.subTextColor = HOPSCOTCH_COLOR / 255.0
+			subBanner.mainTextIsUpper = false
+			subBanner.scalar = 0.5
+			subBanner.paddingTop = 10
+			subBanner.leftEndPadding = 200
+			subBanner.rightEndPadding = 200
+			AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ banner, subBanner ] )
+			builder.priority = eHudNotificationQueuePriority.HIGH
+			builder.soundAliases = [ "hopscotch_banner_carePackage_1p" ]
+			CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.PLAYER )
+			break
+		}
+
+		default:
+		{
+			CenterAnnouncementItem banner = CenterAnnouncements_CreateNotchedStyle()
+			banner.mainText = Localize( airdropTheme.mapFeatureTitle )
+			banner.mainIcon1 = airdropTheme.iconDroppod
+			banner.frameColor = UNHINGED_COLOR / 255.0
+			banner.textureColor = UNHINGED_COLOR / 255.0
+			banner.imageContainerFrameColor = UNHINGED_COLOR / 255.0
+			banner.priority = eHudNotificationQueuePriority.HIGH
+			CenterAnnouncements_QueueItem( banner, ePersistenceContext.PLAYER )
+			break
+		}
+	}
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________CallbackHandling___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function Sh_AirdropUnhinged_IsUnhingedAirdrop( entity airdrop )
+{
+	return airdrop.GetTargetName() == airdropTheme.airdropTargetName
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________WP_Objective___________________________(){}
+#endif
+
+void function Sh_AirdropUnhinged_RegisterWPObjective()
+{
+	WPObjective_Settings settings
+	settings.scriptName = SCRIPTNAME_DROPPOD_UNHINGED_ICON_MAP
+
+	settings.enumWaypoint = eWaypoint.AIRDROP_UNHINGED
+	settings.enumPingType = ePingType.AIRDROP_UNHINGED
+	settings.enumCommsAction = airdropTheme.enumCommsAction
+	settings.enumMinimapObject_prop_script = eMinimapObject_prop_script.AIRDROP_UNHINGED
+
+	settings.iconInWorld = airdropTheme.iconDroppod
+	settings.iconMap = airdropTheme.iconDroppod
+
+	settings.worldIconPingDistance = airdropTheme.worldIconPingDistance
+	settings.worldIconMinAlphaDistance = airdropTheme.worldIconMinAlphaDistance
+	settings.worldIconMaxAlphaDistance = airdropTheme.worldIconMaxAlphaDistance
+
+	settings.pingText = airdropTheme.mapFeatureTitle
+
+	WPObjective_Register( settings )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________DEV_Commands___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________PlaylistVariables___________________________(){}
+#endif
+
+bool function GetPlaylistVar_AirdropUnhingedEnabled()
+{
+	return GetCurrentPlaylistVarBool( "airdrop_unhinged_enabled", false )
+}
+
+bool function GetPlaylistVar_AirdropUnhingedMapFeature()
+{
+	return GetCurrentPlaylistVarBool( "airdrop_unhinged_map_feature", false ) && GetPlaylistVar_AirdropUnhingedEnabled()
+}
+
+string function GetPlaylistVar_AirdropUnhingedTheme()
+{
+	return GetCurrentPlaylistVarString( "airdrop_unhinged_theme", "" )
+}
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________ThemeHandling___________________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+

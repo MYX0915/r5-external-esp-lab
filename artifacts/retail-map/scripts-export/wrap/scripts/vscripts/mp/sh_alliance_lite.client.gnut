@@ -1,0 +1,662 @@
+
+global function AllianceLite_Init
+global function AllianceLite_RegisterAllianceData
+global function AllianceLite_RegisterAlliance
+global function AllianceLite_IsEnabled
+global function AllianceLite_IsValidAlliance
+global function AllianceLite_GetAllAlliances
+global function AllianceLite_GetSelectableAlliances
+global function AllianceLite_GetAllianceIcon
+global function AllianceLite_GetAllianceLargeIcon
+global function AllianceLite_GetAllianceDescription
+global function AllianceLite_GetAllianceScore
+global function AllianceLite_GetAlliancePlayerCount
+global function AllianceLite_GetPlayerScoreContribution
+global function AllianceLite_GetPlayerAlliance
+global function AllianceLite_GetAllianceIndex
+global function AllianceLite_NormalizeAllianceRef
+global function AllianceLite_AllianceRefFromIndex
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global function AllianceLite_GetAllianceColor
+global function AllianceLite_RequestSetAlliance
+
+
+const string ALLIANCE_LITE_INVALID = "INVALID"
+const string ALLIANCE_LITE_NEUTRAL = "NEUTRAL"
+
+const string NETVAR_ALLIANCE_LITE_INDEX = "AllianceLite_Index"
+const string NETVAR_ALLIANCE_LITE_SCORE_PREFIX = "AllianceLite_Score_"
+const string NETVAR_ALLIANCE_LITE_COUNT_PREFIX = "AllianceLite_Count_"
+const string NETVAR_ALLIANCE_LITE_SCORE_PLAYER = "AllianceLite_Score_Player"
+
+const asset DATA_ALLIANCE_LITE_DEFAULT = $"datatable/alliance_lite_default.rpak"
+
+const asset DATA_ALLIANCE_LITE_HALLOWEEN_S30 = $"datatable/alliance_lite_halloween_s30.rpak"
+
+
+const table< string, asset > ALLIANCE_LITE_ALIAS_TO_DATA = {
+	DEFAULT = DATA_ALLIANCE_LITE_DEFAULT,
+
+
+	HALLOWEEN_S30 = DATA_ALLIANCE_LITE_HALLOWEEN_S30,
+
+}
+
+struct
+{
+	string datatable = ""
+	bool trackContribution = false
+} tuning
+
+struct
+{
+	bool isEnabled
+
+	array< string > allAllianceRefs
+	table< string, asset > allianceRefToIcon
+	table< string, int > allianceRefToIndex
+	table< string, int > allianceRefToScore
+	table< string, vector > allianceRefToColor
+	table< string, string > allianceRefToDescription
+	table< string, asset > allianceRefToLargeIcon
+
+
+
+
+} file
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________ENABLED__________________(){}
+#endif
+
+
+bool function AllianceLite_PlaylistEnabled()
+{
+	return GetCurrentPlaylistVarBool( "alliance_lite_enabled", false )
+}
+
+
+
+bool function AllianceLite_IsEnabled()
+{
+	return file.isEnabled && AllianceLite_PlaylistEnabled()
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________INIT__________________(){}
+#endif
+
+
+void function AllianceLite_Init()
+{
+	if ( !AllianceLite_PlaylistEnabled() )
+		return
+
+	RegisterTuningStruct( "tuning", "alliance_lite_" )
+
+	AllianceLite_RegisterAllianceData( DATA_ALLIANCE_LITE_DEFAULT )
+	if ( !(AllianceLite_NormalizeAllianceRef( ALLIANCE_LITE_NEUTRAL ) in file.allianceRefToIndex) )
+	{
+		Warning( "%s - Disabling Lite Alliances because default alliance data could not be loaded.", FUNC_NAME() )
+		return
+	}
+
+	file.isEnabled = true
+
+	string dataTableAlias = tuning.datatable.toupper()
+	if ( dataTableAlias != "" && dataTableAlias in ALLIANCE_LITE_ALIAS_TO_DATA )
+	{
+		AllianceLite_RegisterAllianceData( ALLIANCE_LITE_ALIAS_TO_DATA[ dataTableAlias ] )
+	}
+
+	AllianceLite_RegisterNetworking()
+
+
+
+
+
+		AddCallback_OnCharacterSelectMenuOpened( AllianceLite_OnCharacterSelectMenuOpened )
+
+
+	Remote_RegisterServerFunction( "ClientToServer_AllianceLite_RequestSetAlliance", "int", 0, file.allAllianceRefs.len() - 1 )
+}
+
+
+
+void function AllianceLite_RegisterNetworking()
+{
+	RegisterNetworkedVariable( NETVAR_ALLIANCE_LITE_INDEX, SNDC_PLAYER_GLOBAL, SNVT_INT, -1 )
+	if ( tuning.trackContribution )
+	{
+		RegisterNetworkedVariable( NETVAR_ALLIANCE_LITE_SCORE_PLAYER, SNDC_PLAYER_EXCLUSIVE, SNVT_BIG_INT, 0 )
+	}	
+
+	for ( int allianceIndex = 0; allianceIndex < file.allAllianceRefs.len(); allianceIndex++ )
+	{
+		RegisterNetworkedVariable( AllianceLite_GetAllianceScoreNetVar( allianceIndex ), SNDC_GLOBAL, SNVT_BIG_INT, 0 )
+		RegisterNetworkedVariable( AllianceLite_GetAllianceCountNetVar( allianceIndex ), SNDC_GLOBAL, SNVT_INT, 0 )
+	}
+
+
+	RegisterNetVarIntChangeCallback( NETVAR_ALLIANCE_LITE_INDEX, AllianceLite_OnPlayerAllianceChanged_FactionSelect )
+
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________CALLBACKS__________________(){}
+#endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function AllianceLite_OnCharacterSelectMenuOpened()
+{
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________REGISTER__________________(){}
+#endif
+
+
+void function AllianceLite_RegisterAllianceData( asset dataTableAsset )
+{
+	var dataTable = GetDataTable( dataTableAsset )
+	int rowCount = GetDataTableRowCount( dataTable )
+
+	int col_allianceRef = GetDataTableColumnByName( dataTable, "allianceRef" )
+	int col_icon = GetDataTableColumnByName( dataTable, "icon" )
+	int col_color = GetDataTableColumnByName( dataTable, "color" )
+	int col_description = GetDataTableColumnByName( dataTable, "description" )
+	int col_largeIcon = GetDataTableColumnByName( dataTable, "largeIcon" )
+
+	Assert( col_allianceRef >= 0, format( "%s - Data table requires an allianceRef column", FUNC_NAME() ) )
+	Assert( col_icon >= 0, format( "%s - Data table requires an icon column", FUNC_NAME() ) )
+	Assert( col_largeIcon >= 0, format( "%s - Data table requires a largeIcon column", FUNC_NAME() ) )
+	for ( int rowIdx = 0; rowIdx < rowCount; rowIdx++ )
+	{
+		string allianceRef = AllianceLite_NormalizeAllianceRef( GetDataTableString( dataTable, rowIdx, col_allianceRef ) )
+		if ( allianceRef == "" )
+			continue
+
+		asset icon = GetDataTableAsset( dataTable, rowIdx, col_icon )
+		asset largeIcon = GetDataTableAsset( dataTable, rowIdx, col_largeIcon )
+		vector color = GetDataTableVector( dataTable, rowIdx, col_color )
+
+		string description = col_description >= 0 ? GetDataTableString( dataTable, rowIdx, col_description ) : ""
+
+		AllianceLite_RegisterAlliance( allianceRef, icon, color, description, largeIcon )
+	}
+}
+
+
+
+void function AllianceLite_RegisterAlliance( string allianceRef, asset icon, vector color = COLOR_WHITE, string description = "", asset largeIcon = $"" )
+{
+	allianceRef = AllianceLite_NormalizeAllianceRef( allianceRef )
+	Assert( allianceRef != "", format( "%s - allianceRef cannot be empty.", FUNC_NAME() ) )
+	Assert( icon != $"", format( "%s - icon must be supplied for allianceRef \"%s\".", FUNC_NAME(), allianceRef ) )
+	Assert( !(allianceRef in file.allianceRefToIndex), format( "%s - allianceRef cannot be registered twice.", FUNC_NAME() ) )
+
+	int allianceIndex = file.allAllianceRefs.len()
+
+	file.allianceRefToIcon[ allianceRef ] <- icon
+	file.allianceRefToIndex[ allianceRef ] <- allianceIndex
+	file.allianceRefToColor[ allianceRef ] <- color
+	file.allianceRefToScore[ allianceRef ] <- 0
+	file.allianceRefToDescription[ allianceRef ] <- description
+	file.allianceRefToLargeIcon[ allianceRef ] <- largeIcon
+
+
+
+
+	file.allAllianceRefs.append( allianceRef )
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________INTERFACE__________________(){}
+#endif
+
+
+bool function AllianceLite_IsValidAlliance( string allianceRef )
+{
+	if ( !AllianceLite_IsEnabled() )
+		return false
+
+	return AllianceLite_NormalizeAllianceRef( allianceRef ) in file.allianceRefToIndex
+}
+
+
+
+array< string > function AllianceLite_GetAllAlliances()
+{
+	if ( !AllianceLite_IsEnabled() )
+		return []
+
+	return clone file.allAllianceRefs
+}
+
+
+
+array< string > function AllianceLite_GetSelectableAlliances()
+{
+	if ( !AllianceLite_IsEnabled() )
+		return []
+
+	array< string > alliances
+	if ( GetCurrentPlaylistVarString( "alliance_lite_selectable_alliances", "" ) != "" )
+	{
+		alliances = GetTrimmedSplitString( GetCurrentPlaylistVarString( "alliance_lite_selectable_alliances", "" ), " " )
+		foreach ( string allianceRef in alliances )
+		{
+			if ( !AllianceLite_IsValidAlliance( allianceRef ) )
+			{
+				Warning( "%s - Ignoring invalid allianceRef \"%s\" in alliance_lite_selectable_alliances playlist variable.", FUNC_NAME(), allianceRef )
+				alliances.removebyvalue( allianceRef )
+			}
+		}
+	}
+	else
+	{
+		alliances = clone file.allAllianceRefs
+		if ( alliances.find( ALLIANCE_LITE_INVALID ) >= 0 )
+		{
+			alliances.removebyvalue( ALLIANCE_LITE_INVALID )
+		}
+	}
+
+	return alliances
+}
+
+
+
+asset function AllianceLite_GetAllianceIcon( string allianceRef )
+{
+	if ( !AllianceLite_IsEnabled() )
+		return $""
+
+	allianceRef = AllianceLite_NormalizeAllianceRef( allianceRef )
+	Assert( AllianceLite_IsValidAlliance( allianceRef ), format( "%s - allianceRef \"%s\" is not registered", FUNC_NAME(), allianceRef ) )
+
+	return file.allianceRefToIcon[ allianceRef ]
+}
+
+
+
+asset function AllianceLite_GetAllianceLargeIcon( string allianceRef )
+{
+	if ( !AllianceLite_IsEnabled() )
+		return $""
+
+	allianceRef = AllianceLite_NormalizeAllianceRef( allianceRef )
+	Assert( AllianceLite_IsValidAlliance( allianceRef ), format( "%s - allianceRef \"%s\" is not registered", FUNC_NAME(), allianceRef ) )
+
+	return file.allianceRefToLargeIcon[ allianceRef ]
+}
+
+
+
+string function AllianceLite_GetAllianceDescription( string allianceRef )
+{
+	if ( !AllianceLite_IsEnabled() )
+		return ""
+
+	allianceRef = AllianceLite_NormalizeAllianceRef( allianceRef )
+	if ( !AllianceLite_IsValidAlliance( allianceRef ) )
+		return ""
+
+	if ( !(allianceRef in file.allianceRefToDescription) )
+		return ""
+
+	return file.allianceRefToDescription[ allianceRef ]
+}
+
+
+
+vector function AllianceLite_GetAllianceColor( string allianceRef )
+{
+	if ( !AllianceLite_IsEnabled() )
+		return COLOR_WHITE
+
+	allianceRef = AllianceLite_NormalizeAllianceRef( allianceRef )
+	if ( !AllianceLite_IsValidAlliance( allianceRef ) )
+		return COLOR_WHITE
+
+	if ( !(allianceRef in file.allianceRefToColor) )
+		return COLOR_WHITE
+
+	return file.allianceRefToColor[ allianceRef ]
+}
+
+
+
+void function AllianceLite_RequestSetAlliance( string allianceRef )
+{
+	if ( !AllianceLite_IsEnabled() )
+		return
+
+	allianceRef = AllianceLite_NormalizeAllianceRef( allianceRef )
+	int index = file.allAllianceRefs.find( allianceRef )
+	if ( index < 0 )
+		return
+
+	Remote_ServerCallFunction( "ClientToServer_AllianceLite_RequestSetAlliance", index )
+}
+
+
+
+int function AllianceLite_GetAllianceScore( string allianceRef )
+{
+	if ( !AllianceLite_IsEnabled() )
+		return 0
+
+	allianceRef = AllianceLite_NormalizeAllianceRef( allianceRef )
+	if ( !AllianceLite_IsValidAlliance( allianceRef ) )
+		return 0
+
+	int allianceIndex = AllianceLite_GetAllianceIndex( allianceRef )
+	return GetGlobalNetInt( AllianceLite_GetAllianceScoreNetVar( allianceIndex ) )
+}
+
+
+
+int function AllianceLite_GetAlliancePlayerCount( string allianceRef )
+{
+	if ( !AllianceLite_IsEnabled() )
+		return 0
+
+	allianceRef = AllianceLite_NormalizeAllianceRef( allianceRef )
+	if ( !AllianceLite_IsValidAlliance( allianceRef ) )
+		return 0
+
+	int allianceIndex = AllianceLite_GetAllianceIndex( allianceRef )
+	return GetGlobalNetInt( AllianceLite_GetAllianceCountNetVar( allianceIndex ) )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int function AllianceLite_GetPlayerScoreContribution( entity player )
+{
+	if ( !AllianceLite_IsEnabled() )
+		return 0
+	if ( !IsValidPlayer( player ) )
+		return 0
+	if ( !tuning.trackContribution )
+		return 0
+
+	return player.GetPlayerNetInt( NETVAR_ALLIANCE_LITE_SCORE_PLAYER )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+string function AllianceLite_GetPlayerAlliance( entity player )
+{
+	if ( !AllianceLite_IsEnabled() )
+		return ALLIANCE_LITE_INVALID
+
+	if ( !IsValidPlayer( player ) )
+		return ALLIANCE_LITE_INVALID
+
+	string allianceRef = AllianceLite_AllianceRefFromIndex( player.GetPlayerNetInt( NETVAR_ALLIANCE_LITE_INDEX ) )
+	return AllianceLite_NormalizeAllianceRef( allianceRef )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+int function AllianceLite_GetAllianceIndex( string allianceRef )
+{
+	allianceRef = AllianceLite_NormalizeAllianceRef( allianceRef )
+	Assert( AllianceLite_IsValidAlliance( allianceRef ), format( "%s - allianceRef \"%s\" is not registered", FUNC_NAME(), allianceRef ) )
+
+	return file.allianceRefToIndex[ allianceRef ]
+}
+
+
+#if INTELLIJ_OUTLINE_SECTION_MARKER
+void function _____________HELPER__________________(){}
+#endif
+
+
+string function AllianceLite_NormalizeAllianceRef( string allianceRef )
+{
+	return allianceRef.toupper()
+}
+
+
+
+string function AllianceLite_AllianceRefFromIndex( int allianceIndex )
+{
+	if ( allianceIndex < 0 || allianceIndex >= file.allAllianceRefs.len() )
+		return ALLIANCE_LITE_INVALID
+
+	return file.allAllianceRefs[ allianceIndex ]
+}
+
+
+
+string function AllianceLite_GetAllianceScoreNetVar( int allianceIndex )
+{
+	return format( "%s%d", NETVAR_ALLIANCE_LITE_SCORE_PREFIX, allianceIndex )
+}
+
+
+
+string function AllianceLite_GetAllianceCountNetVar( int allianceIndex )
+{
+	return format( "%s%d", NETVAR_ALLIANCE_LITE_COUNT_PREFIX, allianceIndex )
+}
+
+
+
+void function AllianceLite_OnPlayerAllianceChanged_FactionSelect( entity player, int allianceIndex )
+{
+	if ( !IsValid( player ) )
+		return
+
+	if ( player.GetTeam() != GetLocalClientPlayer().GetTeam() )
+        return
+
+	if ( allianceIndex < 0 || allianceIndex >= file.allAllianceRefs.len() )
+		return
+
+	if ( file.allAllianceRefs[ allianceIndex ] == ALLIANCE_LITE_INVALID )
+		return
+
+	FactionSelect_UpdateSelectMenus()
+}
+

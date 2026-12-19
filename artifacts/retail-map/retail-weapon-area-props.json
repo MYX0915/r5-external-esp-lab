@@ -1,0 +1,440 @@
+{
+  "kind": "static_scenery_not_pickup_positions",
+  "props": [
+    {
+      "index": 9419,
+      "model": "mdl/canyonlands/firing_range_loot_mat_2x2.rmdl",
+      "origin": [
+        -7338.16015625,
+        1410.0,
+        -22.0
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0399999618530273
+    },
+    {
+      "index": 9420,
+      "model": "mdl/canyonlands/firing_range_loot_mat_2x2.rmdl",
+      "origin": [
+        -7338.16015625,
+        -393.0,
+        -21.9953670501709
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0399999618530273
+    },
+    {
+      "index": 9421,
+      "model": "mdl/canyonlands/firing_range_loot_mat_2x2.rmdl",
+      "origin": [
+        -7227.0,
+        756.0,
+        -22.0
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0399999618530273
+    },
+    {
+      "index": 9422,
+      "model": "mdl/canyonlands/firing_range_loot_mat_2x2.rmdl",
+      "origin": [
+        -7227.0,
+        262.0,
+        -22.0
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0399999618530273
+    },
+    {
+      "index": 9518,
+      "model": "mdl/canyonlands/firing_range_loot_mat_1x2.rmdl",
+      "origin": [
+        -7387.0,
+        755.9998168945312,
+        -22.0
+      ],
+      "angles": [
+        0.0,
+        -90.00025939941406,
+        0.0
+      ],
+      "scale": 1.0399999618530273
+    },
+    {
+      "index": 9519,
+      "model": "mdl/canyonlands/firing_range_loot_mat_1x2.rmdl",
+      "origin": [
+        -7387.0,
+        261.99981689453125,
+        -22.0
+      ],
+      "angles": [
+        0.0,
+        -90.00025939941406,
+        0.0
+      ],
+      "scale": 1.0399999618530273
+    },
+    {
+      "index": 9520,
+      "model": "mdl/canyonlands/firing_range_loot_mat_side_3x1.rmdl",
+      "origin": [
+        -7315.67919921875,
+        -177.89480590820312,
+        -21.592529296875
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9521,
+      "model": "mdl/canyonlands/firing_range_loot_mat_side_3x1.rmdl",
+      "origin": [
+        -7315.67919921875,
+        1195.105224609375,
+        -21.592529296875
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9802,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52392578125,
+        728.9066162109375,
+        -17.405696868896484
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9814,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52392578125,
+        999.2816162109375,
+        -19.405696868896484
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9960,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -9414.123046875,
+        511.81707763671875,
+        2091.938232421875
+      ],
+      "angles": [
+        0.0,
+        -180.0,
+        0.0
+      ],
+      "scale": 2.275797128677368
+    },
+    {
+      "index": 9961,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.6103515625,
+        291.8072204589844,
+        -17.182756423950195
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9962,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.609375,
+        727.1099853515625,
+        -17.182756423950195
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9963,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.609375,
+        232.23497009277344,
+        -17.182756423950195
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9964,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.609375,
+        996.8599853515625,
+        -19.057756423950195
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9965,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.6103515625,
+        22.057233810424805,
+        -19.057756423950195
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9966,
+      "model": "mdl/canyonlands/firing_range_weapon_rack_base.rmdl",
+      "origin": [
+        -7227.6103515625,
+        786.5572509765625,
+        -17.182756423950195
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 9967,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52490234375,
+        785.0355224609375,
+        -17.40569496154785
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 10039,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52392578125,
+        233.90664672851562,
+        -18.155696868896484
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 10071,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52490234375,
+        290.0355529785156,
+        -17.40569496154785
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 10090,
+      "model": "mdl/canyonlands/firing_range_loot_mat_side_1x1.rmdl",
+      "origin": [
+        -7384.0234375,
+        -855.80078125,
+        -21.0
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 0.9327337741851807
+    },
+    {
+      "index": 10091,
+      "model": "mdl/canyonlands/firing_range_loot_mat_side_1x1.rmdl",
+      "origin": [
+        -7384.0,
+        1874.0,
+        -21.0
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 0.9327337741851807
+    },
+    {
+      "index": 10092,
+      "model": "mdl/canyonlands/firing_range_loot_mat_side_1x1.rmdl",
+      "origin": [
+        -7073.43212890625,
+        42.460819244384766,
+        -21.695714950561523
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 0.9875215888023376
+    },
+    {
+      "index": 10093,
+      "model": "mdl/canyonlands/firing_range_loot_mat_side_1x1.rmdl",
+      "origin": [
+        -7073.43212890625,
+        974.6812133789062,
+        -21.695714950561523
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 0.9875215888023376
+    },
+    {
+      "index": 10094,
+      "model": "mdl/canyonlands/firing_range_loot_mat_side_1x1.rmdl",
+      "origin": [
+        -7383.513671875,
+        43.448341369628906,
+        -21.695714950561523
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 0.9875215888023376
+    },
+    {
+      "index": 10095,
+      "model": "mdl/canyonlands/firing_range_loot_mat_side_1x1.rmdl",
+      "origin": [
+        -7383.513671875,
+        974.6812133789062,
+        -21.695714950561523
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 0.9875215888023376
+    },
+    {
+      "index": 10096,
+      "model": "mdl/canyonlands/firing_range_weapon_rack.rmdl",
+      "origin": [
+        -7227.52490234375,
+        22.035552978515625,
+        -19.40569496154785
+      ],
+      "angles": [
+        0.0,
+        90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 10364,
+      "model": "mdl/canyonlands/firing_range_weapon_wall_02.rmdl",
+      "origin": [
+        -7227.87109375,
+        756.930419921875,
+        -17.973134994506836
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    },
+    {
+      "index": 10365,
+      "model": "mdl/canyonlands/firing_range_weapon_wall_02.rmdl",
+      "origin": [
+        -7227.87109375,
+        261.8053894042969,
+        -17.973134994506836
+      ],
+      "angles": [
+        0.0,
+        -90.0,
+        0.0
+      ],
+      "scale": 1.0
+    }
+  ]
+}

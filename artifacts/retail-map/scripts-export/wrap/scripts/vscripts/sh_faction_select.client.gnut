@@ -1,0 +1,340 @@
+
+global const float FACTION_MENU_SELECT_TIME = 8.0
+const string FACTION_MENU_HOVER_BEAST_SFX = "Unhinged_Wildcard_UI_Halloween_FactionSelection_Hover_Beast_1P"
+const string FACTION_MENU_HOVER_DEMON_SFX = "Unhinged_Wildcard_UI_Halloween_FactionSelection_Hover_Demon_1P"
+const string FACTION_MENU_SELECT_BEAST_SFX = "Unhinged_Wildcard_UI_Halloween_FactionSelection_Select_Beast_1P"
+const string FACTION_MENU_SELECT_DEMON_SFX = "Unhinged_Wildcard_UI_Halloween_FactionSelection_Select_Demon_1P"
+
+
+global function FactionSelection
+global function PreFactionSelectionFade
+global function FactionSelection_ResetState
+global function CleanUpFactionSelection
+global function FactionSelection_IsActive
+global function FactionSelection_HasInput
+global function FactionSelection_GetFactionChoice
+global function FactionSelection_GetAllianceChoice
+global function FactionSelection_GetStartTime
+global function FactionSelection_GetEndTime
+
+struct {
+    var				 factionSelectionRui
+    bool             factionSelectionActive = false
+    bool             factionSelectionHasInput = false
+    int              factionSelectionChoice = -1
+    int              allianceSelectionChoice = -1
+    float            factionSelectionStartTime = 0.0
+    float            factionSelectionEndTime = 0.0
+    bool functionref( int ) menuKeyInputCallback
+} file
+
+void function PreFactionSelectionFade()
+{
+	AssertIsNewThread()
+
+	thread FadeInOut(0.5, 0.5, 0.5)
+	while( Time() < GetGlobalNetTime( "characterSelectPicksEndTime" ) + 0.8 )
+		WaitFrame()
+}
+
+void function FactionSelection( array< void functionref() > Callbacks_OnCharacterMenuClosed, float endTime )
+{
+	AssertIsNewThread()
+    EndCharacterSelectClosingSignal()
+
+    entity player = GetLocalClientPlayer()
+    if ( !IsValid( player ) )
+		return
+
+    EndSignal( player, "OnDeath" )
+    EndSignal( player, "OnDestroy" )
+
+	foreach( func in Callbacks_OnCharacterMenuClosed )
+		func()
+
+	bool shouldHideCharacterSelectRoom = GetCurrentPlaylistVarBool( "survival_hide_character_select_room", false )
+
+	if ( shouldHideCharacterSelectRoom )
+		CharacterSelect_RestorePlayerView()
+
+	file.factionSelectionStartTime = Time()
+
+	const int DIR_LEFT = -1
+	const int DIR_MIDDLE = 0
+	const int DIR_RIGHT = 1
+
+	const int demonChoice = 0
+	const int beastChoice = 1
+
+	file.factionSelectionActive = true
+	file.factionSelectionHasInput = false
+	file.factionSelectionChoice = -1
+	file.allianceSelectionChoice = -1
+	float minDisplayDuration = GetCurrentPlaylistVarFloat( "halloween_faction_selection_min_duration", FACTION_MENU_SELECT_TIME )
+	float timelineDuration = GetCurrentPlaylistVarFloat( "halloween_faction_selection_duration", 0.0 )
+	if ( timelineDuration > minDisplayDuration )
+		minDisplayDuration = timelineDuration
+	float minEndTime = Time() + minDisplayDuration
+	file.factionSelectionEndTime = endTime > minEndTime ? endTime : minEndTime
+
+
+	CharSelectScreen_ToggleButtonsVisibility( false )
+	RunUIScript( "UI_CloseCharacterSelect" )
+
+    FactionSelect_UpdateSelectMenus()
+
+	file.factionSelectionRui = CreateCockpitPostFXRui( $"ui/faction_selection_menu.rpak" )
+	Populate_FactionSelectionRUI()
+
+	SetFakeMenuOpenState( eFakeMenuState.IN_FAKE_MENU, "faction_selection_menu" )
+
+	PassByReferenceFloat viewInputPos
+	PassByReferenceFloat moveInputPos
+	PassByReferenceFloat dpadInputPos
+
+	PassByReferenceBool shouldUse
+
+	HudInputContext inputContext
+	inputContext.keyInputCallback = bool function( int key ) : ( shouldUse, dpadInputPos )
+	{
+		dpadInputPos.value = 0
+
+		switch ( key )
+		{
+			case BUTTON_A:
+			case BUTTON_X:
+			case BUTTON_TRIGGER_RIGHT:
+			case MOUSE_LEFT:
+			{
+				shouldUse.value = true
+				break
+			}
+
+			case BUTTON_DPAD_LEFT:
+			{
+				dpadInputPos.value = -1
+				break
+			}
+
+			case BUTTON_DPAD_RIGHT:
+			{
+				dpadInputPos.value = 1
+				break
+			}
+
+			default:
+			{
+				break
+			}
+		}
+
+		return false
+	}
+	file.menuKeyInputCallback = inputContext.keyInputCallback
+	inputContext.viewInputCallback = bool function( float x, float y ) : ( viewInputPos )
+	{
+		viewInputPos.value = x
+		return true
+	}
+	inputContext.moveInputCallback = bool function( float x, float y ) : ( moveInputPos )
+	{
+		if ( !IsControllerModeActive() )
+			return false
+
+		moveInputPos.value = x
+		return true
+	}
+	inputContext.hudInputFlags = (HIF_BLOCK_WAYPOINT_FOCUS)
+
+	entity viewPlayer = GetLocalViewPlayer()
+    if ( !IsValid( viewPlayer ) )
+        return
+
+	bool isLocalPlayer = IsLocalClientPlayer( viewPlayer )
+
+	OnThreadEnd(
+		void function() : ( isLocalPlayer )
+		{
+			file.factionSelectionActive = false
+			file.factionSelectionHasInput = false
+
+			if ( isLocalPlayer )
+            {
+				HudInput_PopContext()
+            }
+
+			SetFakeMenuOpenState( eFakeMenuState.NOT_IN_FAKE_MENU, "" )
+			file.menuKeyInputCallback = null
+
+			FactionSelect_UpdateSelectMenus()
+		}
+	)
+
+	if ( isLocalPlayer )
+	{
+		HudInput_PushContext( inputContext )
+	}
+
+	while ( file.factionSelectionChoice == -1 && Time() < file.factionSelectionEndTime )
+	{
+		viewInputPos.value = 0
+		moveInputPos.value = 0
+		dpadInputPos.value = 0
+		shouldUse.value    = false
+
+		viewPlayer = GetLocalViewPlayer()
+		if ( !IsValid( viewPlayer ) )
+			return
+
+		int selectedDirection = DIR_MIDDLE
+		while ( !shouldUse.value && Time() < file.factionSelectionEndTime )
+		{
+			const float MOUSE_DEADZONE = 4.0
+			const float CONTROLLER_DEADZONE = 0.4
+			float deadzone = IsControllerModeActive() ? CONTROLLER_DEADZONE : MOUSE_DEADZONE
+
+			bool isValidViewInput = fabs( viewInputPos.value ) > deadzone
+			bool isValidMoveInput = fabs( moveInputPos.value ) > deadzone
+			bool isValidDpadInput = fabs( dpadInputPos.value ) > deadzone
+			bool isValidInput = isValidViewInput || isValidMoveInput || isValidDpadInput
+
+			float inputVal = 0.0
+			if ( isValidDpadInput )
+			{
+				inputVal = dpadInputPos.value
+			}
+			else if ( isValidViewInput )
+			{
+				inputVal = viewInputPos.value
+			}
+			else if ( isValidMoveInput )
+			{
+				inputVal = moveInputPos.value
+			}
+
+			bool hasDirectionChanged = false
+			if ( isValidInput && inputVal > 0 && selectedDirection != DIR_RIGHT )
+			{
+				selectedDirection = DIR_RIGHT
+				EmitUISound( FACTION_MENU_HOVER_DEMON_SFX )
+				hasDirectionChanged = true
+			}
+			else if ( isValidInput && inputVal < 0 && selectedDirection != DIR_LEFT )
+			{
+				selectedDirection = DIR_LEFT
+				EmitUISound( FACTION_MENU_HOVER_BEAST_SFX )
+				hasDirectionChanged = true
+			}
+
+			if ( isValidInput && hasDirectionChanged )
+			{
+				RuiSetFloat( file.factionSelectionRui, "mouseLeftRightPos", inputVal )
+			}
+
+			WaitFrame()
+		}
+
+		if ( shouldUse.value )
+		{
+			array<string> alliances = AllianceLite_GetSelectableAlliances()
+			if ( selectedDirection == DIR_RIGHT )
+			{
+				AllianceLite_RequestSetAlliance( alliances[0] )
+				file.allianceSelectionChoice = demonChoice
+				file.factionSelectionHasInput = true
+				RuiSetIntIfExists( file.factionSelectionRui, "lockedInChoice", 0 )
+				EmitUISound( FACTION_MENU_SELECT_DEMON_SFX )
+				RuiSetGameTimeIfExists( file.factionSelectionRui, "clickTime", Time() )
+			}
+
+			if ( selectedDirection == DIR_LEFT )
+			{
+				AllianceLite_RequestSetAlliance( alliances[1] )
+				file.allianceSelectionChoice = beastChoice
+				file.factionSelectionHasInput = true
+				RuiSetIntIfExists( file.factionSelectionRui, "lockedInChoice", 1 )
+				EmitUISound( FACTION_MENU_SELECT_BEAST_SFX )
+				RuiSetGameTimeIfExists( file.factionSelectionRui, "clickTime", Time() )
+			}
+
+
+		}
+	}
+
+	while ( Time() < file.factionSelectionEndTime )
+	{
+		WaitFrame()
+	}
+
+    if ( file.allianceSelectionChoice == -1 || file.factionSelectionChoice == DIR_MIDDLE )
+    {
+        file.allianceSelectionChoice = RandomInt( 1 )
+    }
+}
+
+void function CleanUpFactionSelection()
+{
+	while ( Time() < file.factionSelectionEndTime + 0.25 )
+	{
+		WaitFrame()
+	}
+
+	if ( file.factionSelectionRui != null )
+	{
+		RuiDestroyIfAlive( file.factionSelectionRui )
+		file.factionSelectionRui = null
+	}
+}
+
+void function FactionSelection_ResetState()
+{
+    CharSelectScreen_ToggleButtonsVisibility( true )
+    file.factionSelectionActive = false
+    file.factionSelectionHasInput = false
+    file.factionSelectionChoice = -1
+    file.allianceSelectionChoice = -1
+    file.factionSelectionStartTime = 0.0
+    file.factionSelectionEndTime = 0.0
+}
+
+bool function FactionSelection_IsActive()
+{
+    return file.factionSelectionActive
+}
+
+bool function FactionSelection_HasInput()
+{
+    return file.factionSelectionHasInput
+}
+
+int function FactionSelection_GetFactionChoice()
+{
+    return file.factionSelectionChoice
+}
+
+int function FactionSelection_GetAllianceChoice()
+{
+    return file.allianceSelectionChoice
+}
+
+float function FactionSelection_GetStartTime()
+{
+    return file.factionSelectionStartTime
+}
+
+float function FactionSelection_GetEndTime()
+{
+    return file.factionSelectionEndTime
+}
+
+void function Populate_FactionSelectionRUI()
+{
+
+	if ( GamemodeVariant_UH_HalloweenS30_IsEnabled() )
+	{
+		HalloweenS30_FactionSelection_PopulateRUI( file.factionSelectionRui )
+	}
+
+}
+
+

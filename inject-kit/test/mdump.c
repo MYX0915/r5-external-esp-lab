@@ -9,6 +9,7 @@
 
 #define FEED_MAX_ENT 24
 static PEPROCESS g_espProc = NULL;
+static int g_physReadOn = 0;   /* 物理读兜底开关，默认关 */
 static float g_punch[3] = { 0, 0, 0 };
 static ULONG g_recoilOk = 0;
 static ULONG g_entCount = 0;
@@ -22,7 +23,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 36
+#define BUILD_GEN 48
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -720,6 +721,12 @@ static VOID WriteEntAddrList(void)
 static VOID ClassPass(PEPROCESS proc, U64 arrVa, PUCHAR buf, U64 wantVt, BOOLEAN census);
 static VOID SigScan(PEPROCESS proc, U64 arrVa, PUCHAR buf, ULONG reqId);
 static VOID DumpBones(PEPROCESS proc, U64 inst, PUCHAR buf);
+static VOID PaTest(PEPROCESS proc, U64 va);
+
+static VOID DtbCheck(PEPROCESS proc, U64 va);
+static void Cr3Scan(PEPROCESS proc, U64 va);
+static VOID DtbCheckRun(PEPROCESS proc, U64 va, ULONG totalMs);
+
 static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len);
 static NTSTATUS MemWrite(PEPROCESS proc, U64 va, PVOID src, SIZE_T len);
 static VOID GlowTick(PEPROCESS proc);
@@ -1236,6 +1243,8 @@ static VOID ArrScan(PEPROCESS proc, ULONG stride, ULONG minCount)
 
 
 /* ===== 代际让位：新实例声明代号，旧实例自动退出工作循环 ===== */
+static VOID DeclareGen(void);
+
 static BOOLEAN StillOwner(void)
 {
     CHAR b[32];
@@ -1246,8 +1255,17 @@ static BOOLEAN StillOwner(void)
         if (b[i] >= '0' && b[i] <= '9') v = v * 10 + (ULONG)(b[i] - '0');
         else break;
     }
+    /* 语义从「必须完全相等」改成「谁 gen 大谁是主」：
+     * 旧实例的线程可能在新实例 DeclareGen 之后又写回旧值，
+     * 用相等判断会把新实例误杀（实测 gen43 就是这么自己退出的）。
+     * 现在：文件里的 gen 更大 -> 让位；更小 -> 我更新，抢回所有权。 */
     if (v == 0) return TRUE;
-    return (v == BUILD_GEN);
+    if (v > BUILD_GEN) return FALSE;
+    if (v < BUILD_GEN) {
+        DeclareGen();
+        return TRUE;
+    }
+    return TRUE;
 }
 
 static VOID DeclareGen(void)
@@ -2041,6 +2059,57 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                                 K("[mdump] readonly report written\n");
                             }
                         }
+                        else if (PrefixIs(p, le, "pa")) {
+                            const UCHAR* qp = p + 2;
+                            U64 va = 0;
+                            while (qp < le && *qp == ' ') qp++;
+                            while (qp < le) {
+                                int hi = HexNibInj(*qp);
+                                if (hi < 0) break;
+                                va = (va << 4) | (U64)hi;
+                                qp++;
+                            }
+                            if (va) PaTest(proc, va);
+                            else K("[mdump] pa: usage pa <hexva>\n");
+                        }
+                        else if (PrefixIs(p, le, "dtbcheck")) {
+                            const UCHAR* qp = p + 8;
+                            U64 va = 0;
+                            while (qp < le && *qp == ' ') qp++;
+                            while (qp < le) {
+                                int hi = HexNibInj(*qp);
+                                if (hi < 0) break;
+                                va = (va << 4) | (U64)hi;
+                                qp++;
+                            }
+                            {
+                                ULONG ms = 5000;
+                                while (qp < le && *qp == ' ') qp++;
+                                if (qp < le) {
+                                    ULONG v2 = 0;
+                                    while (qp < le && *qp >= '0' && *qp <= '9') {
+                                        v2 = v2 * 10 + (ULONG)(*qp - '0');
+                                        qp++;
+                                    }
+                                    if (v2 >= 200 && v2 <= 60000) ms = v2;
+                                }
+                                if (va) DtbCheckRun(proc, va, ms);
+                                else K("[mdump] dtbcheck: usage dtbcheck <hexva> [ms]\n");
+                            }
+                        }
+                        else if (PrefixIs(p, le, "cr3scan")) {
+                            const UCHAR* qp = p + 7;
+                            U64 va = 0;
+                            while (qp < le && *qp == ' ') qp++;
+                            while (qp < le) {
+                                int hi = HexNibInj(*qp);
+                                if (hi < 0) break;
+                                va = (va << 4) | (U64)hi;
+                                qp++;
+                            }
+                            if (va) Cr3Scan(proc, va);
+                            else K("[mdump] cr3scan: usage cr3scan <hexva>\n");
+                        }
                         else if (PrefixIs(p, le, "findlocal")) {
                             FindLocal(proc, modBaseForNpc + RVA_ENTITY_ARRAY);
                         }
@@ -2385,7 +2454,9 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                 K("[mdump] req: read/deleted failed\n");
             }
         }
-        SleepMs(8);
+        /* 轮询间隔 8ms -> 1ms：单次往返从 8~16ms 降到 1~3ms。
+         * 纯参数调整，不新增任何内核对象，风险最低。 */
+        SleepMs(1);
         if ((++hb % 600) == 0) K("[mdump] req loop alive\n");
     }
 }
@@ -2545,10 +2616,461 @@ int _fltused = 0;
 NTSYSAPI NTSTATUS NTAPI PsGetProcessExitStatus(PEPROCESS Process);
 static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len);
 
+/* ================= 物理读兜底（等价 KDU 的 OP_PREAD）=================
+ * 背景：arena 槽等页在 MmCopyVirtualMemory 路径下直接失败（实测
+ *       *(lp+0x170)=0x1E1B80002D64 整页读不到，而模块基址/实体结构正常），
+ *       必须按目标进程 CR3 手动翻译 VA -> PA 再读物理内存。
+ *
+ * 做法：动态解析 MmCopyMemory，用 MM_COPY_MEMORY_PHYSICAL 读页表与数据；
+ *       四级步进，支持 1GB / 2MB 大页。
+ * 触发：只在虚拟路径失败时兜底，成功路径零开销。
+ */
+
+typedef struct _MM_COPY_ADDR_X {
+    union {
+        PVOID         VirtualAddress;
+        LARGE_INTEGER PhysicalAddress;
+    } u;
+} MM_COPY_ADDR_X;
+
+typedef NTSTATUS (NTAPI *PFN_MMCOPYMEMORY_X)(PVOID Target, MM_COPY_ADDR_X Source,
+                                             SIZE_T NumberOfBytes, ULONG Flags,
+                                             PSIZE_T NumberOfBytesTransferred);
+
+#define MM_COPY_MEMORY_PHYSICAL_X 0x00000001UL
+#define PTE_PFN_MASK              0x000FFFFFFFFFF000ULL
+
+static PFN_MMCOPYMEMORY_X g_mmCopyMemoryX = NULL;
+static BOOLEAN  g_mmCopyTried = FALSE;
+static PEPROCESS g_dtbProc = NULL;
+static U64       g_dtbVal  = 0;
+
+static PFN_MMCOPYMEMORY_X ResolveMmCopyMemory(VOID)
+{
+    UNICODE_STRING name;
+    /* 名字拆开拼，避免明文出现在镜像里 */
+    static const WCHAR part1[] = { 'M','m','C','o','p','y','M','e',0 };
+    static const WCHAR part2[] = { 'm','o','r','y',0 };
+    WCHAR full[32];
+    ULONG i = 0, j = 0;
+
+    while (part1[i] && i < 24) { full[i] = part1[i]; i++; }
+    while (part2[j] && i < 30) { full[i++] = part2[j++]; }
+    full[i] = 0;
+
+    RtlInitUnicodeString(&name, full);
+    return (PFN_MMCOPYMEMORY_X)MmGetSystemRoutineAddress(&name);
+}
+
+static BOOLEAN PhysReadBytes(U64 pa, PVOID dst, SIZE_T len)
+{
+    MM_COPY_ADDR_X src;
+    SIZE_T got = 0;
+
+    if (!g_mmCopyMemoryX) return FALSE;
+    src.u.PhysicalAddress.QuadPart = (LONGLONG)pa;
+    if (!NT_SUCCESS(g_mmCopyMemoryX(dst, src, len, MM_COPY_MEMORY_PHYSICAL_X, &got)))
+        return FALSE;
+    return got >= len;
+}
+
+static U64 PageTableEntry(U64 tablePa, ULONG index)
+{
+    U64 e = 0;
+    if (!PhysReadBytes(tablePa + (U64)index * 8, &e, 8)) return 0;
+    return e;
+}
+
+static BOOLEAN VaToPa(U64 va, U64* outPa)
+{
+    U64 e, table;
+
+    if (!g_dtbVal || !outPa) return FALSE;
+    table = g_dtbVal & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 39) & 0x1FF));      /* PML4E */
+    if (!(e & 1)) return FALSE;
+    table = e & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 30) & 0x1FF));      /* PDPTE */
+    if (!(e & 1)) return FALSE;
+    if (e & 0x80) {                                              /* 1GB 大页 */
+        *outPa = (e & 0x000FFFFFC0000000ULL) | (va & 0x3FFFFFFFULL);
+        return TRUE;
+    }
+    table = e & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 21) & 0x1FF));      /* PDE */
+    if (!(e & 1)) return FALSE;
+    if (e & 0x80) {                                              /* 2MB 大页 */
+        *outPa = (e & 0x000FFFFFFFE00000ULL) | (va & 0x1FFFFFULL);
+        return TRUE;
+    }
+    table = e & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 12) & 0x1FF));      /* PTE */
+    if (!(e & 1)) return FALSE;
+    *outPa = (e & PTE_PFN_MASK) | (va & 0xFFFULL);
+    return TRUE;
+}
+
+/* 跨页读：逐 4KB 翻译，页内不连续也能读 */
+static BOOLEAN MemReadPhys(U64 va, PVOID dst, SIZE_T len)
+{
+    SIZE_T off = 0;
+
+    while (off < len) {
+        U64 pa = 0;
+        SIZE_T chunk;
+        if (!VaToPa(va + off, &pa)) return FALSE;
+        chunk = 0x1000 - (SIZE_T)((va + off) & 0xFFF);
+        if (chunk > len - off) chunk = len - off;
+        if (!PhysReadBytes(pa, (PUCHAR)dst + off, chunk)) return FALSE;
+        off += chunk;
+    }
+    return TRUE;
+}
+
+static U64 TargetDtb(PEPROCESS proc)
+{
+    if (proc != g_dtbProc) {
+        g_dtbProc = proc;
+        g_dtbVal = 0;
+    }
+    if (!g_dtbVal && proc) {
+        __try {
+            g_dtbVal = *(volatile U64*)((PUCHAR)proc + 0x28);   /* KPROCESS.DirectoryTableBase */
+        }
+        __except (1) {
+            g_dtbVal = 0;
+        }
+    }
+    return g_dtbVal;
+}
+/* ================= dtbcheck：对比两条读取路径，判定 Shadow CR3 =================
+ * 用法： dtbcheck <hexVa>
+ *
+ * 路径A  MmCopyVirtualMemory(proc, va, ...)   —— 当前主线（内核按上下文翻译）
+ * 路径B  MemReadPhys(va, ...)                —— 用 EPROCESS+0x28 静态 DTB 自走页表 + 物理读
+ *
+ * 判定：
+ *   A == B  且值在变   -> 静态 DTB 与 MmCopyVirtualMemory 看到同一份数据，无影子页表
+ *   A != B             -> 两条路径看到的地址空间不同（Shadow CR3 嫌疑）
+ *   B 读不到           -> 静态 DTB 不认这个地址（可能已被替换/或该页在别处映射）
+ *
+ * 只读，不修改任何业务路径。
+ */
+
+/* ================= dtbcheck：连续采样对比两条读取路径（Shadow CR3 诊断）=================
+ * 用法： dtbcheck <hexVa> [采样毫秒，默认 5000]
+ *
+ * 路径A  MmCopyVirtualMemory(proc, va, ...)   —— 当前主线（内核按上下文翻译）
+ * 路径B  MemReadPhys(va, ...)                —— 用 EPROCESS+0x28 静态 DTB 自走页表 + 物理读
+ *
+ * 说明：MmCopyVirtualMemory 内部 KeStackAttachProcess 用的也是 EPROCESS DTB，
+ *       所以「A==B」是预期结果，不能作为「无影子 CR3」的判据；
+ *       它只用于确认手动步进实现正确。真正的判据是「同一页表下，
+ *       一部分字段实时刷新、另一部分不动」——影子页表是 PTE/4K 粒度，
+ *       做不到在同一地址空间里一部分 stale、一部分 live。
+ *
+ * 输出统计行：
+ *   [dtbstat] ms=<采样时长> samples=<次数> mismatch=<A!=B 次数>
+ *             a_chg=<A 变化次数> b_chg=<B 变化次数>
+ *             b_fail=<B 读失败次数> a_fail=<A 失败次数>
+ * 只读诊断，不改动任何业务路径。
+ */
+
+#define DTBCHECK_MAXSAMP 200
+
+static VOID DtbCheckRun(PEPROCESS proc, U64 va, ULONG totalMs)
+{
+    UCHAR aPrev[16] = { 0 }, bPrev[16] = { 0 }, aCur[16], bCur[16];
+    UCHAR havePrev = 0, haveBPrev = 0;
+    SIZE_T got = 0;
+    U64 dtb;
+    ULONG elapsed = 0, samples = 0;
+    ULONG mism = 0, aChg = 0, bChg = 0, bFail = 0, aFail = 0;
+    ULONG stepMs = totalMs / DTBCHECK_MAXSAMP;
+    int i;
+
+    if (!proc) { K("[dtbcheck] no target process\n"); return; }
+    if (totalMs < 200) totalMs = 200;
+    if (totalMs > 60000) totalMs = 60000;
+    if (stepMs < 10) stepMs = 10;
+
+    dtb = TargetDtb(proc);
+    KF("[dtbcheck] va=0x%llX  dtb=0x%llX (EPROCESS+0x28)  ms=%lu step=%lu\n",
+       va, dtb, totalMs, stepMs);
+    KF("[dtbcheck] dtn low12=0x%llX  pagewalk uses (dtb & ~0xFFF)\n",
+       dtb & 0xFFFULL);
+    KF("[dtbcheck] mmCopyMemory=%p  physReadOn=%d\n",
+       (PVOID)g_mmCopyMemoryX, g_physReadOn);
+
+    /* 同 4KB 页内相邻地址对照：va+8 / va+0x40 / va+0x100 各采一次 */
+    {
+        UCHAR pa[16], pb[16];
+        U64 offs[3] = { 8, 0x40, 0x100 };
+        int k;
+        for (k = 0; k < 3; k++) {
+            SIZE_T g2 = 0;
+            RtlZeroMemory(pa, 16); RtlZeroMemory(pb, 16);
+            if (NT_SUCCESS(MmCopyVirtualMemory(proc,
+                    (PVOID)(ULONG_PTR)(va + offs[k]), PsGetCurrentProcess(),
+                    pa, 16, KernelMode, &g2)) &&
+                g_mmCopyMemoryX && dtb && MemReadPhys(va + offs[k], pb, 16)) {
+                int same2 = (RtlCompareMemory(pa, pb, 16) == 16);
+                KF("[dtbcheck] neighbor +0x%llX identical=%d\n",
+                   offs[k], same2);
+            }
+        }
+    }
+
+    while (elapsed < totalMs) {
+        BOOLEAN okA = FALSE, okB = FALSE;
+
+        got = 0;
+        okA = NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)va,
+                                             PsGetCurrentProcess(), aCur, 16,
+                                             KernelMode, &got));
+        okB = (g_mmCopyMemoryX && dtb) ? MemReadPhys(va, bCur, 16) : FALSE;
+
+        if (okA && okB) {
+            if (RtlCompareMemory(aCur, bCur, 16) != 16) mism++;
+        } else if (okA != okB) {
+            mism++;
+        }
+        if (!okA) aFail++;
+        if (!okB) bFail++;
+
+        if (havePrev && okA && RtlCompareMemory(aCur, aPrev, 16) != 16) aChg++;
+        if (haveBPrev && okB && RtlCompareMemory(bCur, bPrev, 16) != 16) bChg++;
+
+        if (okA) { RtlCopyMemory(aPrev, aCur, 16); havePrev = 1; }
+        if (okB) { RtlCopyMemory(bPrev, bCur, 16); haveBPrev = 1; }
+
+        samples++;
+        if (samples >= DTBCHECK_MAXSAMP) break;
+
+        {
+            LARGE_INTEGER d;
+            d.QuadPart = -(LONGLONG)stepMs * 10000LL;
+            KeDelayExecutionThread(KernelMode, FALSE, &d);
+        }
+        elapsed += stepMs;
+    }
+
+    KF("[dtbstat] ms=%lu samples=%lu mismatch=%lu a_chg=%lu b_chg=%lu "
+       "a_fail=%lu b_fail=%lu\n",
+       elapsed, samples, mism, aChg, bChg, aFail, bFail);
+    if (mism == 0 && aChg > 0 && bChg > 0)
+        K("[dtbstat] RESULT: A==B across samples, both saw changes\n");
+    else if (mism > 0)
+        K("[dtbstat] RESULT: mismatch seen (A!=B)\n");
+    else
+        K("[dtbstat] RESULT: no change observed (value static or reads failed)\n");
+}
+
+/* 兼容旧用法：不带时长参数时默认 5000ms */
+static VOID DtbCheck(PEPROCESS proc, U64 va)
+{
+    DtbCheckRun(proc, va, 5000);
+}
+
+/* ================= cr3scan：物理扫描找真实 PML4 =================
+ * 用法： cr3scan <hexVa>
+ *
+ * 思路（参考 hLunaaa 2025-04-25 "Bypassing CR3 Abuse with Physical R/W"）：
+ *   遍历所有物理页，找「自引用 PML4 条目」→ 用已知 VA 走 4 级页表 →
+ *   最终物理地址处是 'MZ' 就认为这张 PML4 属于该进程。
+ *
+ * 意义：如果游戏进程存在多张有效 PML4，则说明有 CR3 影子/多份页表；
+ *       如果只有一张，且它与 EPROCESS.DirectoryTableBase 一致，则无影子。
+ *
+ * 只读：只用 PhysReadBytes（MmCopyMemory PHYSICAL）+ VaToPa。
+ */
+
+typedef struct _CR3RNG { U64 Base; U64 Len; } CR3RNG;
+typedef struct _CR3RNGS {
+    U64 NumberOfRuns;
+    U64 Reserved;
+    CR3RNG Run[1];
+} CR3RNGS;
+
+static BOOLEAN IsSelfRefPml4(U64 pa, ULONG* outIdx)
+{
+    ULONG i;
+    U64 e;
+    for (i = 0; i < 512; i++) {
+        if (!PhysReadBytes(pa + (U64)i * 8, &e, 8)) return FALSE;
+        if (!(e & 1)) continue;
+        /* 自引用：entry 的 PFN 等于这一页自己的 PFN */
+        if ((e & PTE_PFN_MASK) == pa) {
+            if (outIdx) *outIdx = i;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* 用给定 PML4 物理地址翻译 va；返回 0 表示失败 */
+static U64 VaToPaWith(U64 pml4Pa, U64 va)
+{
+    U64 e, table = pml4Pa & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 39) & 0x1FF));
+    if (!(e & 1)) return 0;
+    table = e & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 30) & 0x1FF));
+    if (!(e & 1)) return 0;
+    if (e & 0x80) return (e & 0x000FFFFFC0000000ULL) | (va & 0x3FFFFFFFULL);
+    table = e & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 21) & 0x1FF));
+    if (!(e & 1)) return 0;
+    if (e & 0x80) return (e & 0x000FFFFFFFE00000ULL) | (va & 0x1FFFFFULL);
+    table = e & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 12) & 0x1FF));
+    if (!(e & 1)) return 0;
+    return (e & PTE_PFN_MASK) | (va & 0xFFFULL);
+}
+
+static void Cr3Scan(PEPROCESS proc, U64 va)
+{
+    static CR3RNGS* pmr = NULL;
+    U64 dtb;
+    ULONG i, j, found = 0, tested = 0;
+
+    dtb = TargetDtb(proc);
+    KF("[cr3scan] va=0x%llX  EPROCESS.dtb=0x%llX\n", va, dtb);
+
+    if (!g_mmCopyMemoryX) { K("[cr3scan] no MmCopyMemory\n"); return; }
+
+    /* 物理内存范围（MmGetPhysicalMemoryRanges 非导出，用 MmGetPhysicalMemoryRanges）
+     * 若拿不到，用保守范围 0..0x80000000 (2GB) 也可以，但慢。 */
+    if (!pmr) {
+        UNICODE_STRING fn;
+        void* pfn;
+        RtlInitUnicodeString(&fn, L"MmGetPhysicalMemoryRanges");
+        pfn = MmGetSystemRoutineAddress(&fn);
+        if (pfn) {
+            typedef CR3RNGS* (*PFN)(VOID);
+            pmr = ((PFN)pfn)();
+        }
+    }
+    if (!pmr) {
+        K("[cr3scan] MmGetPhysicalMemoryRanges unavailable -> using 0..0x80000000\n");
+        {
+            static CR3RNG one;
+            static CR3RNGS fallback;
+            one.Base = 0;
+            one.Len = 0x80000000ULL;
+            fallback.NumberOfRuns = 1;
+            fallback.Run[0] = one;
+            pmr = &fallback;
+        }
+    }
+
+    KF("[cr3scan] physical runs=%llu\n", pmr->NumberOfRuns);
+
+    for (i = 0; i < (ULONG)pmr->NumberOfRuns; i++) {
+        U64 base = pmr->Run[i].Base;
+        U64 len  = pmr->Run[i].Len;
+        U64 it;
+        for (it = base; it + 0x1000 <= base + len; it += 0x1000) {
+            ULONG sr = 0;
+            U64 pa, mz;
+            if (!IsSelfRefPml4(it, &sr)) continue;
+            tested++;
+            pa = VaToPaWith(it, va);
+            if (!pa) continue;
+            if (!PhysReadBytes(pa & ~0xFFFULL, &mz, 2)) continue;
+            if ((mz & 0xFFFF) == 0x5A4D) {   /* 'MZ' little-endian = 0x5A4D */
+                found++;
+                KF("[cr3scan] HIT pml4Pa=0x%llX selfIdx=%lu  va->pa=0x%llX  MZ=0x%X\n",
+                   it, sr, pa, (ULONG)(mz & 0xFFFF));
+            }
+        }
+    }
+
+    KF("[cr3scan] done: candidates=%lu hits=%lu (va=0x%llX)\n", tested, found, va);
+}
+
+
+
+/* ================= 页表步进诊断（命令：pa <hexVa>）=================
+ * 逐级打印 PML4E / PDPTE / PDE / PTE 与最终 PA，用来定位
+ * 「arena 页读不到」到底是 DTB 错、某级不存在，还是物理读失败。
+ */
+static VOID PaTest(PEPROCESS proc, U64 va)
+{
+    U64 dtb = TargetDtb(proc);
+    U64 e, table, pa = 0;
+    BOOLEAN ok;
+
+    KF("[pa] va=0x%llX dtb=0x%llX copy=%p\n", va, dtb, (PVOID)g_mmCopyMemoryX);
+    if (!dtb) { K("[pa] dtb=0 -> EPROCESS+0x28 不是 DirectoryTableBase\n"); return; }
+
+    table = dtb & PTE_PFN_MASK;
+    e = PageTableEntry(table, (ULONG)((va >> 39) & 0x1FF));
+    KF("[pa] pml4e=0x%llX (base tab 0x%llX idx %lu)\n", e, table,
+       (ULONG)((va >> 39) & 0x1FF));
+    if (!(e & 1)) { K("[pa] PML4E 不存在\n"); return; }
+
+    table = e & PTE_PFN_MASK;
+    e = PageTableEntry(table, (ULONG)((va >> 30) & 0x1FF));
+    KF("[pa] pdpte=0x%llX\n", e);
+    if (!(e & 1)) { K("[pa] PDPTE 不存在\n"); return; }
+    if (e & 0x80) { K("[pa] 1GB 大页\n"); }
+    table = e & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 21) & 0x1FF));
+    KF("[pa] pde=0x%llX\n", e);
+    if (!(e & 1)) { K("[pa] PDE 不存在\n"); return; }
+    if (e & 0x80) { K("[pa] 2MB 大页\n"); }
+    table = e & PTE_PFN_MASK;
+
+    e = PageTableEntry(table, (ULONG)((va >> 12) & 0x1FF));
+    KF("[pa] pte=0x%llX\n", e);
+    if (!(e & 1)) { K("[pa] PTE 不存在（这页没映射）\n"); return; }
+
+    ok = VaToPa(va, &pa);
+    KF("[pa] VaToPa ok=%d pa=0x%llX\n", (int)ok, pa);
+    if (ok) {
+        UCHAR b[16];
+        RtlZeroMemory(b, sizeof(b));
+        if (PhysReadBytes(pa, b, sizeof(b)))
+            KF("[pa] phys read OK: %02X %02X %02X %02X %02X %02X %02X %02X\n",
+               b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+        else
+            K("[pa] phys read FAIL（物理读失败）\n");
+    }
+}
+
 static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len)
 {
     SIZE_T done = 0;
-    return MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)va, PsGetCurrentProcess(), dst, len, KernelMode, &done);
+    NTSTATUS st = MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)va,
+                                      PsGetCurrentProcess(), dst, len,
+                                      KernelMode, &done);
+    if (NT_SUCCESS(st)) return st;
+
+    /* 虚拟路径失败 -> 按目标 CR3 走物理读（等价 KDU 的 PREAD） */
+    if (!g_mmCopyTried) {
+        g_mmCopyTried = TRUE;
+        g_mmCopyMemoryX = ResolveMmCopyMemory();
+        K("[mdump] MmCopyMemory resolved\n");
+    }
+    /* 物理读兜底默认关闭。
+     * 理由：该路径会自己走四级页表并读物理内存，一旦 DTB 或页表项判断有偏差，
+     * 就可能碰到不该碰的物理页（0x1A/MEMORY_MANAGEMENT 0x3F 的典型成因）。
+     * 实测它也没能救回 arena（那页 PML4E=0，根本不存在）。
+     * 需要时用命令 `physon 1` 手动开启，仅用于单点诊断。 */
+    if (g_physReadOn && len <= 0x2000 &&
+        g_mmCopyMemoryX && TargetDtb(proc) && MemReadPhys(va, dst, len))
+        return STATUS_SUCCESS;
+    return st;
 }
 
 
@@ -7058,10 +7580,202 @@ static VOID Waiter(PVOID ctx)
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
+/* ================= IOCTL 快速通道（等价 KDU 的 DeviceIoControl 读链）=================
+ * 现状：文件轮询 —— 用户态写 sc_req.tmp / MoveFileEx 成 sc_req.txt，
+ *       驱动 Waiter 线程每 8ms 轮询一次，单次往返 8~16ms，
+ *       把位置刷新卡在 20~30Hz（这就是「框总是慢 1~2 帧」的根因）。
+ * 改进：加一个设备 + IOCTL，用户态同步调用直接进分发，
+ *       单次往返 <1ms，一轮批量读可以做到 5ms，刷新追平进程内方案。
+ *
+ * 协议（METHOD_BUFFERED，输入输出共用 SystemBuffer）：
+ *   in : MDIO_REQ { Magic, Count, Len[64], Addr[64] }
+ *   out: MDIO_RESP{ Magic, Count, Got[64] } 紧跟各段数据
+ * 只读，不写游戏内存（与现有纯只读约束一致）。
+ */
+
+#define MDIO_MAGIC   0x4F49444DU          /* 'MDIO' */
+#define MDIO_MAX     64
+
+typedef struct _MDIO_REQ {
+    ULONG Magic;
+    ULONG Count;
+    ULONG Len[MDIO_MAX];
+    U64   Addr[MDIO_MAX];
+} MDIO_REQ;
+
+typedef struct _MDIO_RESP {
+    ULONG Magic;
+    ULONG Count;
+    ULONG Got[MDIO_MAX];
+} MDIO_RESP;
+
+#define MDIO_CTL_READ \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x811, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+static PDEVICE_OBJECT g_mdDev = NULL;
+
+static NTSTATUS MdDevDispatch(PDEVICE_OBJECT dev, PIRP Irp)
+{
+    PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(Irp);
+    PUCHAR buf = (PUCHAR)Irp->AssociatedIrp.SystemBuffer;
+    ULONG inLen = sp->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG outLen = sp->Parameters.DeviceIoControl.OutputBufferLength;
+    ULONG code = sp->Parameters.DeviceIoControl.IoControlCode;
+    NTSTATUS st = STATUS_INVALID_PARAMETER;
+    ULONG info = 0;
+
+    UNREFERENCED_PARAMETER(dev);
+
+    if (Irp->RequestorMode != UserMode && Irp->RequestorMode != KernelMode) {
+        st = STATUS_ACCESS_DENIED;
+        goto done;
+    }
+    if (code == IRP_MJ_CREATE || code == IRP_MJ_CLOSE) {
+        st = STATUS_SUCCESS;
+        goto done;
+    }
+    if (code != MDIO_CTL_READ || !buf ||
+        inLen < sizeof(MDIO_REQ) || outLen < sizeof(MDIO_RESP))
+        goto done;
+
+    {
+        MDIO_REQ* req = (MDIO_REQ*)buf;
+        ULONG n, i, total = 0;
+        U64   addrs[MDIO_MAX];
+        ULONG lens[MDIO_MAX];
+        PULONG got;
+        PUCHAR data;
+        PEPROCESS proc;
+
+        if (req->Magic != MDIO_MAGIC || req->Count == 0 ||
+            req->Count > MDIO_MAX)
+            goto done;
+
+        n = req->Count;
+        /* 先把请求搬到栈上：稍后要覆盖同一块 SystemBuffer */
+        for (i = 0; i < n; i++) {
+            addrs[i] = req->Addr[i];
+            lens[i] = req->Len[i];
+            if (lens[i] > 0x100000) lens[i] = 0x100000;
+        }
+
+        proc = g_espProc;
+        if (!proc) { st = STATUS_NOT_FOUND; goto done; }
+
+        got = (PULONG)(buf + sizeof(ULONG) * 2);
+        data = buf + sizeof(MDIO_RESP);
+
+        for (i = 0; i < n; i++) {
+            got[i] = 0;
+            if (lens[i] == 0) continue;
+            if (sizeof(MDIO_RESP) + total + lens[i] > outLen) continue;
+            if (NT_SUCCESS(MemRead(proc, addrs[i], data + total, lens[i]))) {
+                got[i] = lens[i];
+                total += lens[i];
+            }
+        }
+        ((PULONG)buf)[0] = MDIO_MAGIC;
+        ((PULONG)buf)[1] = n;
+        info = sizeof(MDIO_RESP) + total;
+        st = STATUS_SUCCESS;
+    }
+
+done:
+    Irp->IoStatus.Status = st;
+    Irp->IoStatus.Information = info;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return st;
+}
+
+static NTSTATUS MdDevPass(PDEVICE_OBJECT dev, PIRP Irp)
+{
+    UNREFERENCED_PARAMETER(dev);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static VOID MdDevCreate(PDRIVER_OBJECT D)
+{
+    __try {
+    UNICODE_STRING dn, sl, sddl;
+    PDEVICE_OBJECT dev = NULL;
+    NTSTATUS st;
+
+    /* 真实原型（漏掉 BOOLEAN Exclusive 会让后面参数整体错位 -> 0x1E 蓝屏）：
+     * NTSTATUS IoCreateDeviceSecure(PDRIVER_OBJECT, ULONG, PUNICODE_STRING,
+     *     DEVICE_TYPE, ULONG, BOOLEAN Exclusive, PCUNICODE_STRING,
+     *     LPCGUID, PDEVICE_OBJECT*) */
+    typedef NTSTATUS (*PFN_DEV_SECURE)(PDRIVER_OBJECT, ULONG, PUNICODE_STRING,
+                                       DEVICE_TYPE, ULONG, BOOLEAN,
+                                       PCUNICODE_STRING, LPGUID,
+                                       PDEVICE_OBJECT*);
+    UNICODE_STRING fn;
+    PFN_DEV_SECURE pfn = NULL;
+
+    RtlInitUnicodeString(&fn, L"IoCreateDeviceSecure");
+    pfn = (PFN_DEV_SECURE)MmGetSystemRoutineAddress(&fn);
+
+    /* 名字带代号：手工映射的驱动卸载不掉，固定名第二次映射会
+     * STATUS_OBJECT_NAME_COLLISION (0xC0000035)。 */
+    {
+        WCHAR buf[64];
+        int  k = 0;
+        const WCHAR* devPre = L"\\Device\\mdumpctl";
+        const WCHAR* symPre = L"\\??\\mdumpctl";
+        ULONG g = BUILD_GEN, digits[8], nd = 0, i;
+        if (g == 0) digits[nd++] = 0;
+        while (g) { digits[nd++] = g % 10; g /= 10; }
+        for (i = 0; devPre[i]; i++) buf[k++] = devPre[i];
+        for (i = 0; i < nd; i++) buf[k++] = (WCHAR)('0' + digits[nd - 1 - i]);
+        buf[k] = 0;
+        RtlInitUnicodeString(&dn, buf);
+        k = 0;
+        for (i = 0; symPre[i]; i++) buf[k++] = symPre[i];
+        for (i = 0; i < nd; i++) buf[k++] = (WCHAR)('0' + digits[nd - 1 - i]);
+        buf[k] = 0;
+        RtlInitUnicodeString(&sl, buf);
+    }
+    RtlInitUnicodeString(&sddl, L"D:(A;;GA;;;WD)");   /* 允许普通用户读写 */
+
+    st = STATUS_UNSUCCESSFUL;
+    if (pfn) {
+        GUID guid = { 0x1F2E3D4C, 0x5A6B, 0x7C8D,
+                      { 0x9E, 0x0F, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 } };
+        st = pfn(D, 0, &dn, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN,
+                 FALSE, &sddl, &guid, &dev);
+    }
+    if (!NT_SUCCESS(st) || !dev) {
+        st = IoCreateDevice(D, 0, &dn, FILE_DEVICE_UNKNOWN,
+                            FILE_DEVICE_SECURE_OPEN, FALSE, &dev);
+    }
+    if (!NT_SUCCESS(st) || !dev) {
+        KF("[mdump] device create failed 0x%X\n", (ULONG)st);
+        return;
+    }
+
+    dev->Flags |= DO_BUFFERED_IO;
+    dev->Flags &= ~DO_DEVICE_INITIALIZING;
+    g_mdDev = dev;
+
+    D->MajorFunction[IRP_MJ_CREATE] = MdDevPass;
+    D->MajorFunction[IRP_MJ_CLOSE] = MdDevPass;
+    D->MajorFunction[IRP_MJ_DEVICE_CONTROL] = MdDevDispatch;
+
+    st = IoCreateSymbolicLink(&sl, &dn);
+    KF("[mdump] device ready st=0x%X dev=%p\n", (ULONG)st, (PVOID)dev);
+    }
+    __except (1) {
+        K("[mdump] MdDevCreate exception, device disabled\n");
+        g_mdDev = NULL;
+    }
+}
+
 NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
 {
     HANDLE h = NULL; NTSTATUS st;
-    UNREFERENCED_PARAMETER(D); UNREFERENCED_PARAMETER(R);
+    UNREFERENCED_PARAMETER(R);
     ExInitializeFastMutex(&g_ioMutex);
     K("\n[mdump] === entry ===\n");
     /* 提高系统定时器分辨率到 0.5ms
@@ -7081,6 +7795,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT D, PUNICODE_STRING R)
             }
         }
     }
+    /* 需要 shellcode 版本 3（-scv 3 -drvn）才会构造真正的 DRIVER_OBJECT，
+     * 版本 1/2 下 DriverExtension 为空，IoCreateDevice 会在 +0x30 处访问违例。 */
+    MdDevCreate(D);
     ShmInit();
     DeclareGen();
     {

@@ -1,0 +1,53 @@
+/* ---------- 渲染矩阵坐标（KDU 的做法：每实体固定一个槽）----------
+ * KDU 的读链只有两跳：*(ent+0xF88) -> +off 的 48 字节 -> 平移 {m[3],m[7],m[11]}
+ * off 是开局限定的一个候选（他们默认 0x140）。没有每帧比较、没有状态机。
+ * 这里照做：每实体首次出现时，把 9 个候选槽各读一次，选「离 shm 身体坐标最近」
+ * 的那个固定下来，此后每轮只读它。
+ */
+
+        /* ---- 组批次：指针刷新 + 该实体的槽 ---- */
+        {
+            int pBase = nop;
+            bool refreshPtr = false;
+            for (int i = 0; i < ne; i++) {
+                RmEnt* R = map[i];
+                if (R && R->ptr == 0) { refreshPtr = true; break; }
+            }
+            if (refreshPtr) {
+                for (int i = 0; i < ne; i++) {
+                    addrs[nop] = eInst[i] + 0xF88;
+                    lens[nop] = 8;
+                    outs[nop] = ptrBuf[i];
+                    nop++;
+                }
+            }
+            int sBase = nop;
+            for (int i = 0; i < ne; i++) {
+                RmEnt* R = map[i];
+                unsigned long long p2 = R ? R->ptr : 0;
+                bool okp = (p2 > 0x10000ULL && p2 < 0x0000800000000000ULL);
+                if (!okp) {
+                    /* 还没有指针：读实体自身占位，保持索引对齐 */
+                    for (int sl = 0; sl < 9; sl++) {
+                        addrs[nop] = eInst[i]; lens[nop] = 48;
+                        outs[nop] = slotBuf[i][sl % 4]; nop++;
+                    }
+                    continue;
+                }
+                if (R && R->slotIdx >= 0) {
+                    /* 已定型：只读这一个槽（KDU 同款） */
+                    addrs[nop] = p2 + kCand[R->slotIdx];
+                    lens[nop] = 48;
+                    outs[nop] = slotBuf[i][0];
+                    nop++;
+                    addrs[nop] = eInst[i]; lens[nop] = 0;
+                    outs[nop] = slotBuf[i][1]; nop++;   /* 占位，凑满 9 个 */
+                } else {
+                    for (int sl = 0; sl < 9; sl++) {
+                        addrs[nop] = p2 + kCand[sl];
+                        lens[nop] = 48;
+                        outs[nop] = slotBuf[i][sl % 4];
+                        nop++;
+                    }
+                }
+            }

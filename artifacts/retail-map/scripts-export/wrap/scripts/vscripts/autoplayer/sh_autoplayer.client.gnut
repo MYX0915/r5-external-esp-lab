@@ -1,0 +1,2373 @@
+global function AutoPlayer_Init
+global function CodeCallback_AutoPlayer_DropBackpackItem
+global function CodeCallback_AutoPlayer_DropEquipment
+global function CodeCallback_AutoPlayer_HasMobileRespawnBeacon
+global function CodeCallback_AutoPlayer_EquipMobileRespawnBeacon
+global function CodeCallback_AutoPlayer_GetCarePackagePlacementPosition
+global function CodeCallback_AutoPlayer_CloseCraftingMenu
+global function CodeCallback_AutoPlayer_LootItemFromDeathbox
+global function CodeCallback_AutoPlayer_ForceLegend
+global function CodeCallback_AutoPlayer_GetPlayerNetInt
+global function CodeCallback_AutoPlayer_HasVaultKey
+global function AutoPlayer_TranslateLootType
+global function CodeCallback_AutoPlayer_GetAllLootData
+global function CodeCallback_AutoPlayer_GetAllLootDataIterative
+global function AutoPlayer_GetForbiddenCharacters
+global function CodeCallback_AutoPlayer_GetEquipmentSlotEquippedTier
+global function CodeCallback_AutoPlayer_GetCurrentAttachmentTier
+global function CodeCallback_AutoPlayer_GetPrematchGameState
+global function CodeCallback_AutoPlayer_GetPlayingGameState
+global function CodeCallback_AutoPlayer_GetSuddenDeathGameState
+global function CodeCallback_AutoPlayer_GetUpgradeStationPingValue
+global function CodeCallback_AutoPlayer_GetChargePylonPingValue
+global function CodeCallback_AutoPlayer_PickedUpLoot
+global function CodeCallback_AutoPlayer_GetUnixTimestampFromString
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+global function CodeCallback_AutoPlayer_GetBaselineSettings
+global function CodeCallback_AutoPlayer_GetMapDropLocations
+
+global function AutoPlayer_UpgradeCoreXPChanged
+
+
+global function ClientCodeCallback_AutoPlayer_Consumable_UseItemByType
+global function ClientCodeCallback_AutoPlayer_CommsMenu_GetMenuRui
+global function ClientCodeCallback_AutoPlayer_Crafting_OnMenuItemSelected
+
+
+
+
+
+
+
+
+
+global function CodeCallback_AutoPlayer_Bleedout_GetSelfResEnabled
+global function CodeCallback_AutoPlayer_Crafting_GetPlayerCraftingMaterials
+global function CodeCallback_AutoPlayer_OctaneStim_GetStimDuration
+global function CodeCallback_AutoPlayer_Crafting_IsPlayerAtWorkbench
+global function CodeCallback_AutoPlayer_GetWeaponAmmoType
+
+
+
+
+
+
+
+
+
+
+global const array< string > botDropLocationMapNames =
+[
+	"mp_rr_divided_moon",
+	"mp_rr_canyonlands",
+	"mp_rr_canyonlands_mu1_night",
+	"mp_rr_desertlands",
+	"mp_rr_district",
+	"mp_rr_the_gorge",
+	"mp_rr_olympus",
+	"mp_rr_tropic_island",
+]
+
+const table < string, asset > mapPrefixToDropLocation = {
+	[ "mp_rr_divided_moon" ] = $"datatable/autoplayer/drop_locations_brokenMoon.rpak",
+	[ "mp_rr_canyonlands" ] = $"datatable/autoplayer/drop_locations_canyonlands.rpak",
+	[ "mp_rr_canyonlands_mu1_night" ] = $"datatable/autoplayer/drop_locations_canyonlandsMU1Night.rpak",
+	[ "mp_rr_desertlands" ] = $"datatable/autoplayer/drop_locations_desertlands.rpak",
+	[ "mp_rr_district" ] = $"datatable/autoplayer/drop_locations_district.rpak",
+	[ "mp_rr_the_gorge" ] = $"datatable/autoplayer/drop_locations_gorge.rpak",
+	[ "mp_rr_olympus" ] = $"datatable/autoplayer/drop_locations_olympus.rpak",
+	[ "mp_rr_tropic_island" ] = $"datatable/autoplayer/drop_locations_stormPoint.rpak",
+}
+
+struct Tuning
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+Tuning tuning
+
+
+struct
+{
+	array< ItemFlavor >	forbiddenCharacters
+	int                 latestPingTicketID = -1
+	int 				botDifficultyIndex = 0
+	int 				selectedProfile = -1
+
+	
+	table < entity, int > botLoadout
+
+
+	array< int > allBotSquadTeams
+	array< int > nonBotSquadTeams
+} file
+
+void function AutoPlayer_Init()
+{
+	SetupAutoPlayerTuning()
+
+	AddCallback_EntitiesDidLoad( AutoPlayer_EntitiesDidLoad )
+	AddCallback_GameStateEnter( eGameState.Playing, AutoPlayer_GameStatePlaying )
+	AddCallback_GameStateEnter( eGameState.Postmatch, AutoPlayer_GameStatePostmatch )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+		if ( GameMode_IsActive( eGameModes.ARENAS ) )
+		{
+			AddCallback_GameStateEnter( eGameState.Prematch, AutoPlayer_BuyArenasUpgrades )
+		}
+
+
+	
+	
+
+	
+	string defaultCharactersAllowed = "character_lifeline character_bangalore character_bloodhound character_gibraltar character_pathfinder character_wraith"
+
+
+	if ( GetConVarBool( "autoplayer_gameplay_mode" ) == false )
+		defaultCharactersAllowed = ""
+
+	array< string > allowedChars = split( GetCurrentPlaylistVarString( "ap_characters_allowed", defaultCharactersAllowed ), WHITESPACE_CHARACTERS )
+
+	if ( allowedChars.len() > 0 )
+	{
+		file.forbiddenCharacters = clone Loadout_Character().validItemFlavorList
+
+		foreach ( string allowedChar in allowedChars )
+		{
+			if ( IsValidItemFlavorCharacterRef( allowedChar ) )
+			{
+				ItemFlavor characterFlav = GetItemFlavorByCharacterRef( allowedChar )
+
+				if ( ItemFlavor_GetPlaylistAvailability( characterFlav ) != eItemFlavorPlaylistAvailability.HIDDEN )
+				{
+					file.forbiddenCharacters.fastremovebyvalue( characterFlav )
+				}
+			}
+		}
+	}
+
+
+	if( EvoXp_IsEnabled() )
+	{
+		RegisterNetVarIntChangeCallback( EVO_XP_NETINT, AutoPlayer_UpgradeCoreXPChanged )
+	}
+
+
+
+#if AUTO_PLAYER_DEV
+
+			AddCallback_GameStateEnter( eGameState.WinnerDetermined, AutoPlayer_GameStateWinnerDetermined )
+
+
+
+#endif
+
+
+	if ( IsBotRoyale_Old() && GetCurrentPlaylistVarBool("bot_diff_selector", false ) )
+	{
+		AddCallback_GameStateEnter( eGameState.PickLoadout, BotRoyale_PickLoadout )
+	}
+	else
+
+	{
+
+
+
+	}
+
+
+
+
+
+
+
+
+
+}
+
+void function SetupAutoPlayerTuning()
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+array< ItemFlavor > function AutoPlayer_GetForbiddenCharacters()
+{
+	return file.forbiddenCharacters
+}
+
+int function CodeCallback_AutoPlayer_GetEquipmentSlotEquippedTier( entity player, string slot )
+{
+	LootData currentEquipment = EquipmentSlot_GetEquippedLootDataForSlot( player, slot )
+
+	return currentEquipment.tier
+}
+
+void function AutoPlayer_PickLoadoutCallback()
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+
+void function CodeCallback_AutoPlayer_DropBackpackItem( entity player, string item, int dropCount )
+{
+
+
+
+		LootData data = SURVIVAL_Loot_GetLootDataByRef( item )
+		Remote_ServerCallFunction( "ClientCallback_Sur_DropBackpackItem", data.index, dropCount )
+
+}
+
+void function CodeCallback_AutoPlayer_DropEquipment( entity player, string slot )
+{
+
+
+
+		EquipmentAction( eLootAction.DROP, slot )
+
+}
+
+
+bool function CodeCallback_AutoPlayer_HasVaultKey( entity player )
+{
+	 return HasVaultKey( player )
+}
+
+void function CodeCallback_AutoPlayer_EquipMobileRespawnBeacon( entity player )
+{
+	entity gadget = player.GetNormalWeapon( WEAPON_INVENTORY_SLOT_GADGET )
+
+
+
+	if( IsValid( gadget ) && gadget.GetWeaponClassName() == "mp_ability_mobile_respawn_beacon" )
+
+	{
+		entity activeWeapon = player.GetActiveWeapon( eActiveInventorySlot.mainHand )
+
+		if ( activeWeapon != gadget )
+
+
+
+
+
+			{
+				LootData data = SURVIVAL_Loot_GetLootDataByRef( gadget.GetWeaponClassName() )
+				Remote_ServerCallFunction( "ClientCallback_Sur_EquipGadget", data.index )
+			}
+
+	}
+}
+
+bool function CodeCallback_AutoPlayer_HasMobileRespawnBeacon( entity player )
+{
+	entity gadget = player.GetNormalWeapon( WEAPON_INVENTORY_SLOT_GADGET )
+
+
+
+
+
+	if( IsValid( gadget ) && gadget.GetWeaponClassName() == "mp_ability_mobile_respawn_beacon" )
+
+		return true
+
+	return false
+}
+
+vector function CodeCallback_AutoPlayer_GetCarePackagePlacementPosition( entity player )
+{
+	CarePackagePlacementInfo placementInfo = GetCarePackagePlacementInfo( player )
+
+	return placementInfo.origin
+}
+
+void function CodeCallback_AutoPlayer_CloseCraftingMenu( entity player )
+{
+
+
+
+}
+
+void function CodeCallback_AutoPlayer_LootItemFromDeathbox( entity player, entity item, entity deathBox )
+{
+	
+	LootData lootData = SURVIVAL_Loot_GetLootDataByIndex( item.GetSurvivalInt() )
+	if ( lootData.ref == BLACK_MARKET_BANNER_REF )
+	{
+		return
+	}
+
+	if ( !IsValid( deathBox ) )
+		return
+
+	
+	bool isBlackMarket = IsValid( deathBox ) && ( ( deathBox.GetScriptName() == BLACK_MARKET_SCRIPTNAME ) || ( deathBox.GetScriptName() == VENDING_MACHINE_SCRIPTNAME ) )
+	if ( (!isBlackMarket && lootData.hideFromDeathbox) || (isBlackMarket && lootData.hideFromBlackMarket) )
+	{
+		return
+	}
+
+		if ( lootData.lootType == eLootType.COLLECTABLE_NESSIE )
+		{
+			return
+		}
+
+
+
+
+
+
+
+	if ( lootData.lootType == eLootType.EVO_CACHE )
+	{
+		return
+	}
+
+		if ( lootData.lootType == eLootType.AMMO && lootData.ref == ARROWS_AMMO )
+		{
+			return
+		}
+
+
+	RunClientCallback_PickupSurvivalItemFromBox( player, item, 0, deathBox )
+}
+
+void function CodeCallback_AutoPlayer_ForceLegend( entity player, string legendReadableRef )
+{
+
+
+
+
+}
+
+int function CodeCallback_AutoPlayer_GetPlayerNetInt( entity player, string name )
+{
+	return player.GetPlayerNetInt( name )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function AutoPlayer_BuyArenasUpgrades()
+{
+	thread AutoPlayer_ActuallyBuyArenasUpgrades()
+}
+
+void function AutoPlayer_ActuallyBuyArenasUpgrades()
+{
+	
+	wait 20
+
+	foreach ( entity player in GetPlayerArray() )
+	{
+		if ( AutoPlayer_IsAutoPlayer( player ) )
+		{
+
+
+
+
+			EHI playerEHI = ToEHI( player )
+			LoadoutEntry characterSlot = Loadout_Character()
+
+			if ( LoadoutSlot_IsReady( playerEHI, characterSlot ) )
+			{
+				ItemFlavor characterClass = LoadoutSlot_GetItemFlavor( playerEHI, characterSlot )
+				array<ItemFlavor> emotesList = RegisterReferencedItemFlavorsFromArray( characterClass, "emotes", "flavor" )
+
+				if ( emotesList.len() > 0 )
+				{
+
+
+
+						RequestCharacterEmote( player, ItemFlavor_GetGUID( emotesList.getrandom() ) )
+
+				}
+			}
+
+			for ( int i = 0; i < 20; ++i ) 
+			{
+				int index = RandomIntRange( 0, 40 )
+
+
+
+
+					Remote_ServerCallFunction( "ClientCallback_Arenas_Select", index )
+
+			}
+		}
+	}
+}
+
+
+int function AutoPlayer_TranslateLootType( int lootType )
+{
+	switch ( lootType )
+	{
+		case eLootType.MAINWEAPON:
+			return AUTO_PLAYER_LOOT_TYPE_WEAPON
+
+		case eLootType.AMMO:
+			return AUTO_PLAYER_LOOT_TYPE_AMMO
+
+		case eLootType.ARMOR:
+			return AUTO_PLAYER_LOOT_TYPE_ARMOR
+
+		case eLootType.HELMET:
+			return AUTO_PLAYER_LOOT_TYPE_HELMET
+
+		case eLootType.DATAKNIFE:
+			return AUTO_PLAYER_LOOT_TYPE_VAULTKEYCARD
+
+
+		case eLootType.SHIPKEYCARD:
+			return AUTO_PLAYER_LOOT_TYPE_VAULTKEYCARD
+
+		case eLootType.ATTACHMENT:
+			return AUTO_PLAYER_LOOT_TYPE_ATTACHMENT
+
+		case eLootType.HEALTH:
+			return AUTO_PLAYER_LOOT_TYPE_HEALTH
+
+		case eLootType.BACKPACK:
+			return AUTO_PLAYER_LOOT_TYPE_BACKPACK
+
+		case eLootType.ORDNANCE:
+			return AUTO_PLAYER_LOOT_TYPE_ORDNANCE
+
+		case eLootType.INCAPSHIELD:
+			return AUTO_PLAYER_LOOT_TYPE_INCAPSHIELD
+
+		case eLootType.GADGET:
+			return AUTO_PLAYER_LOOT_TYPE_GADGET
+	}
+
+	return AUTO_PLAYER_LOOT_TYPE_OTHER
+}
+
+string function CodeCallback_AutoPlayer_GetAllLootDataIterative( int startIndex, int endIndex )
+{
+	string allLootData
+
+	int i = startIndex
+	while ( i <= endIndex && SURVIVAL_Loot_IsLootIndexValid( i ) )
+	{
+		LootData lootData = SURVIVAL_Loot_GetLootDataByIndex( i )
+
+		allLootData += lootData.ref + ","
+		allLootData += lootData.tier.tostring() + ","
+		allLootData += AutoPlayer_TranslateLootType( lootData.lootType ).tostring() + ","
+
+		if ( lootData.ref in eAmmoPoolType )
+		{
+			allLootData += eAmmoPoolType[ lootData.ref ].tostring() + ""
+		}
+		else
+		{
+			allLootData += "-1"
+		}
+
+		if ( lootData.lootType == eLootType.MAINWEAPON )
+		{
+			allLootData += ","
+
+			bool added = false
+
+			foreach ( attachmentPoint in lootData.supportedAttachments )
+			{
+				array< string > attachmentRefs
+
+				array< LootData > attachments = SURVIVAL_Loot_GetByType( eLootType.ATTACHMENT )
+				foreach ( attachmentData in attachments )
+				{
+					if ( !CanAttachmentEquipToAttachPoint( attachmentData.ref, attachmentPoint ) )
+						continue
+
+					if ( !CanAttachToWeapon( attachmentData.ref, lootData.ref ) )
+						continue
+
+					if ( attachmentData.lootTags.contains( "FakeHopup" ) )
+						continue
+
+					attachmentRefs.append( attachmentData.ref )
+				}
+
+				foreach ( attachmentRef in attachmentRefs )
+				{
+					LootData attachmentLootData = SURVIVAL_Loot_GetLootDataByRef( attachmentRef )
+					allLootData += attachmentLootData.index.tostring() + ";"
+					added = true
+				}
+			}
+
+			if ( !added )
+				allLootData += "-1"
+		}
+
+		allLootData += "|"
+
+		i++
+	}
+
+	return allLootData
+}
+
+string function CodeCallback_AutoPlayer_GetAllLootData()
+{
+	int startIndex  = 0
+	int endIndex = INT_MAX
+
+	return CodeCallback_AutoPlayer_GetAllLootDataIterative( startIndex, endIndex )
+}
+
+int function CodeCallback_AutoPlayer_GetCurrentAttachmentTier( int lootIndex, entity weapon )
+{
+	LootData lootData = SURVIVAL_Loot_GetLootDataByIndex( lootIndex )
+
+	LootData attachedData
+	attachedData.tier = -1
+
+	string attachPoint = GetAttachPointForAttachmentOnWeapon( GetWeaponClassNameWithLockedSet( weapon ), lootData.ref )
+	string installed = GetInstalledWeaponAttachmentForPoint( weapon, attachPoint )
+
+	if ( SURVIVAL_Loot_IsRefValid( installed ) )
+	{
+		attachedData = SURVIVAL_Loot_GetLootDataByRef( installed )
+	}
+
+	return attachedData.tier
+}
+
+int function CodeCallback_AutoPlayer_GetPrematchGameState()
+{
+	return eGameState.Prematch
+}
+
+int function CodeCallback_AutoPlayer_GetPlayingGameState()
+{
+	return eGameState.Playing
+}
+
+int function CodeCallback_AutoPlayer_GetSuddenDeathGameState()
+{
+	return eGameState.SuddenDeath
+}
+
+int function CodeCallback_AutoPlayer_GetUpgradeStationPingValue()
+{
+	return ePingType.UPGRADE_STATION
+}
+
+int function CodeCallback_AutoPlayer_GetChargePylonPingValue()
+{
+	return ePingType.CHARGE_PYLON
+}
+
+void function CodeCallback_AutoPlayer_PickedUpLoot( entity autoplayer )
+{
+	AutoPlayer_DropUselessItems( autoplayer )
+}
+
+int function CodeCallback_AutoPlayer_GetUnixTimestampFromString( string dateTime )
+{
+	int ornull t = DateTimeStringToUnixTimestamp( dateTime )
+	if ( t != null )
+	{
+		return expect int( t )
+	}
+	return 0
+}
+
+
+void function ClientCodeCallback_AutoPlayer_Consumable_UseItemByType( entity player, int consumableType )
+{
+	Consumable_UseItemByType( player, consumableType )
+}
+
+var function ClientCodeCallback_AutoPlayer_CommsMenu_GetMenuRui()
+{
+	return CommsMenu_GetMenuRui()
+}
+
+bool function ClientCodeCallback_AutoPlayer_Crafting_OnMenuItemSelected( int index, var menuRui )
+{
+	return Crafting_OnMenuItemSelected( index, menuRui )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+bool function CodeCallback_AutoPlayer_Bleedout_GetSelfResEnabled( entity player )
+{
+	return Bleedout_GetSelfResEnabled( player )
+}
+
+int function CodeCallback_AutoPlayer_Crafting_GetPlayerCraftingMaterials( entity player )
+{
+	return Crafting_GetPlayerCraftingMaterials( player )
+}
+
+float function CodeCallback_AutoPlayer_OctaneStim_GetStimDuration()
+{
+	return OctaneStim_GetStimDuration()
+}
+
+bool function CodeCallback_AutoPlayer_Crafting_IsPlayerAtWorkbench( entity player )
+{
+	return Crafting_IsPlayerAtWorkbench( player )
+}
+
+string function CodeCallback_AutoPlayer_GetWeaponAmmoType( string weaponName )
+{
+	return GetWeaponAmmoType( weaponName )
+}
+
+void function AutoPlayer_UpgradeCoreXPChanged( entity player, int newXP )
+{
+	if ( player.IsBot() == false || AutoPlayer_IsAutoPlayer( player ) == false )
+		return
+
+
+		entity localPlayer = GetLocalViewPlayer()
+		if ( !IsValid( localPlayer ) || !IsValid( player ) || player != localPlayer )
+			return
+
+
+	int unspentUpgradePoints = EvoLevels_GetUnspentUpgradePoints( player )
+
+	if ( unspentUpgradePoints > 0 )
+	{
+		if ( UpgradeCore_IsEnabled() )
+		{
+			array< int > upgradeChoices = UpgradeCore_GetCurrentLevelChoices( player )
+			if ( upgradeChoices.len() == 0 )
+				return
+
+			int selection = upgradeChoices.getrandom()
+
+
+
+
+				UpgradeCore_SelectOption( selection )
+
+		}
+	}
+}
+
+var function CodeCallback_AutoPlayer_GetBaselineSettings()
+{
+	
+	
+	
+	
+	
+	
+	
+	
+	return	{
+		
+		DebugDrawNavigationProgressDetails = true,
+		DebugDrawUseDetailedCorridor = true,
+		DebugDrawPrettyPath = true,
+		DebugDrawUnstuck = true,
+		DebugDrawUseCylinder = true,
+		DebugDrawLoot = true,
+		DebugDrawCustomInput = false,
+		DebugDrawFullPath = false,
+		DebugDrawTeamMembers = true,
+
+		GrantAmmoWhenFullyDepleted = true,
+		SuppressiveFireModeEnabled = true,
+		DisableAbilities = true,
+		UseCoverSystem = false,
+		AutoHeal = true,
+	}
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+array< vector > function CodeCallback_AutoPlayer_GetMapDropLocations( string mapName )
+{
+	array< vector > dropLocations
+	bool validMap = false
+	string mapPrefix
+
+	foreach ( string prefix in botDropLocationMapNames )
+	{
+		int len = prefix.len()
+		if ( mapName.len() < prefix.len() )
+		{
+			continue
+		}
+
+		string slicedName = mapName.slice( 0, len )
+
+		if ( slicedName == prefix )
+		{
+			validMap = true
+			mapPrefix = slicedName
+			break
+		}
+	}
+
+	if ( validMap )
+	{
+		var dataTable = GetDataTable( mapPrefixToDropLocation[ mapPrefix ] )
+		int landingLocationCol = GetDataTableColumnByName( dataTable, "landingLocation" )
+		for ( int row = 0; row < GetDataTableRowCount( dataTable ); row++ )
+		{
+			vector loc = GetDataTableVector( dataTable, row, landingLocationCol )
+			dropLocations.append( loc )
+		}
+	}
+
+	return dropLocations
+}
+
+
+void function BotRoyale_PickLoadout()
+{
+
+	RunUIScript( "Callback_BotRoyaleSetting_SetIndex", 0 )
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

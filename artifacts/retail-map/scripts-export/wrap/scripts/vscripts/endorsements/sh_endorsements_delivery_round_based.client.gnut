@@ -1,0 +1,287 @@
+global function Endorsements_Delivery_RoundBased_Init
+global function Endorsements_Delivery_RoundBased_EnabledForMode
+global function ClientToServer_Endorsements_RoundBased_SelectionEndorsement
+global function ServerToClient_Endorsements_ShowPickerUI
+
+
+
+global function Endorsements_Delivery_RoundBased_IsPingNagVisible
+global function Endorsements_Delivery_RoundBased_SlotUnlocked
+global function Endorsements_Delivery_RoundBased_AnnounceIntro_ShowPingNag
+
+
+const string PVAR_WILDCARD_ROUND_BASED_BASE = "wildcard_delivery_round_based_"
+const string CLEAR_PING_NAG = "Endorsements_Delivery_RoundBased_ClearNag"
+
+struct
+{
+	bool grantWildcardOnFirstLand = true
+	float delayAfterFirstLand = 3
+
+
+		bool reminderNagEnabled = true
+		float reminderNagInitialDelay = 30.0
+		float reminderNagCheckOutOfCombatRate = 5.0
+		bool reminderNagPlayNagOnReminderStart = true
+		bool reminderNagPlayOnRespawn = false
+		bool reminderNagCheckOutOfCombat = false
+		bool nagSkipIntroAnim = false
+
+
+#if DEV
+		bool debugPrint = false
+		bool debugDisableNagInDev = true
+#endif
+} tuning
+
+struct
+{
+
+	bool endorsementsSelectNagIsVisible = false
+	bool endorsementsSelectNagIsCurrentlyShown = false
+
+
+
+
+
+
+} file
+
+void function Endorsements_Delivery_RoundBased_Init()
+{
+	if ( !Endorsements_Delivery_RoundBased_EnabledForMode() )
+		return
+
+	RegisterSignal( CLEAR_PING_NAG )
+
+	RegisterTuningStruct( "tuning", PVAR_WILDCARD_ROUND_BASED_BASE )
+
+	Remote_RegisterServerFunction( string( ClientToServer_Endorsements_RoundBased_SelectionEndorsement ), "int", ENDORSEMENT_INVALID, Endorsements_GetMaxEndorsementID(), "int", eEndorsementSponsor.ENDORSEMENT_SPONSOR_INVALID, eEndorsementSponsor._COUNT )
+
+
+
+
+
+
+
+
+
+
+	Remote_RegisterClientFunction( string( ServerToClient_Endorsements_ShowPickerUI ), "bool" )
+
+
+		RegisterSignal( "EndReminderThread")
+		AddCallback_GameStateEnter( eGameState.WinnerDetermined, Endorsements_Delivery_RoundBased_OnGameState_WinnerDetermined )
+
+}
+
+
+
+void function Endorsements_Delivery_RoundBased_SlotUnlocked( entity player )
+{
+	if ( !Endorsements_Delivery_RoundBased_EnabledForMode() )
+		return
+
+	CenterAnnouncementItem mainBanner = CenterAnnouncements_CreateEmptyStyle() 
+	AnnouncementBuilder builder = CenterAnnouncements_CreateBuilderFromAnnouncementItems( [ mainBanner ] )
+	builder.soundAliases = [ ENDORSEMENT_ANNOUNCEMENT_SOUND_ALIAS ]
+	builder.onIntro = Endorsements_Delivery_RoundBased_AnnounceIntro_ShowPingNag 
+	builder.stuckInQueueTimeOutDuration = 0
+	CenterAnnouncements_QueueBuilder( builder, ePersistenceContext.GLOBAL )
+}
+
+void function Endorsements_Delivery_RoundBased_AnnounceIntro_ShowPingNag( HudNotificationQueueItem queueItem )
+{
+	if ( !Endorsements_Delivery_RoundBased_EnabledForMode() )
+		return
+
+	if ( file.endorsementsSelectNagIsVisible )
+		return
+
+	entity player = GetLocalViewPlayer()
+
+	thread EndorsementPickerMenuNag_Thread( player, false )
+}
+
+void function Endorsements_Delivery_RoundBased_OnGameState_WinnerDetermined()
+{
+	Signal( clGlobal.signalDummy, CLEAR_PING_NAG )
+	UpgradeSelectionMenu_TryClose()
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function ServerToClient_Endorsements_ShowPickerUI( bool onPlayerRespawn )
+{
+
+		entity player = GetLocalViewPlayer()
+		if ( !IsValid( player ) )
+			return
+
+		thread EndorsementPickerMenuNag_Thread( player, onPlayerRespawn )
+
+
+
+}
+
+
+
+void function EndorsementPickerMenuNag_Thread( entity player, bool onPlayerRespawn )
+{
+	AssertIsNewThread()
+
+	Signal( clGlobal.signalDummy, CLEAR_PING_NAG ) 
+	EndSignal( clGlobal.signalDummy, CLEAR_PING_NAG )
+	EndSignal( player, "OnDeath", "OnDestroy" )
+
+	file.endorsementsSelectNagIsVisible = true
+
+	thread Endorsements_Delivery_RoundBased_ChooseEndorsementReminderThread( player, tuning.reminderNagInitialDelay, "EndReminderThread", onPlayerRespawn )
+
+	var rui = CreateCockpitPostFXRui( $"ui/endorsement_ping_nag.rpak", HUD_Z_BASE )
+	RuiSetFloat( rui, "animStartTime", Time() )
+	RuiSetBool( rui, "skipIntroAnim", tuning.nagSkipIntroAnim )
+	RuiSetString( rui, "pcNagText", "#ENDORSEMENTS_OPEN_MENU_NAG_PC" )
+	RuiSetString( rui, "controllerNagText", "#ENDORSEMENTS_OPEN_MENU_NAG_CONTROLLER" )
+
+	OnThreadEnd( function() : ( player, rui )
+	{
+		if ( RuiIsAlive( rui ) )
+		{
+			RuiSetFloat( rui, "destroyAnimStartTime", Time() ) 
+		}
+		file.endorsementsSelectNagIsVisible = false
+		file.endorsementsSelectNagIsCurrentlyShown = false
+		Signal( player, "EndReminderThread")
+	})
+
+	while ( RuiIsAlive( rui ) && Endorsements_Delivery_GetPlayerTicketCount( player ) > 0 )
+	{
+		bool shouldBeVisible = SURVIVAL_PlayerCanSwitchGadget( player ) && !clGlobal.isAnnouncementActive && !CenterAnnouncements_IsActivelyDisplaying() && !UpgradeSelectionMenu_IsActive()
+		file.endorsementsSelectNagIsCurrentlyShown = shouldBeVisible
+		RuiSetBool( rui, "isVisible", shouldBeVisible )
+		WaitFrame()
+	}
+}
+
+bool function Endorsements_Delivery_RoundBased_IsPingNagVisible()
+{
+	return file.endorsementsSelectNagIsVisible && file.endorsementsSelectNagIsCurrentlyShown
+}
+
+
+void function ClientToServer_Endorsements_RoundBased_SelectionEndorsement( entity player, int itemId, int sponsorType )
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+		Assert( false, "Called on wrong VM" )
+
+}
+
+
+void function Endorsements_Delivery_RoundBased_ChooseEndorsementReminderThread( entity player, float reminderHintDelay, string extraEndSignal, bool onPlayerRespawn, string bcLineToPlay = "bc_wildcardReminder" )
+{
+	AssertIsNewThread()
+
+	if ( !tuning.reminderNagEnabled )
+		return
+
+	EndSignal( player, "OnDeath", "OnDestroy" )
+	if ( extraEndSignal != "" )
+		EndSignal( player, extraEndSignal )
+
+	bool playedInitialNag = false
+	while( true )
+	{
+		if ( !playedInitialNag && onPlayerRespawn && tuning.reminderNagPlayOnRespawn )
+		{
+			playedInitialNag = true
+		}
+		else if ( !playedInitialNag && !onPlayerRespawn && tuning.reminderNagPlayNagOnReminderStart )
+		{
+			playedInitialNag = true
+		}
+		else
+		{
+			wait reminderHintDelay
+		}
+
+		while ( tuning.reminderNagCheckOutOfCombat )
+		{
+			
+			if ( !PlayerIsInCombat( player ) )
+				break
+
+			wait tuning.reminderNagCheckOutOfCombatRate
+		}
+
+		if ( ( Endorsements_Delivery_GetPlayerTicketCount( player ) == 0 ) )
+			break
+
+		if ( !UpgradeSelectionMenu_IsActive() )
+		{
+#if DEV
+			
+			if ( GetConVarInt( "mp_enablematchending" ) == 1 || !tuning.debugDisableNagInDev )
+#endif
+			{
+				PlayBattleChatterToSelfOnClient( player, bcLineToPlay )
+			}
+		}
+	}
+}
+
+
+bool function Endorsements_Delivery_RoundBased_EnabledForMode()
+{
+	return GetCurrentPlaylistVarBool( PVAR_WILDCARD_ROUND_BASED_BASE + "enabled", false )
+}
+

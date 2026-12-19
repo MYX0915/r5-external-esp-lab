@@ -1,0 +1,315 @@
+global function PassiveCrypto_Init
+
+
+
+
+
+global const string CRYPTO_TRAILBLAZER_BEST_TARGET_NETVAR = "crypto_trailblazer_bestTarget"
+global const string CRYPTO_TRAILBLAZER_CHARGE_END_NETVAR = "crypto_trailblazer_chargeEndTime"
+
+const float CRYPTO_TRAILBLAZER_DURATION 	= 10.0
+const float CRYPTO_TRAILBLAZER_MIN_RANGE	= 20.0 * METERS_TO_INCHES
+const float CRYPTO_TRAILBLAZER_MAX_RANGE	= 180.0 * METERS_TO_INCHES
+
+
+global const string CRYPTO_GLIDE_MOD = "crypto_glide"
+global function CryptoDrone_OnUltReady
+
+
+struct CryptoTrailblazeStatusEffectIndexes
+{
+	int speedBoostID = SE_INVALID_HANDLE
+	int adrenalineVisualsID = SE_INVALID_HANDLE
+}
+
+struct
+{
+	table<entity, CryptoTrailblazeStatusEffectIndexes> trailblazerStatusEffects
+
+#if DEV
+	bool skipFirstAttemptInBox = true
+#endif
+}file
+
+struct
+{
+	float speedBoostAmount = 0.15
+}tuning
+
+
+const string CRYPTO_TRAILBLAZER_RUI_STOP	= "crypto_trailblazer_rui_stop"
+
+
+void function PassiveCrypto_Init()
+{
+
+	AddCallback_OnPassiveChanged( ePassives.PAS_CRYPTO, CryptoDrone_OnPassiveChanged )
+
+
+	RegisterTuningStruct( "tuning", "crypto_passive_" )
+
+
+
+
+
+
+
+	RegisterNetworkedVariable( CRYPTO_TRAILBLAZER_BEST_TARGET_NETVAR, SNDC_PLAYER_EXCLUSIVE, SNVT_ENTITY )
+	RegisterNetworkedVariable( CRYPTO_TRAILBLAZER_CHARGE_END_NETVAR, SNDC_PLAYER_EXCLUSIVE, SNVT_TIME, -1 )
+
+
+	RegisterSignal( CRYPTO_TRAILBLAZER_RUI_STOP )
+	RegisterNetVarEntityChangeCallback( CRYPTO_TRAILBLAZER_BEST_TARGET_NETVAR, CryptoDrone_StartTrailblazerRui )
+
+}
+
+
+void function CryptoDrone_OnPassiveChanged( entity player, int passive, bool didHave, bool nowHas )
+{
+
+	if ( !IsValid( player ) || player != GetLocalClientPlayer() || player != GetLocalViewPlayer() )	
+		return
+
+
+	if( nowHas )
+	{
+
+
+
+
+
+
+#if SUPPORTS_COMPACT_UI
+					TwoStepUltUI_SetInUltState( !IsUsingCompactUILayout() )
+#else
+					TwoStepUltUI_SetInUltState( true )
+#endif
+
+		AddCallback_OnUltimateReady( CryptoDrone_OnUltReady )
+
+	}
+	if( didHave )
+	{
+
+
+
+
+
+			Signal( player, "OnCryptoPassiveChanged" )
+
+
+#if SUPPORTS_COMPACT_UI
+					TwoStepUltUI_SetInUltState( IsUsingCompactUILayout() )
+#else
+					TwoStepUltUI_SetInUltState( false )
+#endif
+
+		RemoveCallback_OnUltimateReady( CryptoDrone_OnUltReady )
+
+	}
+}
+
+
+
+void function CryptoDrone_OnUltReady( entity player )
+{
+
+	if ( !IsValid( player ) || player != GetLocalClientPlayer() || player != GetLocalViewPlayer() )
+		return
+
+	if ( !IsAlive( player ) || Bleedout_IsBleedingOut( player ) )
+		return
+
+	if ( !PlayerHasPassive( player, ePassives.PAS_CRYPTO ) )
+		return
+
+	entity ultWeapon = player.GetOffhandWeapon( eOffhandInv.ULTIMATE )
+	if ( !IsValid( ultWeapon ) )
+		return
+
+	int ammoMax = ultWeapon.GetWeaponPrimaryClipCountMax()
+	int ammoCurrent = ultWeapon.GetWeaponPrimaryClipCount()
+
+#if DEV
+	if ( GetMapName() == "mp_rr_box" && file.skipFirstAttemptInBox )
+	{
+		file.skipFirstAttemptInBox = false
+		thread TwoStepUlt_DestroyRui()
+		return
+	}
+#endif
+
+	bool isCrypto = PlayerHasPassive( player, ePassives.PAS_CRYPTO )
+
+
+#if SUPPORTS_COMPACT_UI
+	bool compactUI = IsUsingCompactUILayout()
+#else
+	bool compactUI = false
+#endif
+
+	TwoStepUltUI_SetInUltState( !compactUI )
+	if ( TwoStepUltUI_IsEnabled() && isCrypto && (ammoMax == ammoCurrent) && !compactUI )
+	{
+		TwoStepUltData data
+		bool isDroneDeployed = StatusEffect_HasSeverity( player, eStatusEffect.crypto_has_camera )
+		data.customDeployText = isDroneDeployed ? "#EMP_ACTIVE_DRONE_PC" : "#DEPLOY_AND_EMP_DRONE_PC"
+		data.customDeployTextController = isDroneDeployed ? "#EMP_ACTIVE_DRONE_CONTROLLER" : "#DEPLOY_AND_EMP_DRONE_CONTROLLER"
+		data.sortKey = 0
+		data.fadeInTime = 0.1
+		data.fadeOutTime = 0.1
+		data.containerResize = 0.815
+		TwoStepUlt_CreateRui( data )
+	}
+
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function CryptoDrone_StartTrailblazerRui( entity player, entity target )
+{
+	Signal( player, CRYPTO_TRAILBLAZER_RUI_STOP )
+	thread CryptoDrone_TrailblazerRuiThread( player, target )
+}
+
+
+
+void function CryptoDrone_TrailblazerRuiThread(  entity player, entity target )
+{
+	if ( !IsValid( target ) )
+		return
+
+	if ( GetGameState() >= eGameState.Resolution )
+		return
+
+	EndSignal( target, "OnDestroy", "OnDeath" )
+	EndSignal( target, "OnModelChanged" )
+	EndSignal( player, "OnDestroy" )
+	EndSignal( player, CRYPTO_TRAILBLAZER_RUI_STOP )
+
+	var rui = RuiCreate( $"ui/in_world_targeted_speed_boost.rpak", clGlobal.topoFullScreen, RUI_DRAW_HUD, RuiCalculateDistanceSortKey( player.EyePosition(), target.GetOrigin() ) )
+	InitHUDRui( rui )
+
+	RuiSetBool( rui, "isVisible", false )
+	RuiKeepSortKeyUpdated( rui, true, "pos" )
+	RuiSetBool( rui, "showPassive", true )
+
+	target.DoModelChangeScriptCallback( true )
+	OnThreadEnd(
+		function() : ( rui, target, player)
+		{
+			RuiDestroyIfAlive( rui )
+
+			if ( IsValid( target ) && target.IsPlayer() )
+			{
+				target.DoModelChangeScriptCallback( false )
+				target.SetTargetInfoStatusIcon( $"" )
+			}
+		}
+	)
+
+	while ( true )
+	{
+		bool isValidTarget = IsValid(target)
+		if ( isValidTarget )
+		{
+			RuiSetFloat3( rui, "pos", target.GetWorldSpaceCenter() )
+			RuiSetBool( rui, "isVisible", true )
+
+			
+			RuiSetBool( rui, "showPassive", true )
+
+			const float ACTIVATION_TIME = 2.0
+			float chargeEndTime = player.GetPlayerNetTime( CRYPTO_TRAILBLAZER_CHARGE_END_NETVAR )
+			float chargeTimeRemaining = chargeEndTime != -1 ? max( chargeEndTime - Time(), 0.0 ) : ACTIVATION_TIME
+			RuiSetFloat( rui, "passiveFill", 1.0 - chargeTimeRemaining / ACTIVATION_TIME )
+			RuiSetBool( rui, "enemyObstructing", CheckIfEnemyIsObstructing(player, target) )
+		}
+		else
+		{
+			RuiSetBool( rui, "isVisible", false )
+		}
+
+		WaitFrame()
+	}
+}
+

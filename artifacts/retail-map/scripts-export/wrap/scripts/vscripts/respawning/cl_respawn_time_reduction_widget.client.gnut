@@ -1,0 +1,245 @@
+
+
+
+
+global function RespawnTimeReductionWidget_Init
+
+const int MAX_FEED_LENGTH = 5
+
+struct
+{
+	array<var> timeReductionRUIs
+	int currentShownTeam = -1
+	float firstWidgetStartTime = -1
+	bool validationThreadRunning = false
+} file
+
+void function RespawnTimeReductionWidget_Init()
+{
+	AddOnSpectatorTargetChangedCallback( OnSpectatorTargetChanged )
+	AddCallback_OnGiveAggroReward( OnGiveAggroReward )
+	AddCallback_OnPlayerLifeStateChanged( OnPlayerLifeStateChanged )
+}
+
+int function GetWidgetUnitFrameIndex()
+{
+	table<entity, UnitFrameDef> unitframes = GetTeamUnitFrames()
+	int maxIndex = -1
+	foreach ( player, unitframe in unitframes )
+	{
+		if ( unitframe.index > maxIndex )
+		{
+			maxIndex = unitframe.index
+		}
+	}
+	return maxIndex + 1
+}
+
+void function CleanupDeadWidgets()
+{
+	while ( file.timeReductionRUIs.len() > 0 && !RuiIsAlive( file.timeReductionRUIs.top() ) )
+	{
+		RuiDestroyIfAlive( file.timeReductionRUIs.pop() )
+	}
+}
+
+void function AddRespawnTimeReductionEvent( entity actionPlayer, int aggroType, int count )
+{
+	CleanupDeadWidgets()
+
+	var newWidget = CreatePermanentCockpitPostFXRui( $"ui/gamestate_respawn_time_reduction.rpak", HUD_Z_BASE )
+	RuiSetFloat( newWidget, "lastEvoAmount", float( count ) )
+	RuiSetFloat( newWidget, "lastReductionAmount", AggroRewards_GetRewardByType( aggroType ) * count )
+	RuiSetGameTime( newWidget, "lastReductionTime", ClientTime() )
+	RuiSetFloat2( newWidget, "unitframeSize", GetUnitframeSizeForMode() )
+	RuiSetInt( newWidget, "frameSlot", GetWidgetUnitFrameIndex() )
+	RuiSetInt( newWidget, "maxFeedLength", MAX_FEED_LENGTH )
+	RuiSetBool( newWidget, "myEvoAction", actionPlayer == GetLocalViewPlayer() )
+	RuiTrackFloat( newWidget, "cameraViewFracLocal", GetLocalViewPlayer(), RUI_TRACK_STATUS_EFFECT_SEVERITY, eStatusEffect.camera_view )
+	RuiSetGameTime( newWidget, "fadeInTime", file.firstWidgetStartTime )
+
+	while ( file.timeReductionRUIs.len() >= MAX_FEED_LENGTH )
+	{
+		RuiDestroyIfAlive( file.timeReductionRUIs.pop() )
+	}
+
+	file.timeReductionRUIs.insert( 0, newWidget )
+	for ( int i = 0; i < file.timeReductionRUIs.len(); ++i )
+	{
+		var rui = file.timeReductionRUIs[i]
+		if ( RuiIsAlive( rui ) )
+		{
+			RuiSetInt( rui, "feedIndex", i )
+		}
+	}
+	thread ValidateRespawnTimeReductionWidget_Thread()
+}
+
+void function ClearTimeReductionWidget()
+{
+	while ( file.timeReductionRUIs.len() > 0 )
+	{
+		var rui = file.timeReductionRUIs.pop()
+
+		if ( RuiIsAlive( rui ) )
+		{
+			
+			RuiSetGameTime( rui, "fadeOutTime", ClientTime() )
+		}
+	}
+	file.currentShownTeam = -1
+	file.firstWidgetStartTime = -1
+}
+
+void function ShowTimeReductionWidget_ForTeam( int team )
+{
+	if ( team == file.currentShownTeam )
+		return
+
+	ClearTimeReductionWidget()
+
+	file.currentShownTeam = team
+
+	if ( file.timeReductionRUIs.len() == 0 )
+	{
+		file.firstWidgetStartTime = ClientTime()
+	}
+
+	var newWidget = CreatePermanentCockpitPostFXRui( $"ui/gamestate_respawn_time_reduction.rpak", HUD_Z_BASE )
+	RuiSetFloat2( newWidget, "unitframeSize", GetUnitframeSizeForMode() )
+	RuiSetInt( newWidget, "frameSlot", GetWidgetUnitFrameIndex() )
+	RuiSetInt( newWidget, "maxFeedLength", MAX_FEED_LENGTH )
+	RuiTrackFloat( newWidget, "cameraViewFracLocal", GetLocalViewPlayer(), RUI_TRACK_STATUS_EFFECT_SEVERITY, eStatusEffect.camera_view )
+	RuiSetGameTime( newWidget, "fadeInTime", file.firstWidgetStartTime )
+
+	file.timeReductionRUIs.append( newWidget )
+
+	thread ValidateRespawnTimeReductionWidget_Thread()
+}
+
+bool function ShouldShowTimeReductionWidget_ForTeam( int team )
+{
+	array<entity> teamPlayers = GetPlayerArrayOfTeam( team )
+	foreach ( entity player in teamPlayers )
+	{
+		if ( !IsAlive( player ) && GetRespawnStatus( player ) == eRespawnStatus.WAITING_FOR_DROPPOD )
+		{
+			return true
+		}
+	}
+	return false
+}
+
+bool function IsShowingTimeReductionWidget_ForTeam( int team )
+{
+	return ( team == file.currentShownTeam )
+}
+
+void function UpdateTimeReductionWidgetSlotPositions()
+{
+	if ( file.timeReductionRUIs.len() > 0 )
+	{
+		WaitFrame()
+
+		int unitFrameIndex = GetWidgetUnitFrameIndex()
+		foreach ( var timeReductionRui in file.timeReductionRUIs )
+		{
+			if ( RuiIsAlive( timeReductionRui ) )
+			{
+				RuiSetFloat2( timeReductionRui, "unitframeSize", GetUnitframeSizeForMode() )
+				RuiSetInt( timeReductionRui, "frameSlot", unitFrameIndex )
+			}
+		}
+	}
+}
+
+void function OnPlayerLifeStateChanged( entity player, int oldLifeState, int newLifeState )
+{
+	
+	if ( GetGameState() < eGameState.Playing )
+		return
+
+	entity localViewPlayer = GetLocalViewPlayer()
+	if ( !IsValid( localViewPlayer ) )
+		return
+
+	if ( player.GetTeam() != localViewPlayer.GetTeam() )
+		return
+
+	int team = player.GetTeam()
+
+	if ( ShouldShowTimeReductionWidget_ForTeam( team ) )
+	{
+		if ( !IsShowingTimeReductionWidget_ForTeam( team ) )
+		{
+			ShowTimeReductionWidget_ForTeam( team )
+		}
+		else
+		{
+			thread UpdateTimeReductionWidgetSlotPositions()
+		}
+	}
+	else
+	{
+		ClearTimeReductionWidget()
+	}
+}
+
+void function OnGiveAggroReward( entity actionPlayer, int aggroType, int count )
+{
+	AddRespawnTimeReductionEvent( actionPlayer, aggroType, count )
+}
+
+void function OnSpectatorTargetChanged( entity localClientPlayer, entity prevSpectatorTarget, entity currentSpectatorTarget )
+{
+	if ( !IsValid( currentSpectatorTarget ) )
+		return
+
+	if ( ShouldShowTimeReductionWidget_ForTeam( currentSpectatorTarget.GetTeam() ) )
+	{
+		ShowTimeReductionWidget_ForTeam( currentSpectatorTarget.GetTeam() )
+	}
+	else
+	{
+		ClearTimeReductionWidget()
+	}
+}
+
+void function ValidateRespawnTimeReductionWidget_Thread()
+{
+	AssertIsNewThread()
+	if ( file.validationThreadRunning )
+	{
+		return
+	}
+
+	file.validationThreadRunning = true
+
+	while ( file.timeReductionRUIs.len() > 0 || file.currentShownTeam >= 0 )
+	{
+		WaitFrame()
+		CleanupDeadWidgets()
+
+		if ( file.currentShownTeam >= 0 )
+		{
+			bool shouldShow = ShouldShowTimeReductionWidget_ForTeam( file.currentShownTeam )
+
+			if ( !shouldShow )
+			{
+				ClearTimeReductionWidget()
+				break
+			}
+		}
+
+		if ( file.timeReductionRUIs.len() == 0 && file.currentShownTeam < 0 )
+		{
+			break
+		}
+	}
+
+	file.validationThreadRunning = false
+}
+
+
+
+                          

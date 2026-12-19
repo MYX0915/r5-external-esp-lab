@@ -1,0 +1,194 @@
+global function MpWeaponGrenadeCreepingBombardmentWeapon_Init
+global function OnProjectileCollision_WeaponCreepingBombardmentWeapon
+
+
+
+
+const asset CREEPING_BOMBARDMENT_WEAPON_SMOKESCREEN_FX = $"P_smokescreen_FD"
+
+
+const float CREEPING_BOMBARDMENT_WEAPON_SMOKESCREEN_DURATION = 15.0
+float CREEPING_BOMBARDMENT_RADIUS = 350.0
+const float CREEPING_BOMBARDMENT_WEAPON_DETONATION_DELAY = 6.0
+
+const asset CREEPING_BOMBARDMENT_WEAPON_BOMB_MODEL = $"mdl/weapons_r5/misc_bangalore_rockets/bangalore_rockets_projectile.rmdl"
+
+const CREEPING_BOMBARDMENT_WEAPON_NAME = "mp_weapon_creeping_bombardment_weapon"
+const CREEPING_BOMBARDMENT_WEAPON_BOMB_IMPACT_TABLE = "exp_creeping_barrage_detonation"
+global const CREEPING_BOMBARDMENT_SCRIPT_NAME = "creeping_bombardment_projectile"
+
+const asset FX_EMP_DETONATION = $"P_impact_exp_emp_med_default"
+const asset FX_EMP_CHARGEUP = $"P_sprw_ult_mine_chargeUp"
+
+void function MpWeaponGrenadeCreepingBombardmentWeapon_Init()
+{
+	PrecacheScriptString( CREEPING_BOMBARDMENT_SCRIPT_NAME )
+
+
+
+
+
+		AddScriptNameCreateCallback( CREEPING_BOMBARDMENT_SCRIPT_NAME, OnCreepingBombardmentBombSpawned_Client )
+
+
+	PrecacheParticleSystem( CREEPING_BOMBARDMENT_WEAPON_SMOKESCREEN_FX )
+
+	PrecacheModel( CREEPING_BOMBARDMENT_WEAPON_BOMB_MODEL )
+
+	PrecacheParticleSystem( FX_EMP_DETONATION )
+	PrecacheParticleSystem( FX_EMP_CHARGEUP )
+}
+
+void function OnProjectileCollision_WeaponCreepingBombardmentWeapon( entity projectile, vector pos, vector normal, entity hitEnt, int hitbox, bool isCritical, bool isPassthrough )
+{
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+void function OnCreepingBombardmentBombSpawned_Client( entity bomb )
+{
+	SetAllowForKillreplayProjectileCam( bomb )
+	SetCustomKillreplayChaseCamFromWeaponClass( bomb, CREEPING_BOMBARDMENT_WEAPON_NAME )
+
+	
+	entity player = GetLocalViewPlayer()
+	ShowGrenadeArrow( player, bomb, CREEPING_BOMBARDMENT_RADIUS + 20.0, 0.0 )
+}
+
+
+
+
+
+
+
+

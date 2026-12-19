@@ -1,0 +1,136 @@
+
+
+
+
+global function KnockedRespawnStatusWidget_Init
+
+const string LIVES_ENABLED_ICON = "%$rui/hud/gamestate/extra_life_icon%"
+const string LIVES_DISABLED_ICON = "%$rui/hud/gamestate/extra_life_disabled_icon%"
+
+struct
+{
+	var knockedNotifyRUI = null
+} file
+
+void function KnockedRespawnStatusWidget_Init()
+{
+	AddCallback_OnBleedoutStarted( OnPlayerStartBleedout )
+	AddCallback_OnBleedoutEnded( OnPlayerStopBleedout )
+	AddOnSpectatorTargetChangedCallback( OnSpectatorTargetChanged )
+}
+
+float function GetRespawnsClosingSoonWarningThreshold()
+{
+	return GetCurrentPlaylistVarFloat( "respawns_closing_warning_threshold_seconds", 15.0 )
+}
+
+void function DisplayKnockedRespawnStatusRUI()
+{
+	if ( file.knockedNotifyRUI != null )
+	{
+		RuiDestroyIfAlive( file.knockedNotifyRUI )
+	}
+
+	file.knockedNotifyRUI = CreateCockpitPostFXRui( $"ui/gamestate_survival_knocked_notification.rpak", HUD_Z_BASE )
+	thread UpdateRespawnKnockedStateWidget_Thread()
+}
+
+void function UpdateRespawnKnockedStateWidget_Thread()
+{
+	while ( file.knockedNotifyRUI != null && RuiIsAlive( file.knockedNotifyRUI ) )
+	{
+		if ( FreeRespawns_Feature_IsInEffect() )
+		{
+			entity player = GetLocalViewPlayer()
+
+			float durationAdjustments = 0
+
+			
+			if ( IsValidPlayer( player ) )
+			{
+				durationAdjustments = LockoutTime_GetBaseDurationAdjustments( player )
+			}
+
+			float respawnDuration = LockoutTime_GetBaseLockoutDurationForCurrentRound() + durationAdjustments
+			string respawnTimeStr = FormatAndLocalizeNumber( "1", respawnDuration, false )
+			string roundNumStr = FormatAndLocalizeNumber( "1", max( float( SURVIVAL_GetCurrentDeathFieldStage() + 1 ), 1.0 ), false )
+			RuiSetString( file.knockedNotifyRUI, "headerText", LIVES_ENABLED_ICON + " " + Localize( "#FREESPAWNS_ON_KNOCK_HEADER", roundNumStr, respawnTimeStr ) )
+			RuiSetString( file.knockedNotifyRUI, "bodyText", Localize( "#FREESPAWNS_ON_KNOCK_BODY" ) )
+			float timeToRespawnsClose = GetGlobalNetTime( NETVAR_FREERESPAWNS_RESPAWN_END_TIME ) - Time()
+			if ( GetPlayerArrayOfTeam_Alive( player.GetTeam() ).len() <= 1  )
+			{
+				RuiSetColorAlpha( file.knockedNotifyRUI, "backgroundColor", SrgbToLinear( GetKeyColor( COLORID_DANGER_WARNING_RED ) / 255.0 ), 1.0 )
+			}
+			else if ( timeToRespawnsClose < GetRespawnsClosingSoonWarningThreshold() )
+			{
+				RuiSetColorAlpha( file.knockedNotifyRUI, "backgroundColor", SrgbToLinear( GetKeyColor( COLORID_DANGER_WARNING_YELLOW ) / 255.0 ), 1.0 )
+				RuiSetString( file.knockedNotifyRUI, "bodyText", Localize( "#FREESPAWNS_ON_KNOCK_WARNING_BODY", FormatAndLocalizeNumber( "1.0", timeToRespawnsClose, false ) ) )
+				RuiSetBool( file.knockedNotifyRUI, "pulse", true )
+			}
+			else
+			{
+				RuiSetColorAlpha( file.knockedNotifyRUI, "backgroundColor", SrgbToLinear( GetKeyColor( COLORID_HUD_PROGRESSBAR_COLOR_REVIVE ) / 255.0 ), 1.0 )
+			}
+
+
+			int incapShieldTier = EquipmentSlot_GetEquipmentTier( player, "incapshield" )
+			bool useOffset = ( incapShieldTier > 0 || ( MatchModifiers_Enabled() && MatchModifiers_IsModifierActive( "MATCHMOD_COMBO_NANO_MACHINES" ) ) )
+			if ( useOffset )
+			{
+				RuiSetBoolIfExists( file.knockedNotifyRUI, "useKnockdownShieldOffset", true )
+				RuiSetString( file.knockedNotifyRUI, "bleedoutPromptText", Bleedout_GetCanForceBleedoutTimeout() ? Localize( "#BLEEDOUT_USE_FORCE_BLEEDOUT" ) : "" )
+			}
+			else
+
+			{
+				RuiSetString( file.knockedNotifyRUI, "bleedoutPromptText", "" )
+				RuiSetBoolIfExists( file.knockedNotifyRUI, "useKnockdownShieldOffset", false )
+			}
+		}
+		else
+		{
+			RuiSetString( file.knockedNotifyRUI, "headerText", LIVES_DISABLED_ICON + " " + Localize( "#FREESPAWNS_ON_KNOCK_RESPAWNS_DISABLED_HEADER" ) )
+			RuiSetString( file.knockedNotifyRUI, "bodyText", Localize( "#FREESPAWNS_ON_KNOCK_RESPAWNS_DISABLED_BODY" ) )
+			RuiSetColorAlpha( file.knockedNotifyRUI, "backgroundColor", SrgbToLinear( GetKeyColor( COLORID_DANGER_WARNING_RED ) / 255.0 ), 1.0 )
+			RuiSetString( file.knockedNotifyRUI, "bleedoutPromptText", "" )
+
+				RuiSetBoolIfExists( file.knockedNotifyRUI, "useKnockdownShieldOffset", false )
+
+		}
+
+		WaitFrame()
+	}
+}
+
+void function OnPlayerStartBleedout( entity player, float bleedoutEndTime )
+{
+	if ( player == GetLocalViewPlayer() )
+	{
+		DisplayKnockedRespawnStatusRUI()
+	}
+}
+
+void function OnSpectatorTargetChanged( entity localClientPlayer, entity prevSpectatorTarget, entity currentSpectatorTarget )
+{
+	if ( IsValid( currentSpectatorTarget ) && Bleedout_IsBleedingOut( currentSpectatorTarget ) )
+	{
+		DisplayKnockedRespawnStatusRUI()
+	}
+	else if ( file.knockedNotifyRUI != null )
+	{
+		RuiDestroyIfAlive( file.knockedNotifyRUI )
+		file.knockedNotifyRUI = null
+	}
+}
+
+void function OnPlayerStopBleedout( entity player )
+{
+	if ( file.knockedNotifyRUI != null && player == GetLocalViewPlayer() )
+	{
+		RuiDestroyIfAlive( file.knockedNotifyRUI )
+		file.knockedNotifyRUI = null
+	}
+}
+
+
+                          

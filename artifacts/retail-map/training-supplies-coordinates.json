@@ -1,0 +1,1638 @@
+{
+  "map": "mp_rr_canyonlands_staging_mu1",
+  "steam_build_id": "26772072",
+  "source": "artifacts\\retail-map\\export\\wrap\\maps\\mp_rr_canyonlands_staging_mu1_script.ent",
+  "source_sha256": "c9f79d42f1921c5a45910df0793ae7eac76d6318046f125350df6120f2f0e25c",
+  "coordinate_type": "world-space static map markers; not live pickup entity positions",
+  "point_markers": [
+    {
+      "marker": "ammo_sniper",
+      "position": [
+        -7144.500218670022,
+        992.2991877816658,
+        14.562301426265549
+      ],
+      "angles": "34.999970933760181 -90.000061381313884 -3.5206849702434649e-05",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_sniper",
+      "position": [
+        -7310.500219218375,
+        991.7874123718029,
+        14.203946537147203
+      ],
+      "angles": "34.999970933760181 -90.000061381313884 -3.5206849682719212e-05",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_special",
+      "position": [
+        -7310.7187861375605,
+        227.17399832018782,
+        15.064309677069105
+      ],
+      "angles": "34.999975929921327 -90.000061381317082 -3.5206856021015615e-05",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_special",
+      "position": [
+        -7144.593786137681,
+        227.17380884483282,
+        15.06418359825966
+      ],
+      "angles": "34.999975929921327 -90.000061381317082 -3.5206856021015615e-05",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_highcal",
+      "position": [
+        -7144.359421290788,
+        296.9848180343415,
+        14.92091538708246
+      ],
+      "angles": "34.999975929921341 89.999940579833918 -3.520685602311146e-05",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_highcal",
+      "position": [
+        -7310.4844212906755,
+        296.9850023711351,
+        14.920789308273015
+      ],
+      "angles": "34.999975929921341 89.999940579833918 -3.520685602311146e-05",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_bullet",
+      "position": [
+        -7310.609410795318,
+        722.0151901935151,
+        14.920915135407995
+      ],
+      "angles": "34.999975929921327 -90.000061381317138 -3.5206856018445602e-05",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_bullet",
+      "position": [
+        -7144.359410795438,
+        722.015000628302,
+        14.920788993679707
+      ],
+      "angles": "34.999975929921327 -90.000061381317138 -3.5206856018445602e-05",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_shotgun",
+      "position": [
+        -7144.250388136177,
+        791.9698794610213,
+        14.920915450001303
+      ],
+      "angles": "34.999975929921419 89.999807023860413 -3.5206856023111338e-05",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_shotgun",
+      "position": [
+        -7310.375388135184,
+        791.970451033776,
+        14.92078937119095
+      ],
+      "angles": "34.999975929921419 89.999807023860413 -3.5206856023111338e-05",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -8539.6487022537,
+        4600.466840336969,
+        172.10322608438037
+      ],
+      "angles": "0 6.3611093629270335e-14 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -6804.026818655071,
+        3798.5486340253374,
+        -209.86454265761222
+      ],
+      "angles": "-0.032097990891034267 -136.03320304485197 0.00042316463537784795",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -5364.492275727014,
+        1879.597625728462,
+        179.99986570258807
+      ],
+      "angles": "0 45.000000000000149 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -4141.10337324765,
+        3909.0792240003684,
+        122.52983506585588
+      ],
+      "angles": "1.4458771485794237 -46.13409589735015 -0.0096302314272779261",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -9427.839721036467,
+        684.5982186620804,
+        2094.307297003151
+      ],
+      "angles": "0 179.76955968632666 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -7384.0,
+        1875.9999999999964,
+        -20.0
+      ],
+      "angles": "0 -90 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -7384.023437499996,
+        -857.8007812500018,
+        -19.999999222603947
+      ],
+      "angles": "0 90.000001961151099 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -4537.0,
+        511.99999999999636,
+        178.0
+      ],
+      "angles": "0 -180 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -4099.7159978314085,
+        -86.02208718157817,
+        43.99987380250241
+      ],
+      "angles": "0 -135.00003289870506 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -1852.373816738902,
+        -795.5974598652501,
+        181.99985963217568
+      ],
+      "angles": "0 134.9999684880373 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -5917.222200101831,
+        5407.318808827105,
+        -209.8105976570614
+      ],
+      "angles": "0.030544904925009154 43.966797367793468 0.038153866775046015",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -6983.59097175944,
+        6254.448676485088,
+        -83.88895480027895
+      ],
+      "angles": "0 174.43374117615662 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -1854.55277360099,
+        2385.729546233648,
+        609.3653488815098
+      ],
+      "angles": "0 -0.04048466139749958 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -2698.900141210939,
+        1764.936341513545,
+        287.08329265452903
+      ],
+      "angles": "0 -42.25972767385668 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -3787.88744072229,
+        1442.1359172312805,
+        38.06724809870957
+      ],
+      "angles": "-1.6505593628098238 146.34281331157825 0.32199530406616367",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -1233.8963398131818,
+        5908.76835482382,
+        3218.010315503062
+      ],
+      "angles": "0 41.009962551097445 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        552.3170884927822,
+        4840.934668501097,
+        1829.8696031753907
+      ],
+      "angles": "7.9282280636850047 127.2514893233227 -2.9018009730721408",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -2274.3120958482723,
+        393.7005920100728,
+        -82.89354237223324
+      ],
+      "angles": "-0.00021425543671823455 123.23323331551019 -0.00031751238218680975",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -4390.487290404839,
+        2539.2832787607167,
+        44.0028001670762
+      ],
+      "angles": "-0.00057294114443392856 -90.015873618926094 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -3808.8026753029408,
+        2928.100758143286,
+        243.99838084941075
+      ],
+      "angles": "0 179.98412834222489 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -5709.817179749622,
+        -1155.2828125713113,
+        179.99905521966866
+      ],
+      "angles": "0 44.984126380530597 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -4983.2624186906,
+        -809.3111841163936,
+        15.641131140183461
+      ],
+      "angles": "-0.00012902339905134454 49.418085740243711 0.00067102545887056319",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        2742.0409864075773,
+        1259.3806971517024,
+        38.279194425073
+      ],
+      "angles": "0.55511581445408464 -1.3854154656219828 -4.8410461980668904",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -2958.061213181347,
+        -2123.40815801228,
+        115.99924358375301
+      ],
+      "angles": "0 -44.792357320617604 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -8329.503312187026,
+        -1787.5818431860243,
+        527.6026741139221
+      ],
+      "angles": "0.002949975360318892 34.992417531850577 0.0018795866750111634",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -5928.8603530317305,
+        -3232.410089420806,
+        1172.6751598391952
+      ],
+      "angles": "0 138.18078610415563 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -8527.006337970619,
+        2667.0453704721367,
+        491.59411691690184
+      ],
+      "angles": "0 -90.158998459410327 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -3193.872223085924,
+        -1530.039242922452,
+        -19.975037097535278
+      ],
+      "angles": "0.00026404835031442343 135.20764545285064 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -5870.539457811883,
+        -3854.1055294658527,
+        556.0083755883852
+      ],
+      "angles": "0 80.564385799809187 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -4628.122137490118,
+        399.440065214294,
+        819.9980622184266
+      ],
+      "angles": "0 134.9999684880373 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -4324.277014474079,
+        1193.80033435939,
+        75.95613044645779
+      ],
+      "angles": "0 -135.00003289870676 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -5518.658700672004,
+        1473.6072616070687,
+        44.000951915620135
+      ],
+      "angles": "0 -45.000001386743058 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -3309.9647458024265,
+        -4116.813498934092,
+        300.37923749165384
+      ],
+      "angles": "-0.035630365938859709 154.96397109701414 0.098089821951086745",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -7014.2546867394085,
+        -2506.493576663901,
+        93.69005455518436
+      ],
+      "angles": "-8.1293886998166087 46.07227431945207 -0.77494043114826017",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -473.8706986275065,
+        -745.8344992907314,
+        -83.23513805012954
+      ],
+      "angles": "-0.063884611971506938 131.99678984997448 0.0073692624326560296",
+      "classname": "info_target"
+    },
+    {
+      "marker": "gear_vending",
+      "position": [
+        -8255.321304259633,
+        3363.832974556459,
+        1168.9399578548537
+      ],
+      "angles": "0 15.163691233475751 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_bullet",
+      "position": [
+        -7136.000015499543,
+        652.0004494615023,
+        -20.0
+      ],
+      "angles": "0 -89.999777997852107 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_bullet",
+      "position": [
+        -7152.000015499543,
+        652.0004557731245,
+        -20.0
+      ],
+      "angles": "0 -89.999777997852107 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_shotgun",
+      "position": [
+        -7152.000538975095,
+        863.9990906856347,
+        -18.0
+      ],
+      "angles": "0 90.000090407320897 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_shotgun",
+      "position": [
+        -7136.000524597992,
+        863.9991297127435,
+        -18.0
+      ],
+      "angles": "0 90.000090407320897 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_sniper",
+      "position": [
+        -7101.999954965857,
+        986.0000209093541,
+        -18.0
+      ],
+      "angles": "0 89.999827217666677 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_sniper",
+      "position": [
+        -7101.99996702834,
+        1002.0000209093723,
+        -18.0
+      ],
+      "angles": "0 89.999827217666677 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_highcal",
+      "position": [
+        -7151.999231187114,
+        370.00001549971785,
+        -18.0
+      ],
+      "angles": "0 90.000090407320897 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_special",
+      "position": [
+        -7151.999411122026,
+        158.00000631242074,
+        -18.0
+      ],
+      "angles": "0 -89.999777997852107 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_highcal",
+      "position": [
+        -7135.999231187088,
+        370.0000000010441,
+        -18.0
+      ],
+      "angles": "0 90.000090407320897 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_special",
+      "position": [
+        -7135.999411122026,
+        158.00000000079854,
+        -18.0
+      ],
+      "angles": "0 -89.999777997852107 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_shotgun",
+      "position": [
+        -7136.0004809774,
+        847.9991297128036,
+        -18.0
+      ],
+      "angles": "0 90.000090407320897 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_shotgun",
+      "position": [
+        -7152.000495354503,
+        847.9990906856947,
+        -18.0
+      ],
+      "angles": "0 90.000090407320897 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_bullet",
+      "position": [
+        -7136.000059120135,
+        668.0004494614423,
+        -20.0
+      ],
+      "angles": "0 -89.999777997852107 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_bullet",
+      "position": [
+        -7152.000059120135,
+        668.0004557730645,
+        -20.0
+      ],
+      "angles": "0 -89.999777997852107 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_highcal",
+      "position": [
+        -7135.999187566496,
+        354.0000000011041,
+        -18.0
+      ],
+      "angles": "0 90.000090407320897 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_highcal",
+      "position": [
+        -7151.999187566522,
+        354.0000154997779,
+        -18.0
+      ],
+      "angles": "0 90.000090407320897 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_special",
+      "position": [
+        -7135.999454742618,
+        174.0000000007385,
+        -18.0
+      ],
+      "angles": "0 -89.999777997852107 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_special",
+      "position": [
+        -7151.999454742618,
+        174.0000063123607,
+        -18.0
+      ],
+      "angles": "0 -89.999777997852107 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_sniper",
+      "position": [
+        -7085.99995496593,
+        985.9999726594251,
+        -18.0
+      ],
+      "angles": "0 89.999827217666677 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_sniper",
+      "position": [
+        -7085.999967028412,
+        1001.9999726594433,
+        -18.0
+      ],
+      "angles": "0 89.999827217666677 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_sniper",
+      "position": [
+        -4454.999995014605,
+        535.6418049176409,
+        43.999894340473475
+      ],
+      "angles": "0 89.999794318959886 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_shotgun",
+      "position": [
+        -4454.9998457071015,
+        487.6418049173699,
+        43.999894340473475
+      ],
+      "angles": "0 179.99999171120052 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_bullet",
+      "position": [
+        -4454.99964706396,
+        559.64180491767,
+        43.999894340473475
+      ],
+      "angles": "0 -179.9997450991454 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_highcal",
+      "position": [
+        -4454.999828490334,
+        511.64180491736624,
+        43.999894340473475
+      ],
+      "angles": "0 179.99999171120052 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_special",
+      "position": [
+        -4454.999862923869,
+        463.64180491737534,
+        43.999894340473475
+      ],
+      "angles": "0 179.99999171120052 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_bullet",
+      "position": [
+        -5132.743044639323,
+        2342.899246042247,
+        315.99952657528956
+      ],
+      "angles": "0 -134.99974509914543 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_sniper",
+      "position": [
+        -5115.772727929085,
+        2325.9284372554885,
+        315.99952657528956
+      ],
+      "angles": "0 134.99979431895991 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_highcal",
+      "position": [
+        -5098.80204742997,
+        2308.9579922572593,
+        315.99952657528956
+      ],
+      "angles": "0 -135.00000828879951 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_shotgun",
+      "position": [
+        -5081.83149685559,
+        2291.9874173346925,
+        315.99952657528956
+      ],
+      "angles": "0 -135.00000828879951 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_special",
+      "position": [
+        -5064.860946281209,
+        2275.0168424121257,
+        315.99952657528956
+      ],
+      "angles": "0 -135.00000828879951 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_bullet",
+      "position": [
+        -3065.4880326173443,
+        -1532.623353157138,
+        115.99879059595332
+      ],
+      "angles": "0 -134.99974509914546 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_sniper",
+      "position": [
+        -3048.5177159071063,
+        -1549.5941619438963,
+        115.99879059595332
+      ],
+      "angles": "0 134.99979431895991 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_highcal",
+      "position": [
+        -3031.5470354079916,
+        -1566.5646069421255,
+        115.99879059595332
+      ],
+      "angles": "0 -135.00000828879951 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_shotgun",
+      "position": [
+        -3014.576484833611,
+        -1583.5351818646923,
+        115.99879059595332
+      ],
+      "angles": "0 -135.00000828879951 0",
+      "classname": "info_target"
+    },
+    {
+      "marker": "ammo_special",
+      "position": [
+        -2997.6059342592307,
+        -1600.505756787259,
+        115.99879059595332
+      ],
+      "angles": "0 -135.00000828879951 0",
+      "classname": "info_target"
+    }
+  ],
+  "regions": [
+    {
+      "marker": "cloot4_mags_sniper",
+      "start": [
+        -7414.0,
+        957.9999999999964,
+        -18.0
+      ],
+      "end": [
+        -7354.0,
+        957.9999999999964,
+        -18.0
+      ],
+      "start_guid": "1ee638434ad2fcbe",
+      "end_guid": "9b6c8d404d9cf3be",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_shotgunbolts",
+      "start": [
+        -7316.0,
+        863.9999999999964,
+        -18.0
+      ],
+      "end": [
+        -7272.0,
+        863.9999999999964,
+        -18.0
+      ],
+      "start_guid": "75cb5c0e8e822238",
+      "end_guid": "725a853b99831147",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_scopes_sniper",
+      "start": [
+        -7414.0,
+        993.9999999999964,
+        -18.0
+      ],
+      "end": [
+        -7354.0,
+        993.9999999999964,
+        -18.0
+      ],
+      "start_guid": "d5025b8c4d5df1a2",
+      "end_guid": "adc091de28d4eb86",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_mags_energy",
+      "start": [
+        -7315.999989094853,
+        158.0000000000109,
+        -18.0
+      ],
+      "end": [
+        -7271.999989094853,
+        158.0000000000109,
+        -18.0
+      ],
+      "start_guid": "9edc47a2d3e69945",
+      "end_guid": "f3f30db07f9f99e5",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_mags_heavy",
+      "start": [
+        -7316.0,
+        369.99999999999636,
+        -18.0
+      ],
+      "end": [
+        -7272.0,
+        369.99999999999636,
+        -18.0
+      ],
+      "start_guid": "d7f87909d7c3cbdc",
+      "end_guid": "cd59dcd6db0b8f9f",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_mags_light",
+      "start": [
+        -7316.0,
+        651.9999999999964,
+        -18.0
+      ],
+      "end": [
+        -7272.0,
+        651.9999999999964,
+        -18.0
+      ],
+      "start_guid": "743b662f6c317ba1",
+      "end_guid": "2bca01f190929dba",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_specialgear",
+      "start": [
+        -7090.000050528786,
+        64.0000114839113,
+        -17.999521245017604
+      ],
+      "end": [
+        -7090.000004593527,
+        24.000011483942217,
+        -17.99949996701889
+      ],
+      "start_guid": "8e7f772b349a28c3",
+      "end_guid": "6188717b3441a2db",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_ordinances",
+      "start": [
+        -7057.999916364282,
+        998.0002952656141,
+        -18.0
+      ],
+      "end": [
+        -7057.999874545709,
+        954.0002952658324,
+        -18.0
+      ],
+      "start_guid": "b57ba2fbb1e2f74f",
+      "end_guid": "18f91a23029e0d71",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_ordinances",
+      "start": [
+        -7057.990493405148,
+        20.000295313997412,
+        -18.0
+      ],
+      "end": [
+        -7057.990585275667,
+        68.00029531389009,
+        -18.000004255600288
+      ],
+      "start_guid": "b29314d185628d84",
+      "end_guid": "bf11b538bd248adc",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_evoarmor",
+      "start": [
+        -7411.159999847412,
+        1309.9999999999964,
+        -18.0
+      ],
+      "end": [
+        -7259.159999847412,
+        1309.9999999999964,
+        -18.0
+      ],
+      "start_guid": "2339b636c2b45f3e",
+      "end_guid": "62ef6b4fb26da93c",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_bodyarmor",
+      "start": [
+        -7411.159999847412,
+        1349.9999999999964,
+        -18.0
+      ],
+      "end": [
+        -7259.159999847412,
+        1349.9999999999964,
+        -18.0
+      ],
+      "start_guid": "4d899465687ed588",
+      "end_guid": "d223406c486287ac",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_helmets",
+      "start": [
+        -7411.159999847412,
+        1389.999999999989,
+        -18.000005136195796
+      ],
+      "end": [
+        -7259.159999847412,
+        1389.999999999989,
+        -18.000005136195796
+      ],
+      "start_guid": "d7fc713b4cfea296",
+      "end_guid": "1120a855dd3313bd",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_backpacks",
+      "start": [
+        -7411.159999847412,
+        1449.9999999999964,
+        -18.0
+      ],
+      "end": [
+        -7259.159999847412,
+        1449.9999999999964,
+        -18.0
+      ],
+      "start_guid": "33bdf4e4111f5b95",
+      "end_guid": "31e0c497e6df8431",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_incaps",
+      "start": [
+        -7411.159999847412,
+        1493.9999999999964,
+        -18.0
+      ],
+      "end": [
+        -7259.159999847412,
+        1493.9999999999964,
+        -18.0
+      ],
+      "start_guid": "efa39c341482fb43",
+      "end_guid": "b9146f021bd02031",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_health",
+      "start": [
+        -7375.996830465192,
+        -178.00053743433818,
+        -18.003533702481946
+      ],
+      "end": [
+        -7425.996830465287,
+        -178.00050987318173,
+        -18.003533702481946
+      ],
+      "start_guid": "65c0bc1ad1eef81e",
+      "end_guid": "22228176e6d7cfc9",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_batts",
+      "start": [
+        -7209.996844247824,
+        -177.99982084433213,
+        -18.00352856628615
+      ],
+      "end": [
+        -7335.996844247824,
+        -177.99982084433213,
+        -18.00352856628615
+      ],
+      "start_guid": "42b8c3573bef3f48",
+      "end_guid": "05852f69b4c5dd42",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_backpacks",
+      "start": [
+        -7411.159990310669,
+        -432.99999999405736,
+        -17.995367151688697
+      ],
+      "end": [
+        -7259.159990310669,
+        -432.99999999405736,
+        -17.995367151688697
+      ],
+      "start_guid": "8cbc16dfe85c7049",
+      "end_guid": "e8f8e156c03b09dd",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_bodyarmor",
+      "start": [
+        -7411.159999847412,
+        -332.9999999944539,
+        -17.995675323417345
+      ],
+      "end": [
+        -7259.159999847412,
+        -332.9999999944539,
+        -17.995675323417345
+      ],
+      "start_guid": "35fddb1cc03c9347",
+      "end_guid": "27f3c7ea7ab22904",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_incaps",
+      "start": [
+        -7411.159985542297,
+        -472.9999999939246,
+        -17.995264427779148
+      ],
+      "end": [
+        -7259.159985542297,
+        -472.9999999939246,
+        -17.995264427779148
+      ],
+      "start_guid": "617eb8c4def40428",
+      "end_guid": "bd2aa3fae85b05f3",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_evoarmor",
+      "start": [
+        -7411.159999847412,
+        -292.9999999944539,
+        -17.995675323417345
+      ],
+      "end": [
+        -7259.159999847412,
+        -292.9999999944539,
+        -17.995675323417345
+      ],
+      "start_guid": "a415f1105125a9d4",
+      "end_guid": "0f9b9df3d23b2fa4",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_helmets",
+      "start": [
+        -7411.159999847412,
+        -372.9999999944612,
+        -17.99568045961314
+      ],
+      "end": [
+        -7259.159999847412,
+        -372.9999999944612,
+        -17.99568045961314
+      ],
+      "start_guid": "57f4313e093fa507",
+      "end_guid": "4e00d9d963bf4ba4",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_health",
+      "start": [
+        -7377.996830465145,
+        1194.9994487850836,
+        -18.003533702481946
+      ],
+      "end": [
+        -7425.996830465287,
+        1194.9994901268183,
+        -18.003533702481946
+      ],
+      "start_guid": "bd9db4c1440ad7e9",
+      "end_guid": "8bb3412c66f7811a",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_batts",
+      "start": [
+        -7209.996844247824,
+        1195.0001791556679,
+        -18.00352856628615
+      ],
+      "end": [
+        -7335.996844247824,
+        1195.0001791556679,
+        -18.00352856628615
+      ],
+      "start_guid": "121e581c859d4d77",
+      "end_guid": "6cb8af11c19f4504",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_stocks_basic",
+      "start": [
+        -7418.0,
+        863.9999999999964,
+        -18.0
+      ],
+      "end": [
+        -7354.0,
+        863.9999999999964,
+        -18.0
+      ],
+      "start_guid": "b77812b3c549422b",
+      "end_guid": "42fc04a1a50cbd84",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_stocks_sniper",
+      "start": [
+        -7417.999696411192,
+        827.999961218271,
+        -18.0
+      ],
+      "end": [
+        -7353.999696411851,
+        827.9996710473024,
+        -18.0
+      ],
+      "start_guid": "d985114ae98afe1b",
+      "end_guid": "022c66c2e5977f4e",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_scopes_basic",
+      "start": [
+        -7354.000476246325,
+        651.9996710490705,
+        -18.0
+      ],
+      "end": [
+        -7418.750476245659,
+        651.9999646204797,
+        -18.0
+      ],
+      "start_guid": "08a2c3081df7556e",
+      "end_guid": "9132d11b759fded7",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_scopes_advanced",
+      "start": [
+        -7354.000294889473,
+        691.9996710486594,
+        -18.0
+      ],
+      "end": [
+        -7418.750203018288,
+        691.9999646195465,
+        -18.0
+      ],
+      "start_guid": "55c55ca312fa8ed9",
+      "end_guid": "7db32e7f5947796b",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_barrels",
+      "start": [
+        -7418.000131667643,
+        727.9999612192569,
+        -18.0
+      ],
+      "end": [
+        -7354.000131668301,
+        727.9996710482883,
+        -18.0
+      ],
+      "start_guid": "9dc51749bbe4f045",
+      "end_guid": "734ecf6ef0e6f75e",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_lasers",
+      "start": [
+        -7417.99985963236,
+        787.9999612186402,
+        -18.0
+      ],
+      "end": [
+        -7353.999859633019,
+        787.9996710476717,
+        -18.0
+      ],
+      "start_guid": "985a1b0aef81726d",
+      "end_guid": "8e26d8e3c57236d8",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_hopups",
+      "start": [
+        -7418.000000183925,
+        756.9999612189586,
+        -18.0
+      ],
+      "end": [
+        -7354.00000018458,
+        756.99967104799,
+        -18.0
+      ],
+      "start_guid": "b2a2b84d257c49ac",
+      "end_guid": "75762307bcb4f2e7",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_hopups",
+      "start": [
+        -7418.000000183925,
+        262.99996121895856,
+        -18.0
+      ],
+      "end": [
+        -7354.00000018458,
+        262.99967104799,
+        -18.0
+      ],
+      "start_guid": "2f2aa70b54bb6fc6",
+      "end_guid": "704023ae2f2d9c92",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_scopes_basic",
+      "start": [
+        -7354.000476246325,
+        369.99967104907046,
+        -18.0
+      ],
+      "end": [
+        -7418.750476245659,
+        369.99996462047966,
+        -18.0
+      ],
+      "start_guid": "98669b344a75803e",
+      "end_guid": "71459200e853384b",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_scopes_advanced",
+      "start": [
+        -7354.000294889473,
+        329.99967104865937,
+        -18.0
+      ],
+      "end": [
+        -7418.750203018288,
+        329.9999646195465,
+        -18.0
+      ],
+      "start_guid": "5abef6bd550f20dd",
+      "end_guid": "4cb1c585f475384a",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_barrels",
+      "start": [
+        -7418.000131667643,
+        293.9999612192569,
+        -18.0
+      ],
+      "end": [
+        -7354.000131668301,
+        293.9996710482883,
+        -18.0
+      ],
+      "start_guid": "ccdb78752ee0348b",
+      "end_guid": "b935e168deadc035",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_lasers",
+      "start": [
+        -7417.99985963236,
+        233.99996121864024,
+        -18.0
+      ],
+      "end": [
+        -7353.999859633019,
+        233.99967104767165,
+        -18.0
+      ],
+      "start_guid": "60fb7edca14a8cbd",
+      "end_guid": "d5291a9c25574a27",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_stocks_sniper",
+      "start": [
+        -7417.999696411192,
+        197.99996121827098,
+        -18.0
+      ],
+      "end": [
+        -7353.999696411851,
+        197.9996710473024,
+        -18.0
+      ],
+      "start_guid": "7dde29a922d16600",
+      "end_guid": "782bca4518d3b7f7",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_stocks_basic",
+      "start": [
+        -7418.0,
+        157.99999999999636,
+        -18.0
+      ],
+      "end": [
+        -7354.0,
+        157.99999999999636,
+        -18.0
+      ],
+      "start_guid": "6ee56b10d96efe64",
+      "end_guid": "16d1ca4a75c955a1",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_incaps",
+      "start": [
+        -4297.343926697118,
+        695.127298445088,
+        179.99937058211253
+      ],
+      "end": [
+        -4376.539840715774,
+        774.3233034121185,
+        179.99924200593523
+      ],
+      "start_guid": "a1922829df5b29d0",
+      "end_guid": "d97ab96ef525bc91",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_evoarmor",
+      "start": [
+        -4863.777574203206,
+        441.034444205663,
+        44.000660150171825
+      ],
+      "end": [
+        -4862.874363503106,
+        586.0316311094502,
+        44.000006491120985
+      ],
+      "start_guid": "56b002aef6d5fd77",
+      "end_guid": "847d1af65cf8c14e",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_health",
+      "start": [
+        -5643.046289246333,
+        2234.0457582033578,
+        180.00045252476957
+      ],
+      "end": [
+        -5609.10513770123,
+        2200.1046610787707,
+        180.0007012484466
+      ],
+      "start_guid": "d8da55e9c3602212",
+      "end_guid": "87720aa07715c3af",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_health",
+      "start": [
+        -3330.511495339717,
+        -1884.9903794292804,
+        -20.00044150256963
+      ],
+      "end": [
+        -3296.570343794614,
+        -1918.9314765538675,
+        -20.000192778892597
+      ],
+      "start_guid": "b575621c9d64e34e",
+      "end_guid": "ea4de63469b2ddc8",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_evoarmor",
+      "start": [
+        -3823.455542586369,
+        3152.45822738656,
+        108.00029222848843
+      ],
+      "end": [
+        -3824.3587543199537,
+        2955.461052599483,
+        107.99963856948307
+      ],
+      "start_guid": "b0f69b596c9274a1",
+      "end_guid": "ea0897a7f15a955c",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_evoarmor",
+      "start": [
+        -5544.029317114873,
+        -1305.3358229770547,
+        44.00081125976703
+      ],
+      "end": [
+        -5679.860173474146,
+        -1168.2274747345982,
+        44.00015760080714
+      ],
+      "start_guid": "36ccad838bcf36fa",
+      "end_guid": "032d9d0d6eaf14e1",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_backpacks",
+      "start": [
+        -4013.445252262609,
+        -477.79795404808465,
+        179.99974077879324
+      ],
+      "end": [
+        -4120.925410252123,
+        -370.3176726302736,
+        179.99974077879324
+      ],
+      "start_guid": "2041a05823e96d6a",
+      "end_guid": "5c2cc420874323f9",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_ordinances",
+      "start": [
+        -4029.544649889456,
+        875.5842565981948,
+        179.9994967612738
+      ],
+      "end": [
+        -4071.970884547958,
+        833.1576775160374,
+        179.9994967612738
+      ],
+      "start_guid": "c4be117537a134dd",
+      "end_guid": "ce5571d264159ffc",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_health",
+      "start": [
+        -4149.656793009151,
+        266.3430845108269,
+        44.0
+      ],
+      "end": [
+        -4200.567930091525,
+        215.43084510830522,
+        44.0
+      ],
+      "start_guid": "fe27b8b14cc32d1a",
+      "end_guid": "4e17db4b4d091872",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_ordinances",
+      "start": [
+        -4143.866962625052,
+        2631.435737306834,
+        243.99919918671003
+      ],
+      "end": [
+        -4083.8669667338436,
+        2631.4360153025627,
+        243.99919918671003
+      ],
+      "start_guid": "60ecde1463cc11b7",
+      "end_guid": "0af3bb9ad6b8ad16",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_batts",
+      "start": [
+        -4385.118472561146,
+        2842.6232620659466,
+        107.99971006764281
+      ],
+      "end": [
+        -4385.118408252398,
+        2718.6232889012026,
+        107.9997630752332
+      ],
+      "start_guid": "74375ce451f2e09d",
+      "end_guid": "c8023ba125a8d523",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_batts",
+      "start": [
+        -5363.236426795374,
+        -687.2593211099083,
+        43.99989130408267
+      ],
+      "end": [
+        -5450.917694160267,
+        -599.5781446913206,
+        43.99994431167306
+      ],
+      "start_guid": "53349c7408fe4fc8",
+      "end_guid": "a138de8aaa28e972",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_ordinances",
+      "start": [
+        -5683.268250339741,
+        -707.093131319496,
+        179.99872862987104
+      ],
+      "end": [
+        -5725.694454828543,
+        -749.5197289535972,
+        179.99872862987104
+      ],
+      "start_guid": "df4cae581076190b",
+      "end_guid": "d371dcaaa9345e14",
+      "pairing": "explicit_entity_link"
+    },
+    {
+      "marker": "cloot4_helmets",
+      "start": [
+        -4909.681117372529,
+        2077.537328941202,
+        44.000462935572614
+      ],
+      "end": [
+        -4998.776529730803,
+        1988.441914150466,
+        44.00042014599603
+      ],
+      "start_guid": "f2e5c476a841dd32",
+      "end_guid": "f402561295f176d3",
+      "pairing": "explicit_entity_link"
+    }
+  ],
+  "unresolved_pairs": []
+}

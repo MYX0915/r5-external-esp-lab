@@ -55,3 +55,8 @@ refs/**/*.ooz
 refs/**/*.body
 _archive_binaries/
 inject-kit/bin/*.py
+
+inject-kit/tools/
+
+# kdu 映射日志（含本机路径/机器信息，运行产物）
+inject-kit/bin/map*.out

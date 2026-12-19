@@ -1,0 +1,25 @@
+global enum eControlPointType {
+	ATTACH,
+	COLOR,
+	VECTOR
+}
+
+
+global function ResolveParticleAttachmentTypeForControlPoint
+
+int function ResolveParticleAttachmentTypeForControlPoint( string attachmentTypeString )
+{
+    if ( attachmentTypeString == "WORLD_SPACE" )
+        return FX_PATTACH_POINT_FOLLOW
+    if ( attachmentTypeString == "LOCAL_ENTITY_SPACE" )
+        return FX_PATTACH_LOCAL_ENTITY_POINT_FOLLOW
+    if ( attachmentTypeString == "LOCAL_PARENT_BONE_SPACE" )
+        return FX_PATTACH_LOCAL_PARENT_BONE_POINT_FOLLOW
+    if ( attachmentTypeString == "LOCAL_PARENT_BONE_SPACE_INCH_TO_CM" )
+        return FX_PATTACH_LOCAL_PARENT_BONE_POINT_FOLLOW_INCH_TO_CM
+
+    Assert( false, "Unknown attachment type string: " + attachmentTypeString )
+    return FX_PATTACH_POINT_FOLLOW
+}
+
+
