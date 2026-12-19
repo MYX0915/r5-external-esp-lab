@@ -296,6 +296,7 @@ static int      g_arenaNext = 0;
 static volatile LONG g_arenaHits = 0;
 static volatile LONG g_rmOk = 0;    /* 渲染矩阵成功发布次数 */
 static volatile LONG g_rmMiss = 0;  /* 没有可用槽的次数 */
+static volatile LONG g_rmReselect = 0;  /* 槽位重选次数 */
 /* 物资物品 id：从实体 +0x15D4（m_customScriptInt）读到，按 Inst 键控。
  * 实测 prop_survival 上的值就是 SurvivalLootId（如 270），prop_script 恒为 0。 */
 #define LOOT_MAX 96
@@ -409,7 +410,16 @@ static SRWLOCK  g_arenaLock = SRWLOCK_INIT;
 static void Log(const char* fmt, ...)
 {
     FILE* f = nullptr;
-    fopen_s(&f, "C:\\ProgramData\\ovl_dbg.txt", "a");
+    {
+        char tp[512];
+        DWORD tn = GetEnvironmentVariableA("TEMP", tp, (DWORD)sizeof(tp));
+        if (tn == 0 || tn >= (DWORD)sizeof(tp))
+            tn = GetEnvironmentVariableA("TMP", tp, (DWORD)sizeof(tp));
+        if (tn > 0 && tn < (DWORD)sizeof(tp) - 16) {
+            strcat_s(tp, sizeof(tp), "\\ovl_dbg.txt");
+            fopen_s(&f, tp, "a");
+        }
+    }
     if (!f) return;
     va_list ap; va_start(ap, fmt);
     vfprintf(f, fmt, ap);
@@ -424,6 +434,26 @@ static bool ShmOpen()
     wchar_t name[64] = { 0 };
     HANDLE cur = nullptr;
     if (g_shm) return true;
+
+    /* 调试/强制：OVL_SHM_GEN=47 直接绑定某个代号，绕开 current 被别的
+     * 实例（如 mdump_hot gen=92）抢走导致的「拿到旧副本」问题。 */
+    {
+        char env[32] = { 0 };
+        DWORD en = GetEnvironmentVariableA("OVL_SHM_GEN", env, sizeof(env));
+        if (en > 0) {
+            unsigned long gg = strtoul(env, nullptr, 10);
+            if (gg > 0) {
+                swprintf_s(name, L"Global\\mdump_shm_v%lu", gg);
+                g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+                if (g_map) {
+                    g_shmGen = gg;
+                    Log("shm: forced v%lu via OVL_SHM_GEN", gg);
+                    goto map_view;
+                }
+                Log("shm: forced v%lu failed", gg);
+            }
+        }
+    }
 
     cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\mdump_shm_current");
     if (!cur) cur = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shm_current");
@@ -442,8 +472,15 @@ static bool ShmOpen()
     }
     /* current 可能被退出中的旧实例删掉（实测出现过 magic=0），
      * 所以再从高到低扫一遍 v30..v60，取「Magic 正确且 Seq 在动」的那一段。 */
+    /* current 可能指向一个「代号高但不是 feed 中」的实例（实测：gen=92 的
+     * mdump_hot 把 current 抢走了，而它的段我们无权打开）→ overlay 就拿着
+     * 旧副本，框不动。所以真正的判据是「这个段的 Seq 还在涨」。
+     * 遍历 v30..v120：打开 -> 看 Seq 在 30ms 内有没有变 -> 选在涨的那个。 */
     if (!g_map) {
-        for (unsigned long g = 60; g >= 30; g--) {
+        unsigned long bestGen = 0;
+        unsigned long bestDelta = 0;
+        HANDLE bestH = nullptr;
+        for (unsigned long g = 120; g >= 30; g--) {
             wchar_t nm[64];
             swprintf_s(nm, L"Global\\mdump_shm_v%lu", g);
             HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, nm);
@@ -456,17 +493,25 @@ static bool ShmOpen()
             bool good = (m0 == SHM_MAGIC_);
             if (good) {
                 Sleep(30);
-                good = (cv2[0] != s0) || true;  /* Seq 不强制要求前进（可能没实体） */
-            }
-            if (good) {
-                g_map = h;
-                g_shmGen = g;
-                /* 后面统一再 MapViewOfFile 一次，这里只记录句柄与代号 */
-                Log("shm: fallback attached v%lu", g);
-                break;
+                unsigned long d = cv2[0] - s0;
+                if (d > 0 && (d > bestDelta)) {
+                    if (bestH) CloseHandle(bestH);
+                    bestH = h;
+                    bestGen = g;
+                    bestDelta = d;
+                } else {
+                    UnmapViewOfFile(cv2);
+                    CloseHandle(h);
+                }
+                continue;
             }
             UnmapViewOfFile(cv2);
             CloseHandle(h);
+        }
+        if (bestH) {
+            g_map = bestH;
+            g_shmGen = bestGen;
+            Log("shm: live segment v%lu (seq+=%lu)", bestGen, bestDelta);
         }
     }
 
@@ -474,6 +519,7 @@ static bool ShmOpen()
     if (!g_map) g_map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"mdump_shmV1");
     if (!g_map) return false;
 
+map_view:
     g_shm = (SHM_HDR*)MapViewOfFile(g_map, FILE_MAP_READ, 0, 0, sizeof(SHM_HDR));
     if (!g_shm) { CloseHandle(g_map); g_map = nullptr; return false; }
     g_shmBad = (g_shm->Magic != SHM_MAGIC_ || g_shm->Version != SHM_VERSION);
@@ -1208,10 +1254,13 @@ static DWORD WINAPI DataThread(LPVOID)
                 DWORD nowT = GetTickCount();
                 if (nowT - lastTab > 10000) { lastTab = nowT; LootTableLoad(); }
             }
-            Log("diag ok=%lu cnt=%lu n=%d cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) sw=%d sh=%d tanH=%.4f loot=%ld/%ld",
+            Log("diag ok=%lu cnt=%lu n=%d cam=(%.0f,%.0f,%.0f) ang=(%.1f,%.1f) sw=%d sh=%d tanH=%.4f loot=%ld/%ld rm=%ld miss=%ld reselect=%ld",
                 snap.Ok, snap.Count, n, snap.Cam[0], snap.Cam[1], snap.Cam[2],
                 snap.Ang[0], snap.Ang[1], sw, sh, (float)g_tanHEff,
-                (long)g_lootCls1, (long)g_lootGathered);
+                (long)g_lootCls1, (long)g_lootGathered,
+                (long)InterlockedExchange(&g_rmOk, 0),
+                (long)InterlockedExchange(&g_rmMiss, 0),
+                (long)InterlockedExchange(&g_rmReselect, 0));
             for (int q = 0; q < n && q < 3; q++) {
                 Log("  cmd[%d] box=(%.0f,%.0f)-(%.0f,%.0f) d=%.1f kind=%lu "
                     "skel=%d shield=%d/%d",
@@ -1562,6 +1611,11 @@ static DWORD WINAPI BoneThread(LPVOID)
         float    anchor;     /* 模型根 -> 脚底的 z 偏移 */
         unsigned char hasAnchor;
         unsigned lastTick;   /* 最后一次见到的 tick，用于回收 */
+        /* 槽位健康度：检测冻结 + 重选 */
+        float    lastX, lastY, lastZ;   /* 上一次该槽的平移 */
+        float    shmLastX, shmLastY, shmLastZ;  /* 上一次 shm 坐标（判实体是否在动） */
+        unsigned frozenTicks;           /* 连续多少轮平移没变（约 0.5s 触发重选） */
+        unsigned char slotPicked;       /* 本轮是否刚重选过 */
     };
     static RmEnt  rm[SHM_MAXENT];
     static RmEnt* map[BONE_MAXPLAYER];
@@ -1650,6 +1704,10 @@ static DWORD WINAPI BoneThread(LPVOID)
                         rm[k].slotIdx = -1;
                         rm[k].anchor = 0;
                         rm[k].hasAnchor = 0;
+                        rm[k].lastX = rm[k].lastY = rm[k].lastZ = 0.0f;
+                        rm[k].shmLastX = rm[k].shmLastY = rm[k].shmLastZ = 0.0f;
+                        rm[k].frozenTicks = 0;
+                        rm[k].slotPicked = 0;
                         rm[k].lastTick = (unsigned)tick;
                         e2 = &rm[k];
                         break;
@@ -1744,23 +1802,26 @@ static DWORD WINAPI BoneThread(LPVOID)
             }
 
             int sBase = nop;
+            static int slotReq[256][9];   /* 实体 i 的槽 sl 对应的请求下标，-1=未请求 */
+            for (int i = 0; i < 256; i++)
+                for (int j = 0; j < 9; j++) slotReq[i][j] = -1;
             for (int i = 0; i < ne; i++) {
                 RmEnt* R = map[i];
                 unsigned long long p2 = R ? R->ptr : 0;
                 bool okp = (p2 > 0x10000ULL && p2 < 0x0000800000000000ULL);
                 for (int sl = 0; sl < 9; sl++) {
                     bool want = okp && (R->slotIdx < 0 || sl == R->slotIdx);
-                    if (want) {
-                        addrs[nop] = p2 + kCand[sl];
-                        lens[nop] = 48;
-                    } else {
-                        addrs[nop] = eInst[i];
-                        lens[nop] = 0;          /* 空操作，仅为索引对齐 */
-                    }
+                    if (!want) continue;
+                    /* 只发真实要读的槽；不往请求里塞 len=0 的空操作
+                     * （驱动的 MultiRead 遇到 len==0 会 break，后面整批丢）。 */
+                    slotReq[i][sl] = nop;
+                    addrs[nop] = p2 + kCand[sl];
+                    lens[nop] = 48;
                     outs[nop] = pickBuf[i][sl];
                     nop++;
                 }
             }
+            int slotEnd = nop;   /* 槽位请求区结束下标（不要用 sBase + i*9 了） */
 
             /* 物资：每轮读 id(4B) 与模型指针(8B) */
             if (nl > 0) {
@@ -1802,6 +1863,15 @@ static DWORD WINAPI BoneThread(LPVOID)
             if (!DrvBatch(addrs, lens, nop, outs, got)) { Sleep(20); continue; }
             {
                 DWORD nowR = GetTickCount();
+                if ((tick % 200) == 0) {
+                    unsigned long long p0 = 0;
+                    if (got[pBase] >= 8) memcpy(&p0, ptrBuf[0], 8);
+                    Log("rmdbg tick=%d ne=%d nop=%d refreshPtr=%d pBase=%d gotp0=%u ptr0=0x%llX "
+                        "slot0=%d",
+                        tick, ne, nop, (int)refreshPtr, pBase,
+                        pBase < nop ? got[pBase] : 0u, p0,
+                        map[0] ? map[0]->slotIdx : -9);
+                }
                 /* 指针缓存 */
                 if (refreshPtr) {
                     for (int i = 0; i < ne; i++) {
@@ -1827,7 +1897,7 @@ static DWORD WINAPI BoneThread(LPVOID)
                         /* 首次定型：9 个候选里选离 shm 最近的 */
                         float bestD = 1e9f;
                         for (int sl = 0; sl < 9; sl++) {
-                            if (got[sBase + i * 9 + sl] < 48) continue;
+                            if ((slotReq[i][sl] >= 0 ? got[slotReq[i][sl]] : 0u) < 48) continue;
                             float f[12];
                             memcpy(f, pickBuf[i][sl], 48);
                             float n0 = sqrtf(f[0]*f[0] + f[1]*f[1] + f[2]*f[2]);
@@ -1849,21 +1919,81 @@ static DWORD WINAPI BoneThread(LPVOID)
                         }
                         R->slotIdx = pick;
                     } else {
-                        /* 已定型：只看这一个槽 */
-                        if (got[sBase + i * 9 + R->slotIdx] < 48) {
-                            InterlockedIncrement(&g_rmMiss);
-                            continue;
+                        /* 已定型：只看这一个槽；但若连续多轮平移不变，
+                         * 视为视锥剔除/槽位失效 → 重新扫 9 槽挑一个好槽。 */
+                        bool needReselect = false;
+                        /* 冻结判据：只有「矩阵不动」而「shm 坐标在动」才算
+                         * 视锥剔除/槽位失效；shm 也不动 = 实体本来静止，不重选。 */
+                        bool shmMoving = (fabsf(eX[i] - R->shmLastX) > 0.05f ||
+                                          fabsf(eY[i] - R->shmLastY) > 0.05f ||
+                                          fabsf(eZ[i] - R->shmLastZ) > 0.05f);
+                        R->shmLastX = eX[i]; R->shmLastY = eY[i]; R->shmLastZ = eZ[i];
+                        if ((slotReq[i][R->slotIdx] >= 0 ? got[slotReq[i][R->slotIdx]] : 0u) < 48) {
+                            needReselect = true;
+                        } else {
+                            float f[12];
+                            memcpy(f, pickBuf[i][R->slotIdx], 48);
+                            bx = f[3]; by = f[7]; bz = f[11];
+                            if (!(bx == bx && by == by && bz == bz)) {
+                                needReselect = true;
+                            } else if (fabsf(bx) > 40000.0f || fabsf(by) > 40000.0f ||
+                                       fabsf(bz) > 8000.0f) {
+                                needReselect = true;
+                            } else if (fabsf(bx) < 1.0f && fabsf(by) < 1.0f) {
+                                needReselect = true;
+                            } else {
+                                /* 冻结检测：平移有没有变（阈值 0.01） */
+                                float dx = bx - R->lastX;
+                                float dy = by - R->lastY;
+                                float dz = bz - R->lastZ;
+                                if (dx * dx + dy * dy + dz * dz < 0.01f) {
+                                    R->frozenTicks++;
+                                } else {
+                                    R->frozenTicks = 0;
+                                }
+                                R->lastX = bx; R->lastY = by; R->lastZ = bz;
+                                /* 连续 30 轮 (~0.5s) 矩阵不动 且 shm 在动 → 冻结 */
+                                if (R->frozenTicks >= 30 && shmMoving) {
+                                    needReselect = true;
+                                }
+                            }
                         }
-                        float f[12];
-                        memcpy(f, pickBuf[i][R->slotIdx], 48);
-                        bx = f[3]; by = f[7]; bz = f[11];
-                        if (!(bx == bx && by == by && bz == bz)) continue;
-                        if (fabsf(bx) > 40000.0f || fabsf(by) > 40000.0f ||
-                            fabsf(bz) > 8000.0f) {
-                            InterlockedIncrement(&g_rmMiss);
-                            continue;
+
+                        if (needReselect) {
+                            /* 候选里选：合法矩阵 + 离 shm 最近 */
+                            float bestD = 1e9f;
+                            int  pick2 = -1;
+                            float b2x = 0, b2y = 0, b2z = 0;
+                            for (int sl = 0; sl < 9; sl++) {
+                                if ((slotReq[i][sl] >= 0 ? got[slotReq[i][sl]] : 0u) < 48) continue;
+                                float f[12];
+                                memcpy(f, pickBuf[i][sl], 48);
+                                float n0 = sqrtf(f[0]*f[0] + f[1]*f[1] + f[2]*f[2]);
+                                float n1 = sqrtf(f[4]*f[4] + f[5]*f[5] + f[6]*f[6]);
+                                if (n0 < 0.85f || n0 > 1.15f ||
+                                    n1 < 0.85f || n1 > 1.15f) continue;
+                                float x = f[3], y = f[7], z = f[11];
+                                if (!(x == x && y == y && z == z)) continue;
+                                if (fabsf(x) > 40000.0f || fabsf(y) > 40000.0f ||
+                                    fabsf(z) > 8000.0f) continue;
+                                if (fabsf(x) < 1.0f && fabsf(y) < 1.0f) continue;
+                                float ddx = x - eX[i], ddy = y - eY[i];
+                                float d2 = ddx * ddx + ddy * ddy;
+                                if (d2 < bestD) { bestD = d2; pick2 = sl;
+                                                  b2x = x; b2y = y; b2z = z; }
+                            }
+                            if (pick2 < 0 || bestD > 800.0f * 800.0f) {
+                                InterlockedIncrement(&g_rmMiss);
+                                continue;
+                            }
+                            R->slotIdx = pick2;
+                            R->frozenTicks = 0;
+                            R->lastX = b2x; R->lastY = b2y; R->lastZ = b2z;
+                            bx = b2x; by = b2y; bz = b2z;
+                            InterlockedIncrement(&g_rmReselect);
+                        } else {
+                            /* 仍然用当前槽的值（已在上面读出） */
                         }
-                        if (fabsf(bx) < 1.0f && fabsf(by) < 1.0f) continue;
                     }
 
                     /* 锚点：矩阵原点是模型根，比脚底高 40~50 单位，用 shm 的 z 校正 */
@@ -2121,7 +2251,14 @@ static DWORD WINAPI BoneThread(LPVOID)
             if (!g_boneScan) wait = 200;
             else if (aiming) wait = 60;
             else if (agentRunning) wait = 80;
-            Sleep(wait);
+            /* 非扫描轮用 Sleep(0) 让出时间片（不真正睡觉），把采样率从
+             * ~110Hz（Sleep(1) 的定时器粒度）提到 200Hz+，渲染帧也能跟上。
+             * 扫描轮/延迟档仍然 Sleep，避免 CPU 打满。 */
+            if (!doScan && !aiming && !agentRunning && g_boneScan) {
+                Sleep(0);
+            } else {
+                Sleep(wait);
+            }
         }
         {
             static DWORD lastHb = 0;
