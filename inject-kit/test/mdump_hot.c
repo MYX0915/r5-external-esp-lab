@@ -22,7 +22,7 @@ static VOID  F2S(float v, int dec, CHAR* out, int outLen);
 
 #define LOG_FILE L"\\??\\C:\\ProgramData\\kmaplog.txt"
 #define OUT_DIR  L"\\??\\C:\\ProgramData\\scdump\\"
-#define BUILD_GEN 83
+#define BUILD_GEN 92
 #define GEN_FILE L"\\??\\C:\\ProgramData\\mdump_gen.txt"
 
 typedef unsigned __int64 U64;
@@ -34,6 +34,17 @@ static ULONG g_espMode = 1;   /* 0=????? vtable?  1=???? */
 NTSYSAPI NTSTATUS NTAPI ZwQuerySystemInformation(ULONG, PVOID, ULONG, PULONG);
 NTSYSAPI NTSTATUS NTAPI ZwQueryVirtualMemory(HANDLE, PVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
 NTSYSAPI NTSTATUS NTAPI MmCopyVirtualMemory(PEPROCESS, PVOID, PEPROCESS, PVOID, SIZE_T, KPROCESSOR_MODE, PSIZE_T);
+
+/* 统一安全封装：只允许用户态地址作为被拷贝一侧，防止内核/非法指针触发 0x50 */
+static NTSTATUS SafeMmCopyVirtualMemory(PEPROCESS srcProc, PVOID srcVa, PEPROCESS dstProc, PVOID dstVa,
+                                         SIZE_T len, KPROCESSOR_MODE mode, PSIZE_T done)
+{
+    PEPROCESS cur = PsGetCurrentProcess();
+    ULONG_PTR target = (srcProc == cur) ? (ULONG_PTR)dstVa : (ULONG_PTR)srcVa;
+    if (target < 0x10000 || target >= 0x00007FFFFFFF0000ULL) return STATUS_ACCESS_VIOLATION;
+    return MmCopyVirtualMemory(srcProc, srcVa, dstProc, dstVa, len, mode, done);
+}
+
 NTSYSAPI PVOID NTAPI PsGetProcessPeb(PEPROCESS);
 NTSYSAPI NTSTATUS NTAPI MmMapViewInSystemSpace(PVOID Section, PVOID* MappedBase, PSIZE_T ViewSize);
 NTSYSAPI NTSTATUS NTAPI ObReferenceObjectByHandle(HANDLE, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE, PVOID*, POBJECT_HANDLE_INFORMATION);
@@ -91,6 +102,193 @@ static ULONG FindPid(PCWSTR name, LARGE_INTEGER* oc)
 
 static void SleepMs(ULONG ms){ LARGE_INTEGER d; d.QuadPart = -((LONGLONG)ms*10000LL); KeDelayExecutionThread(KernelMode,FALSE,&d); }
 
+/* ===== kdump: read-only dump of a loaded kernel module image ===== */
+static VOID WriteFileAt(PCWSTR path, PVOID buf, ULONG len);
+typedef struct _RTL_PROCESS_MODULE_INFORMATION {
+    PVOID Section; PVOID MappedBase; PVOID ImageBase;
+    ULONG ImageSize; ULONG Flags;
+    USHORT LoadOrderIndex; USHORT InitOrderIndex;
+    USHORT LoadCount; USHORT OffsetToFileName;
+    UCHAR FullPathName[256];
+} RTL_PROCESS_MODULE_INFORMATION, *PRTL_PROCESS_MODULE_INFORMATION;
+typedef struct _RTL_PROCESS_MODULES {
+    ULONG NumberOfModules;
+    RTL_PROCESS_MODULE_INFORMATION Modules[1];
+} RTL_PROCESS_MODULES, *PRTL_PROCESS_MODULES;
+
+static BOOLEAN KdumpContains(const CHAR* hay, const CHAR* needle)
+{
+    ULONG hl = 0, nl = 0, i, j;
+    if (!hay || !needle || !needle[0]) return FALSE;
+    while (hay[hl]) hl++;
+    while (needle[nl]) nl++;
+    if (nl > hl) return FALSE;
+    for (i = 0; i + nl <= hl; i++) {
+        for (j = 0; j < nl; j++) {
+            CHAR a = hay[i + j], b = needle[j];
+            if (a >= 'A' && a <= 'Z') a = (CHAR)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (CHAR)(b + 32);
+            if (a != b) break;
+        }
+        if (j == nl) return TRUE;
+    }
+    return FALSE;
+}
+
+static VOID KdumpModule(const UCHAR* s, ULONG n)
+{
+    CHAR want[96];
+    ULONG wl = 0, i, ret = 0, ok = 0, bad = 0, found = 0, fsize = 0;
+    PVOID fbase = 0;
+    PVOID buf = NULL, out = NULL;
+    PRTL_PROCESS_MODULES mods;
+    NTSTATUS st;
+    PVOID firstBase = 0, firstSize = 0;
+    CHAR firstName[96];
+
+    want[0] = 0;
+    while (wl < n && s[wl] == ' ') wl++;
+    i = 0;
+    while (wl < n && s[wl] != '\r' && s[wl] != '\n' && i < sizeof(want) - 1)
+        want[i++] = (CHAR)s[wl++];
+    want[i] = 0;
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x40000, 'kdqS');
+    if (!buf) { K("[kdump] alloc fail\n"); return; }
+    st = ZwQuerySystemInformation(11 /*SystemModuleInformation*/, buf, 0x40000, &ret);
+    if (!NT_SUCCESS(st) || ret > 0x40000) {
+        ExFreePoolWithTag(buf, 'kdqS');
+        if (ret == 0) { K("[kdump] query fail\n"); return; }
+        buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, ret + 0x10000, 'kdqS');
+        if (!buf) { K("[kdump] alloc2 fail\n"); return; }
+        st = ZwQuerySystemInformation(11, buf, ret + 0x10000, &ret);
+        if (!NT_SUCCESS(st)) { ExFreePoolWithTag(buf, 'kdqS'); K("[kdump] query2 fail\n"); return; }
+    }
+    mods = (PRTL_PROCESS_MODULES)buf;
+    KF("[kdump] query ok modules=%lu want='%s'\n", mods->NumberOfModules, want);
+
+    if (!want[0]) {
+        for (i = 0; i < mods->NumberOfModules && i < 400; i++) {
+            PRTL_PROCESS_MODULE_INFORMATION m = &mods->Modules[i];
+            KF("[kdump] %lu base=%p size=0x%X %s\n", i, m->ImageBase, m->ImageSize,
+               (const char*)m->FullPathName + m->OffsetToFileName);
+        }
+        ExFreePoolWithTag(buf, 'kdqS');
+        return;
+    }
+
+    for (i = 0; i < mods->NumberOfModules; i++) {
+        PRTL_PROCESS_MODULE_INFORMATION m = &mods->Modules[i];
+        const CHAR* fn = (const CHAR*)m->FullPathName + m->OffsetToFileName;
+        if (!firstBase) {
+            firstBase = m->ImageBase; firstSize = (PVOID)(ULONG_PTR)m->ImageSize;
+            { ULONG k = 0; while (fn[k] && k < sizeof(firstName) - 1) { firstName[k] = fn[k]; k++; } firstName[k] = 0; }
+        }
+        if (KdumpContains(fn, want)) {
+            found = 1; fbase = m->ImageBase; fsize = m->ImageSize;
+            KF("[kdump] FOUND %s base=%p size=0x%X full=%s\n", fn, fbase, fsize,
+               (const char*)m->FullPathName);
+            break;
+        }
+    }
+    if (!found) {
+        KF("[kdump] not found; first module=%s base=%p size=0x%X\n", firstName, firstBase, firstSize);
+        ExFreePoolWithTag(buf, 'kdqS');
+        return;
+    }
+    ExFreePoolWithTag(buf, 'kdqS');
+
+    {
+        UNICODE_STRING up; OBJECT_ATTRIBUTES oa; IO_STATUS_BLOCK io; HANDLE h;
+        LARGE_INTEGER off; ULONG CH = 0x200000, n, j;
+        RtlZeroMemory(&off, sizeof(off));
+        RtlInitUnicodeString(&up, L"\\??\\C:\\ProgramData\\ace_game_live.bin");
+        InitializeObjectAttributes(&oa, &up, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+        if (!NT_SUCCESS(ZwCreateFile(&h, GENERIC_WRITE | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL,
+                                     FILE_SHARE_READ, FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0))) {
+            K("[kdump] create file fail\n"); return;
+        }
+        out = ExAllocatePool2(POOL_FLAG_NON_PAGED, CH, 'kdqD');
+        if (!out) { ZwClose(h); K("[kdump] chunk alloc fail\n"); return; }
+        for (i = 0; i < fsize; i += CH) {
+            n = (fsize - i < CH) ? (fsize - i) : CH;
+            for (j = 0; j < n; j += 0x1000) {
+                ULONG chunk = (n - j < 0x1000) ? (n - j) : 0x1000;
+                __try {
+                    RtlCopyMemory((PUCHAR)out + j, (PUCHAR)fbase + i + j, chunk);
+                    ok++;
+                } __except (EXCEPTION_EXECUTE_HANDLER) {
+                    RtlZeroMemory((PUCHAR)out + j, chunk);
+                    bad++;
+                }
+            }
+            ZwWriteFile(h, NULL, NULL, NULL, &io, out, n, &off, NULL);
+            off.QuadPart += n;
+        }
+        ZwClose(h);
+        KF("[kdump] read base=%p size=0x%X ok_pages=%lu bad_pages=%lu -> C:\\ProgramData\\ace_game_live.bin\n",
+           fbase, fsize, ok, bad);
+        ExFreePoolWithTag(out, 'kdqD');
+    }
+}
+
+/* ===== rdtest: attach 状态下 内核直读 vs MmCopyVirtualMemory 对照 + rdtsc 计时 ===== */
+static VOID RdTest(PEPROCESS proc, const UCHAR* s, ULONG n)
+{
+    U64 va = 0;
+    ULONG cnt = 8, i;
+    const UCHAR* q = s;
+    const UCHAR* end = s + n;
+    while (q < end && *q == ' ') q++;
+    if (q + 1 < end && q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) q += 2;
+    while (q < end) {
+        UCHAR c = *q; U64 d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') d = (UCHAR)((c | 0x20) - 'a' + 10);
+        else break;
+        va = (va << 4) | d; q++;
+    }
+    while (q < end && *q == ' ') q++;
+    { ULONG v = 0; BOOLEAN got = FALSE;
+      while (q < end) { if (*q >= '0' && *q <= '9') { v = v * 10 + (*q - '0'); got = TRUE; } else break; q++; }
+      if (got && v > 0 && v <= 64) cnt = v; }
+    if (!va) { K("[rdtest] usage rdtest <va_hex> [count]\n"); return; }
+
+    KF("[rdtest] va=0x%llX count=%lu\n", va, cnt);
+    {
+        for (i = 0; i < cnt; i++) {
+            U64 t0 = 0, t1 = 0, t2 = 0, t3 = 0, v1 = 0, mv = 0, v3 = 0;
+            SIZE_T got = 0;
+            NTSTATUS st1 = STATUS_UNSUCCESSFUL;
+            KAPC_STATE apc1, apc2;
+            KeStackAttachProcess(proc, &apc1);
+            if (!MmIsAddressValid((PVOID)(ULONG_PTR)va)) {
+                K("[rdtest] invalid address in target context\n");
+                KeUnstackDetachProcess(&apc1);
+                return;
+            }
+            __try {
+                t0 = (U64)__rdtsc();
+                v1 = *(volatile U64*)(ULONG_PTR)va;
+            } __except (EXCEPTION_EXECUTE_HANDLER) { v1 = 0; }
+            t1 = (U64)__rdtsc();
+            KeUnstackDetachProcess(&apc1);
+            st1 = SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)va, PsGetCurrentProcess(),
+                                      &mv, 8, KernelMode, &got);
+            t2 = (U64)__rdtsc();
+            KeStackAttachProcess(proc, &apc2);
+            __try {
+                v3 = *(volatile U64*)(ULONG_PTR)va;
+            } __except (EXCEPTION_EXECUTE_HANDLER) { v3 = 0; }
+            t3 = (U64)__rdtsc();
+            KeUnstackDetachProcess(&apc2);
+            KF("[rdtest] %lu direct=0x%llX dt1=%llu mm=0x%llX st=0x%X got=%lu dt2=%llu direct2=0x%llX dt3=%llu\n",
+               i, v1, (t1 - t0), mv, (ULONG)st1, (ULONG)got, (t2 - t1), v3, (t3 - t2));
+            if (i + 1 < cnt) SleepMs(1);
+        }
+    }
+}
+
 static VOID WriteFileAt(PCWSTR path, PVOID buf, ULONG len)
 {
     UNICODE_STRING p; OBJECT_ATTRIBUTES oa; IO_STATUS_BLOCK io; HANDLE h;
@@ -146,7 +344,7 @@ static ULONG DumpRegionToFile(PEPROCESS proc, U64 va, ULONG len, PUCHAR buf, PCW
         NTSTATUS st;
         if (chunk > 0x10000) chunk = 0x10000;      /* 64KB steps: one bad page never kills the range */
         RtlZeroMemory(buf, chunk);
-        st = MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(va + done_total), PsGetCurrentProcess(),
+        st = SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(va + done_total), PsGetCurrentProcess(),
                                  buf, chunk, KernelMode, &got);
         if (!NT_SUCCESS(st) || got != chunk) {
             /* keep zeros in the data file, but record the truth in the meta sidecar */
@@ -541,7 +739,7 @@ static ULONG CollectInstances(PEPROCESS proc, U64 arrVa, U64* out, ULONG max, PU
         SIZE_T got = 0;
         ULONG k;
         RtlZeroMemory(buf, 0x10000);
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 8 <= 0x10000 && cnt < max; k += 0x20) {
@@ -583,7 +781,7 @@ static VOID ProbeVa(PEPROCESS proc, U64 va, PUCHAR buf)
     SIZE_T got = 0;
     NTSTATUS st;
     RtlZeroMemory(buf, 0x40);
-    st = MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)va, PsGetCurrentProcess(), buf, 0x40, KernelMode, &got);
+    st = SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)va, PsGetCurrentProcess(), buf, 0x40, KernelMode, &got);
     KF("[mdump] probe 0x%llX status=0x%08X got=%Iu first8=%02X %02X %02X %02X %02X %02X %02X %02X\n",
        va, st, got, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7]);
 }
@@ -640,7 +838,7 @@ static VOID DumpBones(PEPROCESS proc, U64 inst, PUCHAR buf)
         PUCHAR mb = ExAllocatePool2(POOL_FLAG_NON_PAGED, n, 'bont');
         if (mb) {
             SIZE_T got = 0;
-            NTSTATUS st = MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)p, PsGetCurrentProcess(), mb, n, KernelMode, &got);
+            NTSTATUS st = SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)p, PsGetCurrentProcess(), mb, n, KernelMode, &got);
             w = AppendFmt(w, txt + 0x8000, "read status=0x%X got=%Iu\n", st, got);
             if (NT_SUCCESS(st)) {
                 for (i = 0; i < 48; i++) {
@@ -669,7 +867,7 @@ static VOID SigScan(PEPROCESS proc, U64 arrVa, PUCHAR buf, ULONG reqId)
     for (off = 0; off < 0x200000; off += 0x10000) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
@@ -778,6 +976,7 @@ static VOID ScanMat(PEPROCESS proc, ULONG minCount, float eps);
 static VOID ScanPtr(PEPROCESS proc, U64 target);
 static VOID FindVal(PEPROCESS proc, U64 value, int bits);
 static VOID FindStr(PEPROCESS proc, const UCHAR* pat, ULONG patLen);
+static VOID FindQ(PEPROCESS proc, U64 value);
 static VOID FindSig(PEPROCESS proc, U64 base, U64 size, const UCHAR* pat, const UCHAR* mask, ULONG patLen);
 static VOID AngFast(PEPROCESS proc, ULONG nonce, U64 inst);
 static VOID MultiRead(PEPROCESS proc, UCHAR* p, UCHAR* le);
@@ -1484,7 +1683,7 @@ static VOID HeapValueScan(PEPROCESS proc, float tx, float ty, float tz, float ra
                 ULONG i;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 12) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     for (i = 0; i + 12 <= chunk; i += 4) {
                         float* f = (float*)(buf + i);
@@ -1523,7 +1722,7 @@ static VOID LootScan(PEPROCESS proc, U64 arrVa)
     for (off = 0; off < 0x200000 && n < 200; off += 0x10000) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 0x20 <= 0x10000 && n < 200; k += 0x20) {
@@ -1649,7 +1848,7 @@ static VOID ArrScan(PEPROCESS proc, ULONG stride, ULONG minCount)
                 ULONG k;
                 if (off + chunk > limit) chunk = (ULONG)(limit - off);
                 if (chunk < stride) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     for (k = 0; k + stride <= chunk; k += stride) {
                         if (EntryHasWorldCoord(buf + k, stride)) {
@@ -2622,6 +2821,20 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                             if (pl >= 2) FindStr(proc, pat, pl);
                             else K("[mdump] findstr: usage findstr <ascii|0xhex>\n");
                         }
+                        else if (PrefixIs(p, le, "findq ")) {
+                            /* findq 0x<u64> : 8字节对齐 qword 值扫描（跨全部已提交区域） */
+                            const UCHAR* qf = p + 6;
+                            U64 qv = 0; BOOLEAN qok = FALSE; int guard = 0;
+                            while (qf < le && *qf == ' ') qf++;
+                            if (qf + 1 < le && qf[0] == '0' && (qf[1] == 'x' || qf[1] == 'X')) qf += 2;
+                            while (qf < le && guard < 16) {
+                                int hi = HexNibInj(*qf);
+                                if (hi < 0) break;
+                                qv = (qv << 4) | (U64)hi; qf++; guard++; qok = TRUE;
+                            }
+                            if (qok) KF("[mdump] findq start 0x%llX\n", qv), FindQ(proc, qv);
+                            else K("[mdump] findq: usage findq 0x<value>\n");
+                        }
                         else if (PrefixIs(p, le, "sigscan")) {
                             /* sigscan 0x<base> <size> <hex|??> ... */
                             const UCHAR* qs = p + 7;
@@ -2710,6 +2923,12 @@ static VOID ServeRequests(PEPROCESS proc, U64* modData, ULONG* modSz, ULONG modN
                         }
                         else if (PrefixIs(p, le, "wpw ")) {
                             WriteProtected(proc, p, le);
+                        }
+                        else if (PrefixIs(p, le, "kdump ")) {
+                            KdumpModule(p + 6, (ULONG)(le - p - 6));
+                        }
+                        else if (PrefixIs(p, le, "rdtest ")) {
+                            RdTest(proc, p + 7, (ULONG)(le - p - 7));
                         }
                         else if (PrefixIs(p, le, "valloc ")) {
                             AllocAt(proc, p, le);
@@ -3260,7 +3479,10 @@ static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len);
 static NTSTATUS MemRead(PEPROCESS proc, U64 va, PVOID dst, SIZE_T len)
 {
     SIZE_T done = 0;
-    return MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)va, PsGetCurrentProcess(), dst, len, KernelMode, &done);
+    /* 用户态地址范围校验：内核地址/低地址交给 MmCopyVirtualMemory 会触发
+       0x50 PAGE_FAULT_IN_NONPAGED_AREA 蓝屏（实测 va=0xFFFFFFFF00000008） */
+    if (va < 0x10000 || va >= 0x00007FFFFFFF0000ULL) return STATUS_ACCESS_VIOLATION;
+    return SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)va, PsGetCurrentProcess(), dst, len, KernelMode, &done);
 }
 
 
@@ -3278,7 +3500,7 @@ static NTSTATUS MemWrite(PEPROCESS proc, U64 va, PVOID src, SIZE_T len)
     }
     SIZE_T done = 0;
     {
-        NTSTATUS st2 = MmCopyVirtualMemory(PsGetCurrentProcess(), src, proc, (PVOID)(ULONG_PTR)va, len, KernelMode, &done);
+        NTSTATUS st2 = SafeMmCopyVirtualMemory(PsGetCurrentProcess(), src, proc, (PVOID)(ULONG_PTR)va, len, KernelMode, &done);
         if (NT_SUCCESS(st2) && g_wrDone < 0xFFFFFFFFu) g_wrDone++;
         return st2;
     }
@@ -3501,7 +3723,7 @@ static VOID ClassPass(PEPROCESS proc, U64 arrVa, PUCHAR buf, U64 wantVt, BOOLEAN
     for (off = 0; off < 0x200000; off += 0x10000) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
@@ -3561,7 +3783,7 @@ static ULONG ScanWorldPos(PEPROCESS proc, U64 arrVa, const float cam[3], float o
     for (off = 0; off < 0x200000 && found < max; off += 0x10000) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 0x20 <= 0x10000 && found < max; k += 0x20) {
@@ -3658,7 +3880,7 @@ static VOID RebuildEntAddrs(PEPROCESS proc, U64 arrVa, const float cam[3], U64 w
     for (off = 0; off < 0x200000 && found < 64; off += 0x10000) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 0x20 <= 0x10000 && found < 64; k += 0x20) {
@@ -3756,7 +3978,7 @@ static ULONG ScanSameClass(PEPROCESS proc, U64 arrVa, U64 vt, U64 self, float ou
     for (off = 0; off < 0x200000 && found < max; off += 0x10000) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 0x20 <= 0x10000 && found < max; k += 0x20) {
@@ -4344,7 +4566,7 @@ static VOID XrefScan(PEPROCESS proc, U64 base, ULONG size, U64 value)
         SIZE_T got = 0;
         NTSTATUS st;
         if (want > CHUNK) want = CHUNK;
-        st = MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+        st = SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                  buf, want, KernelMode, &got);
         if (!NT_SUCCESS(st)) continue;
         for (i = 0; i + 8 <= got; i += 8) {
@@ -4392,7 +4614,7 @@ static VOID FindDict(PEPROCESS proc, U64 base, ULONG size, U64* vals, ULONG nval
         SIZE_T got = 0;
         NTSTATUS st;
         if (want > CHUNK) want = CHUNK;
-        st = MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+        st = SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                  buf, want, KernelMode, &got);
         if (!NT_SUCCESS(st)) continue;
         for (i = 0; i + 8 <= got; i += 8) {
@@ -4604,7 +4826,7 @@ static VOID GlowSearch(PEPROCESS proc, U64 modBase)
     for (off = 0; off + CHUNK <= imgSize && off < 0x8000000; off += CHUNK) {
         SIZE_T got = 0;
         ULONG i;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + off), PsGetCurrentProcess(),
                                             buf, CHUNK, KernelMode, &got)) || got < CHUNK)
             continue;
         /* 以 4 字节对齐滑动，检查 ROWS 行
@@ -4698,7 +4920,7 @@ static VOID FindLocal(PEPROCESS proc, U64 arrVa)
     for (off = 0; off < 0x200000; off += CHUNK) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, CHUNK, KernelMode, &got)) || got != CHUNK)
             continue;
         for (k = 0; k + 0x20 <= CHUNK; k += 0x20) {
@@ -4779,7 +5001,7 @@ static VOID FindTeam(PEPROCESS proc, U64 arrVa, int wantTeam)
     for (off = 0; off < 0x200000; off += CHUNK) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, CHUNK, KernelMode, &got)) || got != CHUNK)
             continue;
         for (k = 0; k + 0x20 <= CHUNK; k += 0x20) {
@@ -4852,7 +5074,7 @@ static VOID Scan32(PEPROCESS proc, ULONG value)
                 ULONG i;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 4) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     for (i = 0; i + 4 <= chunk; i += 4) {
                         ULONG v;
@@ -4986,7 +5208,7 @@ static VOID ScanMat(PEPROCESS proc, ULONG minCount, float eps)
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 0x30) break;
 
-                if (!NT_SUCCESS(MmCopyVirtualMemory(proc,
+                if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc,
                         (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                         buf, chunk, KernelMode, &got)) || got != chunk) {
                     off += chunk;
@@ -5109,7 +5331,7 @@ static VOID ScanPtr(PEPROCESS proc, U64 target)
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 8) break;
 
-                if (!NT_SUCCESS(MmCopyVirtualMemory(proc,
+                if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc,
                         (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                         buf, chunk, KernelMode, &got)) || got != chunk) {
                     off += chunk;
@@ -5355,7 +5577,7 @@ static VOID FindVal(PEPROCESS proc, U64 value, int bits)
                 ULONG i;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 8) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     if (bits == 32) {
                         for (i = 0; i + 4 <= chunk; i += 4) {
@@ -5437,7 +5659,7 @@ static VOID FindStr(PEPROCESS proc, const UCHAR* pat, ULONG patLen)
                 ULONG chunk = 0x400000;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < patLen + 1) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     for (i = 0; i + patLen <= chunk; i++) {
                         if (buf[i] != pat[0]) continue;
@@ -5458,6 +5680,70 @@ static VOID FindStr(PEPROCESS proc, const UCHAR* pat, ULONG patLen)
     KF("[mdump] findstr done len=%lu hits=%lu\n", patLen, hits);
     ExFreePoolWithTag(buf, 'fsBF');
     ExFreePoolWithTag(out, 'fsOU');
+}
+
+/* findq <u64> : 8 字节对齐扫 qword 值，覆盖全部已提交区域 -> sc_findq.txt
+ * 用于快速找 UClass 指针（如 Level 类 0x1CA77C00）的实例字段（obj+0x10） */
+static VOID FindQ(PEPROCESS proc, U64 value)
+{
+    PUCHAR buf;
+    CHAR* out;
+    CHAR* w;
+    U64 addr = 0x10000;
+    ULONG hits = 0;
+    KAPC_STATE apc;
+    const ULONG CHUNK = 0x400000;
+
+    buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, CHUNK, 'fqBF');
+    out = ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x8000, 'fqOU');
+    if (!buf || !out) { if (buf) ExFreePoolWithTag(buf, 'fqBF'); if (out) ExFreePoolWithTag(out, 'fqOU'); return; }
+    RtlZeroMemory(out, 0x8000); w = out;
+    w = AppendFmt(w, out + 0x7000, "findq value=0x%llX\n", value);
+
+    while (addr < 0x00007FFFFFFF0000ULL && hits < 512) {
+        MBINF m; SIZE_T rr = 0;
+        U64 base, sz, off;
+        RtlZeroMemory(&m, sizeof(m));
+        KeStackAttachProcess(proc, &apc);
+        if (!NT_SUCCESS(ZwQueryVirtualMemory(NtCurrentProcess(), (PVOID)(ULONG_PTR)addr, 0, &m, sizeof(m), &rr)) || !m.Size) {
+            KeUnstackDetachProcess(&apc);
+            addr += 0x10000;
+            continue;
+        }
+        base = (U64)m.Base; sz = m.Size;
+        KeUnstackDetachProcess(&apc);
+
+        if (m.State == 0x1000 && (m.Protect & 0x100) == 0 &&
+            ((m.Protect & 0xFF) == 0x02 || (m.Protect & 0xFF) == 0x04 ||
+             (m.Protect & 0xFF) == 0x08 || (m.Protect & 0xFF) == 0x20 ||
+             (m.Protect & 0xFF) == 0x40 || (m.Protect & 0xFF) == 0x80)) {
+            off = (8 - (base & 7)) & 7;
+            while (off + 8 <= sz && hits < 512) {
+                SIZE_T got = 0;
+                ULONG n = (ULONG)((sz - off < CHUNK) ? (sz - off) : CHUNK);
+                ULONG i;
+                if (n < 8) break;
+                n &= ~7u;
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                                                       buf, n, KernelMode, &got)) && got == n) {
+                    for (i = 0; i + 8 <= n; i += 8) {
+                        if (*(U64*)(buf + i) == value) {
+                            w = AppendFmt(w, out + 0x7000, "hit 0x%llX\n", base + off + i);
+                            hits++;
+                            if (hits >= 512) break;
+                        }
+                    }
+                }
+                off += n;
+            }
+        }
+        addr = base + sz;
+    }
+    w = AppendFmt(w, out + 0x7000, "hits=%lu\n", hits);
+    WriteFileAt(L"\\??\\C:\\ProgramData\\sc_findq.txt", out, (ULONG)(w - out) + 1);
+    KF("[mdump] findq done value=0x%llX hits=%lu\n", value, hits);
+    ExFreePoolWithTag(buf, 'fqBF');
+    ExFreePoolWithTag(out, 'fqOU');
 }
 
 /* ================= sigscan：带通配符的字节模式扫描 =================
@@ -5488,7 +5774,7 @@ static VOID FindSig(PEPROCESS proc, U64 base, U64 size, const UCHAR* pat, const 
         if (off + chunk > size) chunk = (ULONG)(size - off);
         if (chunk < patLen) break;
 
-        if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+        if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                            buf, chunk, KernelMode, &got)) && got == chunk) {
             for (i = 0; i + patLen <= chunk; i++) {
                 ULONG k;
@@ -5858,7 +6144,7 @@ static VOID GlowSysTick(PEPROCESS proc, U64 modBase)
     for (off = 0; off < 0x200000; off += 0x10000) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
@@ -6301,7 +6587,7 @@ static VOID FindPtrs(PEPROCESS proc, U64 modBase, U64 value)
             ULONG k;
             rva = vaddr + off;
             sz = 0x10000;
-            if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + rva), PsGetCurrentProcess(),
+            if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(modBase + rva), PsGetCurrentProcess(),
                                                 buf, sz, KernelMode, &got)) || got != sz)
                 continue;
             scanned += sz;
@@ -6368,7 +6654,7 @@ static void NearList(PEPROCESS proc, U64 modBase, ULONG maxMeters)
     for (off = 0; off < 0x200000 && cnt < 40; off += 0x10000) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
@@ -6458,7 +6744,7 @@ static VOID WeaponTick(PEPROCESS proc, U64 modBase)
     for (off = 0; off < 0x200000; off += 0x10000) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
@@ -6543,7 +6829,7 @@ static VOID WeaponProbe(PEPROCESS proc, U64 modBase, U64 vt)
     for (off = 0; off < 0x200000 && cnt < 24; off += 0x10000) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 0x20 <= 0x10000 && cnt < 24; k += 0x20) {
@@ -6969,7 +7255,7 @@ static VOID GrenadeCalc(PEPROCESS proc, U64 modBase, ULONG targetIdx)
         for (off = 0; off < 0x200000; off += 0x10000) {
             SIZE_T got = 0;
             ULONG k;
-            if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+            if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                                 buf, 0x10000, KernelMode, &got)) || got != 0x10000)
                 continue;
             for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
@@ -7043,7 +7329,7 @@ static VOID NearAll(PEPROCESS proc, U64 modBase, ULONG maxMeters)
     for (off = 0; off < 0x200000; off += 0x10000) {
         SIZE_T got = 0;
         ULONG k;
-        if (!NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
+        if (!NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(arrVa + off), PsGetCurrentProcess(),
                                             buf, 0x10000, KernelMode, &got)) || got != 0x10000)
             continue;
         for (k = 0; k + 0x20 <= 0x10000; k += 0x20) {
@@ -7881,7 +8167,7 @@ static VOID ScanI32Snap(PEPROCESS proc, ULONG value, U64 lo, U64 hi)
                 SIZE_T got = 0; ULONG chunk = 0x100000, i;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 4) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     scanned += chunk;
                     for (i = 0; i + 4 <= chunk; i += 4) {
@@ -7968,7 +8254,7 @@ static VOID ScanF3(PEPROCESS proc, float flo, float fhi, U64 lo, U64 hi)
                 SIZE_T got = 0; ULONG chunk = 0x100000, i;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 12) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     scanned += chunk;
                     for (i = 0; i + 12 <= chunk; i += 4) {
@@ -8040,7 +8326,7 @@ static VOID ScanFT(PEPROCESS proc, U64 lo, U64 hi)
                 SIZE_T got = 0; ULONG chunk = 0x100000, i;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 0x30) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     scanned += chunk;
                     for (i = 0; i + 0x30 <= chunk; i += 4) {
@@ -8128,7 +8414,7 @@ static VOID ScanMtx(PEPROCESS proc, float wx, float wy, float wz, U64 lo, U64 hi
                 SIZE_T got = 0; ULONG chunk = 0x100000, i;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 64) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     scanned += chunk;
                     for (i = 0; i + 64 <= chunk; i += 4) {
@@ -8266,7 +8552,7 @@ static VOID ScanCam(PEPROCESS proc, float px, float py, float pz, U64 lo, U64 hi
                 SIZE_T got = 0; ULONG chunk = 0x100000, i;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 28) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     scanned += chunk;
                     for (i = 0; i + 28 <= chunk; i += 4) {
@@ -8346,7 +8632,7 @@ static VOID ScanAng(PEPROCESS proc, U64 lo, U64 hi)
                 SIZE_T got = 0; ULONG chunk = 0x100000, i;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 12) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     scanned += chunk;
                     for (i = 0; i + 12 <= chunk; i += 4) {
@@ -8418,7 +8704,7 @@ static VOID ScanPov(PEPROCESS proc, float px, float py, float pz, U64 lo, U64 hi
                 SIZE_T got = 0; ULONG chunk = 0x100000, i;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 8) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     scanned += chunk;
                     for (i = 0; i + 8 <= chunk; i += 8) {
@@ -8500,7 +8786,7 @@ static VOID ScanPtrIn(PEPROCESS proc, U64 tlo, U64 thi, U64 lo, U64 hi)
                 SIZE_T got = 0; ULONG chunk = 0x100000, i;
                 if (off + chunk > sz) chunk = (ULONG)(sz - off);
                 if (chunk < 8) break;
-                if (NT_SUCCESS(MmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
+                if (NT_SUCCESS(SafeMmCopyVirtualMemory(proc, (PVOID)(ULONG_PTR)(base + off), PsGetCurrentProcess(),
                                                    buf, chunk, KernelMode, &got)) && got == chunk) {
                     scanned += chunk;
                     for (i = 0; i + 8 <= chunk; i += 8) {
